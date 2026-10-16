@@ -1,0 +1,382 @@
+{
+  "uid": "nr-host-storage",
+  "title": "New Relic / Host Storage",
+  "description": "The infrastructure host's storage page, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      },
+      {
+        "name": "mount_point",
+        "label": "Mount point",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}, mountpoint)",
+          "refId": "mount_point"
+        },
+        "definition": "label_values(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}, mountpoint)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Disk used %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(system.filesystem.utilization*100) AS 'util' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND mountpoint = '$mount_point') AS '$host - $mount_point')\n```\n\nMetrics test `disk_used`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\"}[$__interval])) * 100",
+          "legendFormat": "$host - $mount_point",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Disk bytes used",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.filesystem.usage), WHERE state = 'used') AS 'usage' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND mountpoint = '$mount_point') AS '$host - $mount_point')\n```\n\nMetrics test `disk_bytes_used`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\",state=\"used\"}[$__interval]))",
+          "legendFormat": "$host - $mount_point",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Disk bytes free",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.filesystem.usage), WHERE state = 'free') AS 'free' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND mountpoint = '$mount_point') AS '$host - $mount_point')\n```\n\nMetrics test `disk_bytes_free`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\",state=\"free\"}[$__interval]))",
+          "legendFormat": "$host - $mount_point",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Read bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.disk.io / ((endTimestamp-timestamp)/1000)), WHERE direction = 'read') AS 'read' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND mountpoint = '/sysroot') AS '$host - /sysroot')\n```\n\nMetrics test `read_bytes`, see the observability repository's metrics-tests.\n\notel-node sets every disk's system.disk.io mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint, so the New Relic query is the average over the disks; the endTimestamp it divides by is 60 seconds after the datapoint, see transform/system_disk_end_timestamp. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. Known otel-node bug: transform/system_disk_end_timestamp sets endTimestamp to the sample time + 60 seconds, but after cumulativetodelta New Relic's timestamp is the start of the interval, so endTimestamp - timestamp is 120 seconds and the New Relic value is about half the real rate, which this query returns",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(rate(system_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"read\"}[$__interval] offset -1m))",
+          "legendFormat": "Read bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Write bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.disk.io / ((endTimestamp-timestamp)/1000)), WHERE direction = 'write') AS 'write' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND mountpoint = '/sysroot') AS '$host - /sysroot')\n```\n\nMetrics test `write_bytes`, see the observability repository's metrics-tests.\n\notel-node sets every disk's system.disk.io mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint, so the New Relic query is the average over the disks; the endTimestamp it divides by is 60 seconds after the datapoint, see transform/system_disk_end_timestamp. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. Known otel-node bug: transform/system_disk_end_timestamp sets endTimestamp to the sample time + 60 seconds, but after cumulativetodelta New Relic's timestamp is the start of the interval, so endTimestamp - timestamp is 120 seconds and the New Relic value is about half the real rate, which this query returns",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(rate(system_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"write\"}[$__interval] offset -1m))",
+          "legendFormat": "Write bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

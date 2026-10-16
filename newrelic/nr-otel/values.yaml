@@ -1,0 +1,65 @@
+# New Relic Kubernetes OpenTelemetry collectors, settings for Kind and other Kubernetes clusters. Upstream settings go
+# under the nr-k8s-otel-collector key, see https://github.com/newrelic/helm-charts/tree/master/charts/nr-k8s-otel-collector
+# values-crc.yaml and values-osc.yaml add the OpenShift settings, the HelmRelease adds the one for its clusterType.
+
+# The upstream nr-k8s-otel-collector chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm release
+# is called <release name>-upstream unless releaseName is set.
+upstream:
+  nr-k8s-otel-collector:
+    chart: nr-k8s-otel-collector
+    version: 0.14.4
+    repository: https://helm-charts.newrelic.com
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 5m
+
+# The corporate environment settings in global.corp are added to the nr-k8s-otel-collector values, see
+# templates/release.yaml
+nr-k8s-otel-collector:
+  cluster: "" # Required, set by the HelmRelease
+  # The license key of the New Relic account the otel gateway sends to, from the otel app's newrelic-key secret
+  customSecretName: newrelic-key
+  customSecretLicenseKey: licenseKey
+  # Required with a custom secret, the chart can't see the license key to work out the region and defaults to US.
+  # EU matches the otel gateway's New Relic endpoint, otlp.eu01.nr-data.net.
+  region: EU
+  lowDataMode: false
+
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  receivers:
+    prometheus:
+      # Only scrape the bundled kube-state-metrics. The default app.kubernetes.io/name=kube-state-metrics selector also
+      # matches the one in kube-system on pc-dae-gitops Kind clusters, including its telemetry port, and OpenShift
+      # monitoring's. When empty, the release template sets it to app.kubernetes.io/instance=<upstream release name>.
+      ksmSelector: ""
+
+  daemonset:
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
+
+  deployment:
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to send to New Relic using the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt when sending to New Relic

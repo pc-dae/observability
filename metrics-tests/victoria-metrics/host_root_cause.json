@@ -1,0 +1,35 @@
+[
+  {
+    "id": "cpu_usage",
+    "metricsql": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$window]))) * 100",
+    "unit": "percent",
+    "note": "newrelic.goldenmetrics.infra.host.cpuUsage, average(1 - system.cpu.utilization) * 100 WHERE state = idle. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+    "tolerance": 10
+  },
+  {
+    "id": "memory_usage",
+    "metricsql": "avg(avg_over_time(system_memory_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) * 100",
+    "unit": "percent",
+    "note": "newrelic.goldenmetrics.infra.host.memoryUsage, average(system.memory.utilization) * 100 WHERE state = used"
+  },
+  {
+    "id": "storage_usage",
+    "metricsql": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$window])) * 100",
+    "unit": "percent",
+    "note": "newrelic.goldenmetrics.infra.host.storageUsage, average(system.filesystem.utilization) * 100 WHERE type != squashfs"
+  },
+  {
+    "id": "network_transmit",
+    "metricsql": "sum(increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m)) / (60 * (sum(count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m)) + sum(count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m)) + sum(count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m)) + sum(count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m))))",
+    "unit": "Bps",
+    "note": "New Relic's golden metric divides the bytes by the intervals of every datapoint with a device and direction, the system.network io, packets, errors and dropped metrics, as its NRQL has no metricName, so it's about a quarter of the average per device. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+    "tolerance": 35
+  },
+  {
+    "id": "network_receive",
+    "metricsql": "sum(increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m)) / (60 * (sum(count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m)) + sum(count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m)) + sum(count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m)) + sum(count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m))))",
+    "unit": "Bps",
+    "note": "New Relic's golden metric divides the bytes by the intervals of every datapoint with a device and direction, the system.network io, packets, errors and dropped metrics, as its NRQL has no metricName, so it's about a quarter of the average per device. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+    "tolerance": 35
+  }
+]

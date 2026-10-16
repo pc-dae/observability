@@ -1,0 +1,27 @@
+{{- /*
+The upstream victoria-metrics-k8s-stack chart, with the global.corp mirror and image pull secret added to
+.Values.victoria-metrics-k8s-stack. global.image.registry is used by the VictoriaMetrics charts, and the operator
+uses it for the VMSingle, global.imageRegistry by the kube-state-metrics, node-exporter and grafana subcharts.
+The VictoriaMetrics resources the operator deploys don't get the global image pull secrets, so they are added to
+each one's spec.
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy (index .Values "victoria-metrics-k8s-stack") }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "image" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
+{{- /* The operator's CRD cleanup hook repository includes its registry, registry.k8s.io */}}
+{{- include "obs.set" (dict "values" $values "path" (list "victoria-metrics-operator" "crds" "cleanup" "image" "repository") "value" "kubectl") }}
+{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- range list "vmsingle" "vmagent" "vmalert" "alertmanager" }}
+{{- include "obs.append" (dict "values" $values "path" (list . "spec" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- end }}
+{{- /* On osc there is no local-ca-issuer, so the cert-manager Ingress yields no Route. Disable the upstream
+vmsingle Ingress and render an edge Route (templates/route.yaml) served by the cluster default wildcard cert. */}}
+{{- if has .Values.clusterType (list "osc") }}
+{{- include "obs.set" (dict "values" $values "path" (list "vmsingle" "ingress" "enabled") "value" false) }}
+{{- end }}
+{{- $upstream := index .Values.upstream "victoria-metrics-k8s-stack" }}
+{{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values) }}

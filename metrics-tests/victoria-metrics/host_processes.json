@@ -1,0 +1,89 @@
+[
+  {
+    "id": "process_cpu",
+    "metricsql": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=~\"user|system\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "process_cpu_user",
+    "metricsql": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"user\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "process_cpu_system",
+    "metricsql": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"system\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "process_memory_resident",
+    "metricsql": "avg(avg_over_time(process_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "process_memory_virtual",
+    "metricsql": "avg(avg_over_time(process_memory_virtual_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "process_i_o_read_bytes",
+    "metricsql": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$window:1m] offset -1m))",
+    "unit": "Bps",
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+    "compare": false
+  },
+  {
+    "id": "process_i_o_read_count",
+    "metricsql": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$window:1m] offset -1m))",
+    "unit": "short",
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+    "compare": false
+  },
+  {
+    "id": "process_i_o_total_read_bytes",
+    "metricsql": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$window])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$window]))",
+    "unit": "bytes",
+    "note": "New Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples"
+  },
+  {
+    "id": "process_i_o_total_read_count",
+    "metricsql": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$window])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$window]))",
+    "unit": "short",
+    "note": "New Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples"
+  },
+  {
+    "id": "process_i_o_write_bytes",
+    "metricsql": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$window:1m] offset -1m))",
+    "unit": "Bps",
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+    "compare": false
+  },
+  {
+    "id": "process_i_o_write_count",
+    "metricsql": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$window:1m] offset -1m))",
+    "unit": "short",
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+    "compare": false
+  },
+  {
+    "id": "process_i_o_total_write_bytes",
+    "metricsql": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$window])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$window]))",
+    "unit": "bytes",
+    "note": "New Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples"
+  },
+  {
+    "id": "process_i_o_total_write_count",
+    "metricsql": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$window])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$window]))",
+    "unit": "short",
+    "note": "New Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples"
+  },
+  {
+    "id": "process_i_o_file_descriptor_count",
+    "metricsql": "avg(avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$fd_process_pid\"}[$window]))",
+    "unit": "short"
+  },
+  {
+    "id": "process_threads",
+    "metricsql": "avg(avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$threads_process_pid\"}[$window]))",
+    "unit": "short"
+  }
+]

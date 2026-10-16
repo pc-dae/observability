@@ -1,0 +1,51 @@
+[
+  {
+    "id": "cpu_utilization_healthy",
+    "metricsql": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$window]))) * 100",
+    "unit": "percent",
+    "legend": "CPU utilization (%)"
+  },
+  {
+    "id": "memory_utilization_healthy",
+    "metricsql": "avg(avg_over_time(system_memory_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) * 100",
+    "unit": "percent",
+    "legend": "Memory utilization (%)"
+  },
+  {
+    "id": "storage_utilization_healthy",
+    "metricsql": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$window])) * 100",
+    "unit": "percent",
+    "legend": "Storage utilization (%)",
+    "note": "The average of the filesystems' utilisation, not the total used over the total size"
+  },
+  {
+    "id": "network_traffic_present",
+    "metricsql": "sort_desc(sum by (direction) (rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}[$window] offset -1m)))",
+    "unit": "Bps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. The New Relic test reads the first facet, the direction with the most traffic, sort_desc returns it first",
+    "legend": "{{direction}} bytes per second"
+  },
+  {
+    "id": "disk_usage",
+    "metricsql": "topk(4, max by (device) (last_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$window]))) * 100",
+    "unit": "percent",
+    "legend": "{{device}}",
+    "note": "The used % of the 4 fullest devices, the first is the fullest, as New Relic orders the facets"
+  },
+  {
+    "id": "load",
+    "metricsql": {
+      "1 minute": "last_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])",
+      "5 minutes": "last_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])",
+      "15 minutes": "last_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])"
+    },
+    "unit": "short"
+  },
+  {
+    "id": "processes_runing",
+    "metricsql": "topk(100, sum by (process_pid, process_executable_name) (last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=~\"user|system\"}[$window])) * 100)",
+    "unit": "percent",
+    "panel": "table",
+    "legend": "{{process_pid}} {{process_executable_name}}"
+  }
+]

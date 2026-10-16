@@ -1,0 +1,155 @@
+[
+  {
+    "id": "pod_info",
+    "title": "Pod info",
+    "check": "query_returns_list_containing",
+    "args": [
+      "Scheduled"
+    ],
+    "nrql": "FROM Metric SELECT if(latest(condition) = 'true', 'True', 'False') as 'Scheduled' WHERE metricName='kube_pod_status_scheduled' AND kube_pod_status_scheduled[latest] = 1 AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "pod_info_2",
+    "title": "Pod info",
+    "check": "query_returns_list_containing",
+    "args": [
+      "Ready"
+    ],
+    "nrql": "FROM Metric SELECT if(latest(condition) = 'true', 'True', 'False') as 'Ready' WHERE metricName='kube_pod_status_ready' AND kube_pod_status_ready[latest] = 1 AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "pod_info_3",
+    "title": "Pod info",
+    "check": "query_returns_list_containing",
+    "args": [
+      "node"
+    ],
+    "nrql": "FROM Metric SELECT latest(k8s.pod.name) AS 'name', latest(k8s.namespace.name) AS 'namespace', latest(k8s.node.name) AS 'node', latest(k8s.cluster.name) AS 'cluster', latest(kube_pod_created)*1000 AS 'created' WHERE metricName IN ('kube_pod_info', 'kube_pod_created') AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "pod_readiness",
+    "title": "Pod Readiness",
+    "check": "number_eq",
+    "args": [
+      "1"
+    ],
+    "nrql": "FROM Metric SELECT filter(min(if(condition = 'true', 1, 0)), WHERE metricName = 'kube_pod_status_ready') as 'Ready', filter(min(if(condition = 'true', 1, 0)), WHERE metricName = 'kube_pod_status_scheduled') as 'Scheduled' WHERE (metricName = 'kube_pod_status_scheduled' AND kube_pod_status_scheduled['latest'] = 1.0) OR (metricName = 'kube_pod_status_ready' AND kube_pod_status_ready['latest'] = 1.0) AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "pod_network",
+    "title": "Pod Network",
+    "check": "number_gte_zero",
+    "args": [
+      "Transmitted"
+    ],
+    "nrql": "FROM Metric SELECT ((max(container_network_transmit_bytes_total)/1000) or 0) as 'Transmitted', ((max(container_network_receive_bytes_total) / 1000) or 0) as 'Received', ((max(container_network_receive_errors_total) / 1000) or 0) + ((max(container_network_transmit_errors_total) / 1000) or 0) AS 'Errors' WHERE k8s.cluster.name = '{cluster}' AND k8s.namespace.name = '{namespace}' AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)"
+  },
+  {
+    "id": "pod_containers",
+    "title": "Pod containers",
+    "check": "query_returns_list_containing",
+    "args": [
+      "container"
+    ],
+    "nrql": "FROM (SELECT filter(max(kube_pod_container_resource_requests)/1024/1024, where resource = 'memory') AS 'memReq', filter(max(kube_pod_container_resource_limits)/1024/1024, where resource = 'memory') AS 'memLim', filter(max(kube_pod_container_resource_requests), where resource = 'cpu') AS 'cpuReq', filter(max(kube_pod_container_resource_limits), where resource = 'cpu') AS 'cpuLim', sum(kube_pod_container_status_restarts_total) AS 'restarts', if(latest(kube_pod_container_status_ready) = 1, 'True', 'False') AS 'Ready' FROM Metric WHERE (k8s.cluster.name = '{cluster}') AND metricName in ('kube_pod_container_resource_requests', 'container_spec_memory_limit_bytes', 'kube_pod_container_status_restarts_total', 'container_memory_working_set_bytes', 'kube_pod_container_resource_limits', 'kube_pod_container_status_phase', 'kube_pod_container_status_ready', 'kube_pod_container_status_waiting_reason') AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX) facet k8s.pod.name, k8s.container.name LIMIT MAX) SELECT k8s.container.name as 'container', memReq as 'Mem Req (MiB)', memLim as 'Mem Limit (MiB)', cpuReq AS 'CPU Req (cores)', cpuLim as 'CPU Limit (cores)', restarts as 'Restarts', Ready"
+  },
+  {
+    "id": "cpu_usage_in_seconds",
+    "title": "CPU usage (in seconds)",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "SELECT rate(average(container_cpu_usage_seconds_total), 1 second) as 'usage' FROM Metric WHERE(k8s.cluster.name = '{cluster}' AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE k8s.namespace.name = '{namespace}' AND entity.guid = '{guid}' LIMIT MAX)) FACET k8s.container.name LIMIT MAX"
+  },
+  {
+    "id": "cpu_usage_in_milli_cores",
+    "title": "CPU usage (in milli-cores)",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT (max(container.cpu.usage) * 1000) AS 'usage' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'container.cpu.usage' AND k8s.container.name IS NOT NULL AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX) FACET k8s.container.name"
+  },
+  {
+    "id": "memory_usage",
+    "title": "Memory usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "SELECT max(container_memory_working_set_bytes) AS 'usage' FROM Metric WHERE (k8s.cluster.name = '{cluster}' AND k8s.container.name IS NOT NULL AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)) FACET tuple(k8s.pod.name, k8s.container.name) LIMIT MAX"
+  },
+  {
+    "id": "memory_utilizatnon",
+    "title": "Memory Utilizatnon",
+    "check": "number_gte_zero",
+    "args": [
+      "memory"
+    ],
+    "nrql": "SELECT max(container_memory_working_set_bytes) / filter(max(kube_pod_container_resource_limits), where resource = 'memory') AS 'memory' FROM Metric WHERE (k8s.cluster.name = '{cluster}' AND k8s.container.name IS NOT NULL AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)) FACET tuple(k8s.pod.name, k8s.container.name) LIMIT MAX"
+  },
+  {
+    "id": "filesystem_usage",
+    "title": "Filesystem Usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT max(container.filesystem.usage) AS 'usage' WHERE k8s.cluster.name = '{cluster}' and metricName = 'container.filesystem.usage' AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)"
+  },
+  {
+    "id": "filesystem_utilization",
+    "title": "Filesystem Utilization",
+    "check": "number_gte_zero",
+    "args": [
+      "utilization"
+    ],
+    "nrql": "FROM Metric SELECT max(container.filesystem.usage)/max(container.filesystem.capacity) AS 'utilization' WHERE k8s.cluster.name = '{cluster}' and metricName IN( 'container.filesystem.usage','container.filesystem.capacity') AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)"
+  },
+  {
+    "id": "last_state_info",
+    "title": "Last state info",
+    "check": "query_returns_list_containing",
+    "args": [
+      "name"
+    ],
+    "nrql": "FROM Metric SELECT latest(k8s.container.name or container) as 'name', latest(container_phase) as 'status', latest(kube_pod_container_status_restarts_total) as 'restartCount', latest(container_id) as 'id', latest(image_id) as 'imageName', latest(reason) as 'lastTerminatedReason', latest(kube_pod_container_status_last_terminated_timestamp_formatted) as 'lastTerminatedTimestamp', latest(kube_pod_container_status_last_terminated_exit_code) as 'lastTerminatedExitCode' WHERE k8s.cluster.name = '{cluster}' AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)"
+  },
+  {
+    "id": "restart_count",
+    "title": "Restart Count",
+    "check": "number_gte_zero",
+    "args": [
+      "count"
+    ],
+    "nrql": "SELECT sum(kube_pod_container_status_restarts_total) AS 'count' FROM Metric WHERE (k8s.cluster.name = '{cluster}' AND k8s.pod.name IN (SELECT uniques(k8s.pod.name) FROM Metric WHERE entity.guid = '{guid}' LIMIT MAX)) FACET k8s.container.name LIMIT MAX"
+  },
+  {
+    "id": "events_list",
+    "title": "Events list",
+    "check": "query_returns_list_containing",
+    "args": [
+      "Message"
+    ],
+    "nrql": "FROM OtlpInfrastructureEvent select concat(k8s.object.kind, ' / ', k8s.object.name) as 'Kind / Name', message as 'Message', k8s.event.reason as 'Reason', if(k8s.event.count is not null, k8s.event.count, event.count) as 'Event Count', timestamp as 'Last Timestamp', k8s.event.start_time as 'First Timestamp' where (entity.guid = '{guid}' and severity.text = 'Warning') limit 100"
+  },
+  {
+    "id": "events_count",
+    "title": "Events count",
+    "check": "query_returns_list_containing",
+    "args": [
+      "Reason"
+    ],
+    "nrql": "FROM OtlpInfrastructureEvent select count(concat(severity.text, ':', k8s.event.reason)) as 'Reason' where (entity.guid = '{guid}' and severity.text = 'Warning') facet k8s.event.reason limit 100"
+  },
+  {
+    "id": "pod_readiness_2",
+    "title": "Pod readiness",
+    "check": "number_gte_zero",
+    "args": [
+      "Readiness"
+    ],
+    "nrql": "SELECT latest(newrelic.goldenmetrics.infra.kubernetes_pod.podReadiness) AS 'Readiness' FROM Metric WHERE entity.guid in ('{guid}') LIMIT MAX"
+  }
+]

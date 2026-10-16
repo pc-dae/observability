@@ -1,0 +1,17 @@
+{{- if .Values.openshift }}
+# The agent's pods need the privileged SCC on OpenShift: the kubelet DaemonSet runs privileged as root with host
+# networking, and the other components use fixed user IDs. nri-bundle doesn't create SCC bindings, so grant it to the
+# release namespace's service accounts. A group binding works before the service accounts exist.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-{{ .Release.Namespace }}-scc-privileged
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:serviceaccounts:{{ .Release.Namespace }}
+{{- end }}

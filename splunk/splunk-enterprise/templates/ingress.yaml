@@ -1,0 +1,62 @@
+{{- if .Values.ingress.enabled }}
+{{- $className := include "splunk.ingressClassName" . }}
+{{- $endpoints := list }}
+{{- if and .Values.web.enabled .Values.ingress.web.host }}
+{{- $endpoints = append $endpoints (dict "name" "web" "port" 8000 "ssl" .Values.web.ssl "host" .Values.ingress.web.host "tlsSecretName" .Values.ingress.web.tlsSecretName "healthPath" "/en-US/account/login") }}
+{{- end }}
+{{- if and .Values.hec.enabled .Values.ingress.hec.host }}
+{{- $endpoints = append $endpoints (dict "name" "hec" "port" 8088 "ssl" .Values.hec.ssl "host" .Values.ingress.hec.host "tlsSecretName" .Values.ingress.hec.tlsSecretName "healthPath" "/services/collector/health") }}
+{{- end }}
+{{- range $endpoints }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: splunk-{{ .name }}
+  namespace: {{ $.Values.splunkNamespace }}
+  labels:
+    app: splunk
+  annotations:
+    {{- if eq $className "nginx" }}
+    {{- if .ssl }}
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    {{- end }}
+    {{- if eq .name "hec" }}
+    nginx.ingress.kubernetes.io/proxy-body-size: 10m # HEC batches from the otel gateway exceed the 1m default
+    {{- end }}
+    {{- else if eq $className "alb" }}
+    alb.ingress.kubernetes.io/group.name: splunk # Share one ALB between the web and hec ingresses
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/backend-protocol: {{ include "splunk.scheme" .ssl | upper }}
+    alb.ingress.kubernetes.io/healthcheck-protocol: {{ include "splunk.scheme" .ssl | upper }}
+    alb.ingress.kubernetes.io/healthcheck-path: {{ .healthPath }}
+    {{- if $.Values.ingress.tls }}
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]' # Certificate discovered from ACM using the tls host
+    {{- end }}
+    {{- end }}
+    {{- with $.Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ $className }}
+  {{- if $.Values.ingress.tls }}
+  tls:
+    - hosts:
+        - {{ .host }}
+      {{- if ne $className "alb" }}
+      secretName: {{ .tlsSecretName }}
+      {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ .host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: splunk
+                port:
+                  number: {{ .port }}
+{{- end }}
+{{- end }}

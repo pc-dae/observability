@@ -1,0 +1,137 @@
+{
+  "name": "OTEL - Exporters",
+  "description": "Exporter throughput/failures and queue health for otel components, based on otelcol_* self-metrics.",
+  "permissions": "PUBLIC_READ_ONLY",
+  "pages": [
+    {
+      "name": "Exporters",
+      "widgets": [
+        {
+          "title": "Sent metric points / min (by exporter)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 1, "column": 1, "width": 6, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT rate(latest(otelcol_exporter_sent_metric_points), 1 minute) AS 'sent_metric_points_per_min' WHERE metricName = 'otelcol_exporter_sent_metric_points' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Failed metric points / min (by exporter)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 1, "column": 7, "width": 6, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT rate(latest(otelcol_exporter_send_failed_metric_points), 1 minute) AS 'failed_metric_points_per_min' WHERE metricName = 'otelcol_exporter_send_failed_metric_points' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Sent log records / min (by exporter)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 4, "column": 1, "width": 6, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT rate(latest(otelcol_exporter_sent_log_records), 1 minute) AS 'sent_log_records_per_min' WHERE metricName = 'otelcol_exporter_sent_log_records' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Failed log records / min (by exporter)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 4, "column": 7, "width": 6, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT rate(latest(otelcol_exporter_send_failed_log_records), 1 minute) AS 'failed_log_records_per_min' WHERE metricName = 'otelcol_exporter_send_failed_log_records' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Queues",
+      "widgets": [
+        {
+          "title": "Exporter queue size (batches)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 1, "column": 1, "width": 8, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT max(otelcol_exporter_queue_size) AS 'queue_size_batches' WHERE metricName = 'otelcol_exporter_queue_size' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter, data_type TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Exporter queue capacity (batches)",
+          "visualization": { "id": "viz.line" },
+          "layout": { "row": 1, "column": 9, "width": 4, "height": 3 },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountId": "${ACCOUNT_ID:-7116661}",
+                "query": "FROM Metric SELECT max(otelcol_exporter_queue_capacity) AS 'queue_capacity_batches' WHERE metricName = 'otelcol_exporter_queue_capacity' and k8s.cluster.name IN ({{cluster}}) and host.name IN ({{host}}) FACET host.name, otelcol_component, exporter, data_type TIMESERIES SINCE 60 minutes ago"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variables": [
+    {
+      "name": "cluster",
+      "items": null,
+      "defaultValues": [],
+      "nrqlQuery": {
+        "accountIds": [
+           ${ACCOUNT_ID:-7116661}
+        ],
+        "query": "FROM Metric SELECT uniques(k8s.cluster.name) WHERE k8s.cluster.name IS NOT NULL SINCE 7 days ago LIMIT MAX"
+      },
+      "options": {
+        "hiddenOnVariablesBar": false,
+        "ignoreTimeRange": true,
+        "excluded": true
+      },
+      "title": "Cluster",
+      "type": "NRQL",
+      "isMultiSelection": false,
+      "replacementStrategy": "STRING"
+    },
+    {
+      "name": "host",
+      "items": null,
+      "defaultValues": [],
+      "nrqlQuery": {
+        "accountIds": [
+           ${ACCOUNT_ID:-7116661}
+        ],
+        "query": "FROM Metric SELECT uniques(host.name) WHERE k8s.cluster.name IN ({{cluster}}) AND host.name IS NOT NULL SINCE 7 days ago LIMIT MAX"
+      },
+      "options": {
+        "hiddenOnVariablesBar": false,
+        "ignoreTimeRange": true,
+        "excluded": true
+      },
+      "title": "Node/Host",
+      "type": "NRQL",
+      "isMultiSelection": false,
+      "replacementStrategy": "STRING"
+    }
+  ]
+}

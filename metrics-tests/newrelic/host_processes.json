@@ -1,0 +1,147 @@
+[
+  {
+    "id": "process_cpu",
+    "title": "Process CPU %",
+    "check": "number_gte_zero",
+    "args": [
+      "cpu"
+    ],
+    "nrql": "SELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'user') + filter(latest(process.cpu.utilization)*100, WHERE state = 'system') as 'cpu' FROM Metric WHERE (entity.guid IN ('{guid}') AND {process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {process_filter}) AS '{label} - {process_pid} - {process_name}')"
+  },
+  {
+    "id": "process_cpu_user",
+    "title": "Process CPU user %",
+    "check": "number_gte_zero",
+    "args": [
+      "cpu"
+    ],
+    "nrql": "SELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'user') as 'cpu' FROM Metric WHERE (entity.guid IN ('{guid}') AND {process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {process_filter}) AS '{label} - {process_pid} - {process_name}')"
+  },
+  {
+    "id": "process_cpu_system",
+    "title": "Process CPU system %",
+    "check": "number_gte_zero",
+    "args": [
+      "cpu"
+    ],
+    "nrql": "SELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'system') as 'cpu' FROM Metric WHERE (entity.guid IN ('{guid}') AND {process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {process_filter}) AS '{label} - {process_pid} - {process_name}')"
+  },
+  {
+    "id": "process_memory_resident",
+    "title": "Process memory resident",
+    "check": "number_gte_zero",
+    "args": [
+      "mem"
+    ],
+    "nrql": "SELECT average(process.memory.usage) as 'mem' FROM Metric WHERE (entity.guid IN ('{guid}') AND {process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {process_filter}) AS '{label} - {process_pid} - {process_name}')"
+  },
+  {
+    "id": "process_memory_virtual",
+    "title": "Process memory virtual",
+    "check": "number_gte_zero",
+    "args": [
+      "mem"
+    ],
+    "nrql": "SELECT average(process.memory.virtual) as 'mem' FROM Metric WHERE (entity.guid IN ('{guid}') AND {process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {process_filter}) AS '{label} - {process_pid} - {process_name}')"
+  },
+  {
+    "id": "process_i_o_read_bytes",
+    "title": "Process I/O read bytes",
+    "check": "number_in_healthy_range",
+    "args": [
+      "-1000000000000",
+      "1000000000000",
+      "read"
+    ],
+    "nrql": "SELECT filter(derivative(process.disk.io, 1 second), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('{guid}') AND {read_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {read_process_filter}) AS '{label} - {read_process_pid} - {read_process_name}')"
+  },
+  {
+    "id": "process_i_o_read_count",
+    "title": "Process I/O read count",
+    "check": "number_in_healthy_range",
+    "args": [
+      "-1000000000000",
+      "1000000000000",
+      "read"
+    ],
+    "nrql": "SELECT filter(derivative(process.disk.operations, 1 second), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('{guid}') AND {read_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {read_process_filter}) AS '{label} - {read_process_pid} - {read_process_name}')"
+  },
+  {
+    "id": "process_i_o_total_read_bytes",
+    "title": "Process I/O total read bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "read"
+    ],
+    "nrql": "SELECT filter(average(process.disk.io), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('{guid}') AND {read_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {read_process_filter}) AS '{label} - {read_process_pid} - {read_process_name}')"
+  },
+  {
+    "id": "process_i_o_total_read_count",
+    "title": "Process I/O total read count",
+    "check": "number_gte_zero",
+    "args": [
+      "read"
+    ],
+    "nrql": "SELECT filter(average(process.disk.operations), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('{guid}') AND {read_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {read_process_filter}) AS '{label} - {read_process_pid} - {read_process_name}')"
+  },
+  {
+    "id": "process_i_o_write_bytes",
+    "title": "Process I/O write bytes",
+    "check": "number_in_healthy_range",
+    "args": [
+      "-1000000000000",
+      "1000000000000",
+      "write"
+    ],
+    "nrql": "SELECT filter(derivative(process.disk.io, 1 second), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('{guid}') AND {write_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {write_process_filter}) AS '{label} - {write_process_pid} - {write_process_name}')"
+  },
+  {
+    "id": "process_i_o_write_count",
+    "title": "Process I/O write count",
+    "check": "number_in_healthy_range",
+    "args": [
+      "-1000000000000",
+      "1000000000000",
+      "write"
+    ],
+    "nrql": "SELECT filter(derivative(process.disk.operations, 1 second), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('{guid}') AND {write_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {write_process_filter}) AS '{label} - {write_process_pid} - {write_process_name}')"
+  },
+  {
+    "id": "process_i_o_total_write_bytes",
+    "title": "Process I/O total write bytes",
+    "check": "number_in_healthy_range",
+    "args": [
+      "-1000000000000",
+      "1000000000000",
+      "write"
+    ],
+    "nrql": "SELECT filter(average(process.disk.io), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('{guid}') AND {write_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {write_process_filter}) AS '{label} - {write_process_pid} - {write_process_name}')"
+  },
+  {
+    "id": "process_i_o_total_write_count",
+    "title": "Process I/O total write count",
+    "check": "number_gte_zero",
+    "args": [
+      "write"
+    ],
+    "nrql": "SELECT filter(average(process.disk.operations), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('{guid}') AND {write_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {write_process_filter}) AS '{label} - {write_process_pid} - {write_process_name}')"
+  },
+  {
+    "id": "process_i_o_file_descriptor_count",
+    "title": "Process I/O File descriptor count",
+    "check": "number_gte_zero",
+    "args": [
+      "open"
+    ],
+    "nrql": "SELECT average(process.open_file_descriptors) AS 'open' FROM Metric WHERE (entity.guid IN ('{guid}') AND {fd_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {fd_process_filter}) AS '{label} - {fd_process_pid} - {fd_process_name}')"
+  },
+  {
+    "id": "process_threads",
+    "title": "Process threads",
+    "check": "number_gte_zero",
+    "args": [
+      "threads"
+    ],
+    "nrql": "SELECT average(process.threads) AS 'threads' FROM Metric WHERE (entity.guid IN ('{guid}') AND {threads_process_filter}) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND {threads_process_filter}) AS '{label} - {threads_process_pid} - {threads_process_name}')"
+  }
+]

@@ -1,0 +1,118 @@
+mceDnsSuffix: ""
+imageVersion: 0.153.0
+replicas: 3
+logLevel: info
+otelNamespace: otel
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 250Mi
+  limits:
+    cpu: 500m
+    memory: 500Mi
+
+storage:
+  storageClassName: ""
+
+draining:
+  terminationGracePeriodSeconds: 120
+  preStop:
+    timeoutSeconds: 90
+    pollIntervalSeconds: 5
+
+startupProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  successThreshold: 1
+  failureThreshold: 3
+
+logs:
+  queueSize: 200000
+  consumers: 12
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 1000
+    sendBatchMaxSize: 2000
+    timeout: 2s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+metrics:
+  queueSize: 200000
+  consumers: 12
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 2000
+    sendBatchMaxSize: 5000
+    timeout: 1s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+# Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for
+# outbound TLS exporters. Only needed where endpoints are signed by a private CA
+# or TLS is intercepted (e.g. a corporate proxy); otherwise the image's public
+# roots are used. The custom-ca ConfigMap must exist in the namespace when enabled.
+customCA:
+  enabled: false
+
+debug:
+  enabled: false
+  storage:
+    size: 5Gi
+  fileExporter:
+    path: /var/lib/otelcol/debug
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 2
+
+test:
+  receive_fail: false
+  splunk_fail: false
+  newrelic_fail: false
+
+
+# Corporate environment settings, shared with any subcharts. pc-dae-gitops clusters set them from the cluster-config
+# ConfigMap, see lib/obs-lib and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to use the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY for outbound connections
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt for outbound connections

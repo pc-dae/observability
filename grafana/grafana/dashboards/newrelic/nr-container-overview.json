@@ -1,0 +1,507 @@
+{
+  "uid": "nr-container-overview",
+  "title": "New Relic / Container Overview",
+  "description": "The Kubernetes cluster explorer's container overview, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)",
+          "refId": "namespace"
+        },
+        "definition": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)"
+      },
+      {
+        "name": "pod",
+        "label": "Pod",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\"}, k8s_pod_name)",
+          "refId": "pod"
+        },
+        "definition": "label_values(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\"}, k8s_pod_name)"
+      },
+      {
+        "name": "container",
+        "label": "Container",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_container_ready{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}, k8s_container_name)",
+          "refId": "container"
+        },
+        "definition": "label_values(k8s_container_ready{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}, k8s_container_name)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CPU usage seconds",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT rate(sum(getField(container_cpu_usage_seconds_total, count)), 1 second) as 'usage' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `cpu_usage_seconds`, see the observability repository's metrics-tests.\n\nNew Relic stores Prometheus counters as deltas between scrapes, rate(sum(x), 1 second) is their sum divided by the window, increase(x[$window]) / $window here",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(container_cpu_usage_seconds_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval])) / $__range",
+          "legendFormat": "CPU usage seconds",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "CPU utilization",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT max(container.cpu.usage or container.cpu.utilization) as 'utilization' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `cpu_utilization`, see the observability repository's metrics-tests.\n\ncontainer.cpu.usage from kubeletstats, in cores",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(container_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval]))",
+          "legendFormat": "CPU utilization",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Memory usage bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT max(container_memory_working_set_bytes) as 'usage' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `memory_usage_bytes`, see the observability repository's metrics-tests.\n\ncAdvisor's container_memory_working_set_bytes, the container label selects it rather than the kubeletstats metric of the same name",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval]))",
+          "legendFormat": "Memory usage bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Memory utilization",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT max(container_memory_working_set_bytes) * 100 / filter(max(kube_pod_container_resource_limits), where resource = 'memory') as 'utilization' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `memory_utilization`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval])) * 100 / max(max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\",resource=\"memory\"}[$__interval]))",
+          "legendFormat": "Memory utilization",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Storage usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT max(container.filesystem.usage) as 'usage' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `storage_usage`, see the observability repository's metrics-tests.\n\nkubeletstats container.filesystem.usage, the container's writable layer",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval]))",
+          "legendFormat": "Storage usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Storage utilization",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT max(container.filesystem.usage) / max(container.filesystem.capacity) * 1000 as 'utilization' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `storage_utilization`, see the observability repository's metrics-tests.\n\nAs the New Relic query, usage / capacity * 1000",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval])) / max(max_over_time(container_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval])) * 1000",
+          "legendFormat": "Storage utilization",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Restart count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT latest(kube_pod_container_status_restarts_total) AS 'count' WHERE metricName= 'kube_pod_container_status_restarts_total' AND entity.guid = '<entity.guid>'\n```\n\nMetrics test `restart_count`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as deltas between scrapes, latest() is the last delta, the last per second increase times the scrape interval here",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(irate(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__range]) * scrape_interval(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__range]))",
+          "legendFormat": "Restart count",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    }
+  ]
+}

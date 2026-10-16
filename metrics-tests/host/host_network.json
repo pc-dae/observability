@@ -1,0 +1,50 @@
+{
+  "transmit_bytes": {
+    "value": "net.if.tx_bytes_total",
+    "vm_counter": "system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "transmit_dropped": {
+    "value": "net.if.tx_dropped_total",
+    "vm_counter": "system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "transmit_errors": {
+    "value": "net.if.tx_errors_total",
+    "vm_counter": "system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "transmit_packets": {
+    "value": "net.if.tx_packets_total",
+    "vm_counter": "system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "receive_bytes": {
+    "value": "net.if.rx_bytes_total",
+    "vm_counter": "system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "receive_dropped": {
+    "value": "net.if.rx_dropped_total",
+    "vm_counter": "system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "receive_errors": {
+    "value": "net.if.rx_errors_total",
+    "vm_counter": "system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "receive_packets": {
+    "value": "net.if.rx_packets_total",
+    "vm_counter": "system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  }
+}

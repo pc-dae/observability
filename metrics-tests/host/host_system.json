@@ -1,0 +1,66 @@
+{
+  "cpu": {
+    "value": "cpu.utilization_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "load_average_1m": {
+    "value": "load.1m",
+    "tolerance": 80,
+    "note": "The load average now against a 10 minute average or the latest in the window, they only agree when the load is steady"
+  },
+  "load_average_5m": {
+    "value": "load.5m",
+    "tolerance": 80,
+    "note": "The load average now against a 10 minute average or the latest in the window, they only agree when the load is steady"
+  },
+  "load_average_15m": {
+    "value": "load.15m",
+    "tolerance": 80,
+    "note": "The load average now against a 10 minute average or the latest in the window, they only agree when the load is steady"
+  },
+  "memory_used": {
+    "value": "memory.used_percent",
+    "tolerance": 10
+  },
+  "cpu_user": {
+    "value": "cpu.user_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "cpu_system": {
+    "value": "cpu.system_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "cpu_idle": {
+    "value": "cpu.idle_percent",
+    "tolerance": 10
+  },
+  "memory_bytes_free": {
+    "value": "memory.nr_free_bytes",
+    "tolerance": 10,
+    "note": "otel-node sends New Relic the free, buffered, cached and slab_reclaimable states as free"
+  },
+  "memory_bytes_used": {
+    "value": "memory.used_bytes",
+    "tolerance": 10
+  },
+  "memory_bytes_total": {
+    "value": "memory.total_bytes",
+    "tolerance": 2,
+    "known_difference": "otel-node's New Relic pipeline deliberately counts buffered, cached and slab_reclaimable memory as free, as it's effectively available. hostmetrics' used is already total - MemAvailable, and MemAvailable is less than their sum, so used + free is about 6% more than the host's memory. Sending free as total - used, MemAvailable, would fix it, deferred for now"
+  },
+  "swap_free_bytes": {
+    "value": "swap.free_bytes",
+    "tolerance": 0
+  },
+  "swap_used_bytes": {
+    "value": "swap.used_bytes",
+    "tolerance": 0
+  },
+  "swap_total_bytes": {
+    "value": "swap.total_bytes",
+    "tolerance": 0
+  }
+}

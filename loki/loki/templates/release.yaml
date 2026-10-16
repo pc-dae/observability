@@ -1,0 +1,27 @@
+{{- /*
+The upstream loki and alloy charts, with the global.corp mirror and image pull secret added to .Values.loki and
+.Values.alloy. Neither accesses the internet, so the proxy and custom-ca are not used.
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $loki := deepCopy .Values.loki }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $loki "path" (list "global" "imageRegistry") "value" .) }}
+{{- end }}
+{{- /* The loki chart has no global image pull secrets */}}
+{{- include "obs.append" (dict "values" $loki "path" (list "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- /* On osc there is no local-ca-issuer, so the cert-manager Ingress yields no Route. Disable the upstream
+Ingress and render an edge Route (templates/route.yaml) served by the cluster default wildcard cert instead. */}}
+{{- if has .Values.clusterType (list "osc") }}
+{{- include "obs.set" (dict "values" $loki "path" (list "ingress" "enabled") "value" false) }}
+{{- end }}
+{{- $name := .Values.upstream.loki.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" .Values.upstream.loki "name" $name "values" $loki) }}
+{{- if .Values.alloy.enabled }}
+{{- $alloy := omit (deepCopy .Values.alloy) "enabled" }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $alloy "path" (list "global" "image" "registry") "value" .) }}
+{{- end }}
+{{- include "obs.append" (dict "values" $alloy "path" (list "global" "image" "pullSecrets") "items" $corp.pullSecrets) }}
+{{- $name := .Values.upstream.alloy.releaseName | default (printf "%s-alloy" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" .Values.upstream.alloy "name" $name "values" $alloy) }}
+{{- end }}

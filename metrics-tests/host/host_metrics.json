@@ -1,0 +1,59 @@
+{
+  "memory_free_bytes_bytes": {
+    "value": "memory.nr_free_bytes",
+    "tolerance": 10,
+    "note": "otel-node sends New Relic the free, buffered, cached and slab_reclaimable states as free"
+  },
+  "memory_used_bytes_bytes": {
+    "value": "memory.used_bytes",
+    "tolerance": 10
+  },
+  "disk_read_i_o_operations_ops_s": {
+    "value": "disk.read_ops_total",
+    "vm_counter": "system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"read\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "disk_write_i_o_operations_ops_s": {
+    "value": "disk.write_ops_total",
+    "vm_counter": "system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"write\"}",
+    "tolerance": 2,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_in_bytes_s": {
+    "value": "net.all.rx_bytes_total",
+    "vm_counter": "system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_in_packets_s": {
+    "value": "net.all.rx_packets_total",
+    "vm_counter": "system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_in_dropped_packets_s": {
+    "value": "net.all.rx_dropped_total",
+    "vm_counter": "system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_out_bytes_s": {
+    "value": "net.all.tx_bytes_total",
+    "vm_counter": "system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_out_packets_s": {
+    "value": "net.all.tx_packets_total",
+    "vm_counter": "system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  },
+  "network_out_packets_s_2": {
+    "value": "net.all.tx_packets_total",
+    "vm_counter": "system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics"
+  }
+}

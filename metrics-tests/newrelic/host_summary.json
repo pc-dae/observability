@@ -1,0 +1,60 @@
+[
+  {
+    "id": "cpu_utilization_healthy",
+    "title": "CPU utilization (%) healthy",
+    "check": "number_in_healthy_range",
+    "args": [
+      "0",
+      "{cpu_max}"
+    ],
+    "nrql": "FROM Metric SELECT average(1 - system.cpu.utilization) * 100 AS 'CPU utilization (%)' WHERE entity.guid = '{guid}' AND state = 'idle'"
+  },
+  {
+    "id": "memory_utilization_healthy",
+    "title": "Memory utilization (%) healthy",
+    "check": "number_in_healthy_range",
+    "args": [
+      "0",
+      "{memory_max}"
+    ],
+    "nrql": "FROM Metric SELECT average(system.memory.utilization) * 100 AS 'Memory utilization (%)' WHERE entity.guid = '{guid}' AND state = 'used'"
+  },
+  {
+    "id": "storage_utilization_healthy",
+    "title": "Storage utilization (%) healthy",
+    "check": "number_in_healthy_range",
+    "args": [
+      "0",
+      "{storage_max}"
+    ],
+    "nrql": "FROM Metric SELECT average(system.filesystem.utilization) * 100 AS 'Storage utilization (%)' WHERE entity.guid = '{guid}' AND `type` != 'squashfs'"
+  },
+  {
+    "id": "network_traffic_present",
+    "title": "Network traffic present",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.io), 1 second) AS 'Transmit bytes per second' FROM Metric WHERE entity.guid = '{guid}' AND device != 'lo' FACET CASES(WHERE direction = 'transmit' AS 'Transmit bytes per second', WHERE direction = 'receive' AS 'Receive bytes per second')"
+  },
+  {
+    "id": "disk_usage",
+    "title": "Disk Usage",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT latest(system.filesystem.utilization) * 100 AS 'USED %' FROM Metric WHERE entity.guid = '{guid}' AND type != 'squashfs' AND metricName = 'system.filesystem.utilization' FACET device LIMIT 4"
+  },
+  {
+    "id": "load",
+    "title": "Load",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT latest(`system.cpu.load_average.1m`) as '1 minute', latest(`system.cpu.load_average.5m`) AS '5 minutes', latest(`system.cpu.load_average.15m`) AS '15 minutes' FROM Metric WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "processes_runing",
+    "title": "Processes runing",
+    "check": "facets_present",
+    "args": [],
+    "nrql": "SELECT filter(latest(process.cpu.utilization) * 100, WHERE state = 'user') + filter(latest(process.cpu.utilization) * 100, WHERE state = 'system') AS 'CPU %' FROM Metric FACET process.pid as 'Process ID', process.executable.name as 'Process display name' WHERE entity.guid = '{guid}' AND state in ('user', 'system') LIMIT 100"
+  }
+]

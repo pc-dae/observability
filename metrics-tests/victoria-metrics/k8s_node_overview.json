@@ -1,0 +1,151 @@
+[
+  {
+    "id": "node_ready",
+    "metricsql": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"Ready\"}[$window]) == 1)",
+    "panel": "table",
+    "unit": "none",
+    "legend": "{{condition}} {{status}}",
+    "note": "The series with the value 1 is the node's current status, otel-cluster only sends those to New Relic"
+  },
+  {
+    "id": "memory_pressure",
+    "metricsql": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"MemoryPressure\"}[$window]) == 1)",
+    "panel": "table",
+    "unit": "none",
+    "legend": "{{condition}} {{status}}"
+  },
+  {
+    "id": "disk_pressure",
+    "metricsql": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"DiskPressure\"}[$window]) == 1)",
+    "panel": "table",
+    "unit": "none",
+    "legend": "{{condition}} {{status}}"
+  },
+  {
+    "id": "pid_pressure",
+    "metricsql": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"PIDPressure\"}[$window]) == 1)",
+    "panel": "table",
+    "unit": "none",
+    "legend": "{{condition}} {{status}}"
+  },
+  {
+    "id": "cpu_since_1_hour_ago",
+    "metricsql": {
+      "cpu": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+      "cpu 1 hour ago": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window] offset 1h)) * 100"
+    },
+    "panel": "stat",
+    "unit": "percent",
+    "note": "NRQL's COMPARE WITH 1 hour ago is the second query, with offset 1h"
+  },
+  {
+    "id": "memory_since_1_hour_ago",
+    "metricsql": {
+      "memory": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+      "memory 1 hour ago": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window] offset 1h)) * 100"
+    },
+    "panel": "stat",
+    "unit": "percent",
+    "note": "NRQL's COMPARE WITH 1 hour ago is the second query, with offset 1h"
+  },
+  {
+    "id": "pod_capacity_since_1_hour_ago",
+    "metricsql": {
+      "PodCap": "count(count by (namespace, pod) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase=\"Running\"}[$window]) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$window]))) / max(last_over_time(kube_node_status_allocatable{cluster=\"$cluster\",node=\"$host\",resource=\"pods\"}[$window])) * 100",
+      "PodCap 1 hour ago": "count(count by (namespace, pod) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase=\"Running\"}[$window] offset 1h) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$window] offset 1h))) / max(last_over_time(kube_node_status_allocatable{cluster=\"$cluster\",node=\"$host\",resource=\"pods\"}[$window] offset 1h)) * 100"
+    },
+    "panel": "stat",
+    "unit": "percent",
+    "tolerance": 10,
+    "note": "Running pods on the node as a percentage of its allocatable pods. kube_pod_status_phase has no node label, the node is from kube_pod_info. NRQL counts every pod running at some point in the window, so it differs while pods start and stop"
+  },
+  {
+    "id": "cpu_usage_allocatable",
+    "metricsql": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "cpu_average_load",
+    "metricsql": {
+      "5mins": "max(last_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))",
+      "1mins": "max(last_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))",
+      "15mins": "max(last_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))"
+    },
+    "unit": "short"
+  },
+  {
+    "id": "memory_usage",
+    "metricsql": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "problem_pods",
+    "metricsql": "max by (namespace, pod, phase) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase!~\"Running|Succeeded\"}[$window]) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$window]))",
+    "panel": "table",
+    "unit": "none",
+    "legend": "{{namespace}}/{{pod}} {{phase}}",
+    "note": "The node's pods whose phase isn't Running or Succeeded, the New Relic table also shows their readiness, restarts and waiting and terminated reasons"
+  },
+  {
+    "id": "fs_capacity",
+    "metricsql": {
+      "fs": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+      "fs 1 hour ago": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window] offset 1h)) * 100"
+    },
+    "panel": "stat",
+    "unit": "percent",
+    "note": "The average utilisation of the node's filesystems, NRQL's COMPARE WITH 1 hour ago is the second query"
+  },
+  {
+    "id": "runtime_fs_capacity",
+    "metricsql": {
+      "fs": "max(last_over_time(k8s_node_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) / max(last_over_time(k8s_node_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+      "fs 1 hour ago": "max(last_over_time(k8s_node_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window] offset 1h)) / max(last_over_time(k8s_node_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window] offset 1h)) * 100"
+    },
+    "panel": "stat",
+    "unit": "percent",
+    "note": "kubelet's node filesystem, NRQL's COMPARE WITH 1 hour ago is the second query"
+  },
+  {
+    "id": "network_telemetry",
+    "metricsql": {
+      "Received": "max(max_over_time(increase(container_network_receive_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$window:10s])) / 1000",
+      "Transmitted": "max(max_over_time(increase(container_network_transmit_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$window:10s])) / 1000",
+      "Errors": "(max(max_over_time(increase(container_network_receive_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$window:10s])) or vector(0)) / 1000 + (max(max_over_time(increase(container_network_transmit_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$window:10s])) or vector(0)) / 1000"
+    },
+    "panel": "stat",
+    "unit": "deckbytes",
+    "tolerance": 10,
+    "note": "New Relic stores the cAdvisor counters as deltas, so NRQL's max() is the largest increase between two scrapes of any interface, in kB. increase() over 30s, every 10s, finds the increase between each pair of scrapes. A new series' first New Relic delta is its total since it started, e.g. a new pod's, which VictoriaMetrics doesn't see, so New Relic is higher for a window after a pod starts"
+  },
+  {
+    "id": "pv_usage",
+    "metricsql": "max by (namespace, persistentvolumeclaim) (last_over_time(kubelet_volume_stats_capacity_bytes{cluster=\"$cluster\",node=\"$host\"}[$window])) / 1048576",
+    "panel": "table",
+    "unit": "decmbytes",
+    "legend": "{{namespace}}/{{persistentvolumeclaim}}",
+    "note": "The persistent volumes mounted on the node, in MB. The NRQL filters k8s.persistent = 'true', which these collectors don't set, so New Relic returns no rows. kubelet_volume_stats_* are the persistent volume claims' volumes; k8s_volume_* has no volume name label in VictoriaMetrics"
+  },
+  {
+    "id": "top_5_pods_cpu",
+    "metricsql": "sort_desc(topk(5, sum by (pod, namespace) (rate(container_cpu_usage_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",pod!=\"\"}[$window]))))",
+    "panel": "table",
+    "unit": "short",
+    "legend": "{{namespace}}/{{pod}}",
+    "tolerance": 15,
+    "note": "Cores, the sum of the pod's cAdvisor series, its containers and the pod's cgroup, as NRQL's rate(sum(container_cpu_usage_seconds_total), 1 second) FACET k8s.pod.name. The busiest pods' rates over a short window differ by up to 15% because New Relic's rate() sums its deltas and VictoriaMetrics' uses the samples either side of the window"
+  },
+  {
+    "id": "top_5_pods_memory",
+    "metricsql": "sort_desc(topk(5, avg by (pod, namespace) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",pod!=\"\"}[$window])) / 1073741824))",
+    "panel": "table",
+    "unit": "decgbytes",
+    "legend": "{{namespace}}/{{pod}}",
+    "note": "GiB, the average of the pod's cAdvisor series, as NRQL's average(container_memory_working_set_bytes) FACET k8s.pod.name. pod!=\"\" excludes kubeletstats' container.memory.working_set, which has the same name in VictoriaMetrics"
+  },
+  {
+    "id": "events",
+    "unsupported": "Kubernetes events are OtlpInfrastructureEvent in New Relic and log records in Loki, not metrics, see the Kubernetes / Events dashboard: {service_name=\"kubernetes-events\"}",
+    "panel": "table"
+  }
+]

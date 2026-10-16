@@ -1,0 +1,550 @@
+{
+  "uid": "nr-host-network",
+  "title": "New Relic / Host Network",
+  "description": "The infrastructure host's network page, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      },
+      {
+        "name": "net_if",
+        "label": "Network interface",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}, device)",
+          "refId": "net_if"
+        },
+        "definition": "label_values(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}, device)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Transmit bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.io), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `transmit_bytes`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m) / count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Transmit dropped",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.dropped), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `transmit_dropped`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m) / count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Transmit errors",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.errors), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if')LIMIT 1\n```\n\nMetrics test `transmit_errors`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m) / count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Transmit packets",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.packets), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `transmit_packets`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m) / count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"transmit\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Receive bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.io), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `receive_bytes`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m) / count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Receive dropped",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.dropped), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `receive_dropped`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m) / count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Receive errors",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.errors), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `receive_errors`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m) / count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Receive packets",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.network.packets), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) FACET CASES (WHERE (entity.guid = '<entity.guid>' AND device = '$net_if') AS '$host - $net_if') LIMIT 1\n```\n\nMetrics test `receive_packets`, see the observability repository's metrics-tests.\n\nNew Relic stores the counter as a delta per collection interval and average() is the average delta, the increase over the number of samples. New Relic stores each delta at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "increase(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m) / count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device=\"$net_if\",direction=\"receive\"}[$__interval] offset -1m)",
+          "legendFormat": "$host - $net_if",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

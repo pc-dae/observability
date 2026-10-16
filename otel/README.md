@@ -1,0 +1,206 @@
+> **Confidentiality:** Internal
+> **Document Status:** DRAFT - REVIEWED BY AI
+
+# OpenTelemetry collectors
+
+| Chart | Runs as | Collects |
+| --- | --- | --- |
+| `node/otel-node` | DaemonSet | Container logs, host metrics, kubelet stats and cAdvisor on each node |
+| `cluster/otel-cluster` | StatefulSet | kube-state-metrics, the control plane, Kubernetes cluster metrics and events |
+| `gateway/otel-gateway` | StatefulSet | Receives from the node and cluster collectors, and exports to the targets |
+| `forwarder/otel-forwarder` | Deployment | Forwards from gateways in `mode: forward` to New Relic and Splunk |
+| `host/otel-collector` | Virtual machines | Host metrics and logs outside Kubernetes |
+
+The rest of this README covers the node, cluster and gateway charts.
+
+## Cluster type, role and platform
+
+Set `clusterType` and `clusterRole` in each chart. Rendering fails if either value isn't in the tables below.
+
+| `clusterType` | Platform | Use for |
+| --- | --- | --- |
+| `crc` | openshift | OpenShift Local on a MacBook |
+| `osc` | openshift | OpenShift clusters (the default). Replaces `tks` |
+| `eks` | kubernetes | AWS EKS |
+| `k8s` | kubernetes | Any other Kubernetes cluster, e.g. Kind and Docker Desktop. pc-dae-gitops sets `k8s`. Replaces `kind` |
+
+| `clusterRole` | Cluster |
+| --- | --- |
+| `hst` | Hosted cluster (the default) |
+| `acm` | ACM hub |
+| `mvm` | Management cluster for virtual machines |
+| `mks` | Management cluster for hosted Kubernetes clusters |
+
+The roles describe OpenShift clusters, but may be used for other cluster types in the future. The gateway adds the role to the data it sends to New Relic as the `cluster.role` resource attribute. Nothing else depends on it yet.
+
+Settings that differ between OpenShift and Kubernetes are under `platforms.openshift` and `platforms.kubernetes` in each chart's `values.yaml`, rather than in the templates. The `otel.platform` helper selects the set to use. `crc`-only behaviour, such as the ClusterLogForwarder receivers and unique host names on a MacBook, still checks `clusterType` directly.
+
+| Setting | OpenShift | Kubernetes |
+| --- | --- | --- |
+| kube-state-metrics (otel-cluster) | `openshift-monitoring`, https, `https-main` port | `kube-system`, http, `http` port, as deployed by pc-dae-gitops |
+| Controller manager and scheduler (otel-cluster) | `openshift-kube-*` services | kube-system pods, when `platforms.kubernetes.controlPlaneComponents` is true. Needs their metrics bound to all addresses, e.g. `resources/kind-extras/metrics.yaml` in pc-dae-gitops. Not available on EKS |
+| Node CPU and memory requests (otel-cluster) | Federated from the OpenShift monitoring Prometheus | Not collected. Calculate them from `kube_pod_container_resource_requests` when querying |
+| Service CA for scrapes (otel-cluster) | `service-ca.crt` | Service account `ca.crt` |
+| Pod security context (otel-cluster, otel-gateway) | Assigned by the SCC | User and group 10001 |
+| Filesystem mount point (otel-node hostmetrics) | `/sysroot` | `/` |
+| node-exporter (otel-node, VictoriaMetrics only) | https:9100, behind kube-rbac-proxy | http:9100 |
+| CoreDNS (otel-cluster, VictoriaMetrics only) | Disabled by default, not tested | kube-system pods with `k8s-app=kube-dns`, port 9153 |
+
+## Node names
+
+Node and host names are the node's name plus `hostSuffix`, e.g. `crc-otel` or `local-worker-otel`, for every cluster type and target.
+
+`hostSuffix` is empty by default. Set it, to the same value in otel-node and otel-gateway, to tell the data sent by these collectors apart from that sent by other collectors on the cluster, e.g. the New Relic agent, so you can compare them. The names aren't made unique across clusters. OpenShift Local nodes are all called `crc`, and Kind clusters created with the same name have the same node names. So only one crc cluster, and one Kind or Docker Desktop cluster, can send to a New Relic account or Splunk index without their hosts being merged. The `k8s.cluster.name` attribute still tells clusters apart.
+
+The suffix is added in both collectors. The gateway's `k8sattributes` processor resets `k8s.node.name` to the node's real name, and kube-state-metrics data from otel-cluster carries real node names in its labels. The suffix is only added if a name doesn't already end with it, so adding it more than once has no effect.
+
+| Target | Attributes | Set by |
+| --- | --- | --- |
+| New Relic | Resource `host.name`, `host.id`, `k8s.node.name`, `nodeName`. Data point `k8s.node.name`, and `created_by_name` and `owner_name` of `kube_pod_info` and `kube_pod_owner` for pods owned by a node | otel-node `resource/set_unique_host` and `resource/force_node_name`. otel-gateway `transform/node_name_suffix`, `transform/kube_pod_info_node_name_suffix` and `transform/kube_pod_owner_node_name_suffix` |
+| Splunk | Resource and log `k8s.node.name`, `host.name`, `kubernetes.host` | otel-node as for New Relic. otel-gateway `transform/log_node_name_suffix` and `transform/log_resource_node_name_suffix` |
+| VictoriaMetrics | `node` and `nodename` labels, and the `kube_pod_info` and `kube_pod_owner` labels as for New Relic | otel-node and otel-gateway `transform/victoriametrics_node_name` |
+| Loki | As for Splunk, plus resource `host.id`, and the log `node` and `event.source.host` attributes | otel-gateway `transform/loki_node_name` |
+
+For New Relic, otel-cluster moves the kube-state-metrics `node` label to the `k8s.node.name` resource attribute, so the gateway adds the suffix to it with the other node names.
+
+## Targets
+
+Enable the targets in the `targets` values of each chart. The gateway exports to them, and the node and cluster collectors only send the data the enabled targets need.
+
+| Target | Default | Receives |
+| --- | --- | --- |
+| `newrelic` | enabled | Metrics and Kubernetes events, after the New Relic specific processing. Set `endpoint` in otel-gateway |
+| `splunk` | enabled | Container logs, when `logging.enabled` is also true (otel-gateway). Set `endpoint` and `index` in otel-gateway |
+| `victoriametrics` | disabled | Prometheus format metrics: kube-state-metrics, cAdvisor, kubelet `/metrics`, node-exporter, API server, CoreDNS, VictoriaMetrics, Loki and the collectors' own metrics |
+| `loki` | disabled | Container logs and Kubernetes events |
+
+### VictoriaMetrics and Loki metrics
+
+When `targets.victoriametrics` is enabled, otel-cluster also scrapes the VictoriaMetrics, VictoriaMetrics operator and Loki pods deployed by the charts in this repository, every 30 seconds (`backendScrapeInterval`). The Grafana VictoriaMetrics and Loki dashboards use these metrics. Each entry under `backends` in the otel-cluster values selects pods by namespace and label and scrapes one container port. The entry's key is the `job` label, and `target` names the target it belongs to:
+
+| Job | Target | Namespace | Pod label | Port |
+| --- | --- | --- | --- | --- |
+| `victoria-metrics` | `victoriametrics` | `victoria-metrics` | `app.kubernetes.io/name=vmsingle` | 8428 |
+| `victoria-metrics-operator` | `victoriametrics` | `victoria-metrics` | `app.kubernetes.io/name=victoria-metrics-operator` | 8080 |
+| `loki` | `loki` | `loki` | `app.kubernetes.io/name=loki` | 3100 |
+
+A backend is only scraped when its target is enabled and its `inCluster` setting in the otel-cluster values is true, the default. Change `namespace` if the charts are deployed elsewhere, or set `enabled: false` to stop a scrape.
+
+### VictoriaMetrics and Loki on another cluster
+
+VictoriaMetrics and Loki can run on a different cluster from the one being monitored. On the monitored cluster:
+
+- In otel-gateway, set `targets.victoriametrics.endpoint` and `targets.loki.endpoint` to URLs that reach the services on the other cluster, e.g. through a route or ingress.
+- In otel-cluster, set `inCluster: false` for the remote targets. Their pods aren't scraped, because they don't run on this cluster. The VictoriaMetrics and Loki metrics come from otel-cluster on the cluster where they're deployed, with `inCluster` left as true.
+
+VictoriaMetrics and Loki can be on different clusters, so `inCluster` is set for each target separately. With VictoriaMetrics remote and Loki local, otel-cluster still scrapes Loki and sends its metrics to the remote VictoriaMetrics.
+
+#### Authentication and TLS
+
+Remote endpoints often need credentials and a private CA. Each of `targets.victoriametrics` and `targets.loki` in otel-gateway has optional `auth` and `tls` settings. The secrets and ConfigMaps they name must exist in `otelNamespace`.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `auth.type` | `none` | `basic` reads keys `username` and `password` from `auth.secretName`. `bearer` reads key `token` and sends it as a bearer token |
+| `auth.secretName` | `victoriametrics-auth`, `loki-auth` | Secret holding the credentials, required when `auth.type` isn't `none` |
+| `tls.caConfigMap` | empty | ConfigMap with key `ca.crt` holding the endpoint's CA. When it's empty and the endpoint uses https, the `custom-ca` ConfigMap is used if `customCA.enabled` is true, otherwise the image's public roots |
+| `tls.caKey` | empty | The `caConfigMap` key holding the CA, if it isn't `ca.crt`, e.g. `CA.cer` in the mac-k8s `local-ca` ConfigMap |
+| `tls.clientCertSecret` | empty | `kubernetes.io/tls` secret (keys `tls.crt` and `tls.key`) for mutual TLS |
+| `tls.serverName` | empty | Overrides the server name used to verify the endpoint's certificate |
+| `tls.insecureSkipVerify` | `false` | Skips verifying the endpoint's certificate, for testing only |
+
+For example, with basic authentication to VictoriaMetrics and a bearer token for Loki, both behind a private CA:
+
+```yaml
+targets:
+  victoriametrics:
+    enabled: true
+    endpoint: https://vminsert.hub.example.com/api/v1/write
+    auth:
+      type: basic                  # secret victoriametrics-auth, keys username and password
+    tls:
+      caConfigMap: hub-ca          # key ca.crt
+  loki:
+    enabled: true
+    endpoint: https://loki.hub.example.com/otlp
+    auth:
+      type: bearer                 # secret loki-auth, key token
+    tls:
+      caConfigMap: hub-ca
+```
+
+With the defaults, the VictoriaMetrics and Loki exporter settings are the same as before these settings were added.
+
+Use the same `targets` settings in all three charts. The gateway also takes the endpoints, and otel-cluster takes `inCluster`:
+
+```yaml
+targets:
+  newrelic:
+    endpoint: https://otlp.eu01.nr-data.net
+  splunk:
+    endpoint: https://splunk-hec.kuberenetes.local.internal
+    index: main
+  victoriametrics:
+    enabled: true
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write   # Prometheus remote write
+  loki:
+    enabled: true
+    endpoint: http://loki.loki.svc:3100/otlp                               # OTLP, the exporter adds /v1/logs
+```
+
+If `targets.newrelic` is disabled, the gateway doesn't need the `newrelic-key` secret; if `targets.splunk` is disabled, it doesn't need the `splunk-hec-token` secret. Rendering fails if no target is enabled.
+
+### How the VictoriaMetrics pipelines work
+
+The New Relic pipelines change the data, e.g. by converting counters to deltas, filtering low data mode metrics and renaming. So the VictoriaMetrics copy branches off at the receivers, before any of that processing.
+
+The node and cluster collectors send the Prometheus format metrics to the gateway on port 4329. The gateway adds a `cluster` label set from `clusterName` and writes them to VictoriaMetrics using Prometheus remote write. The OpenTelemetry receivers (hostmetrics, kubeletstats, k8s_cluster) only feed New Relic, because their Kubernetes attributes are resource attributes, which Prometheus remote write drops.
+
+The kube-state-metrics, cAdvisor and control plane scrapes are shared between the targets. When `targets.victoriametrics` is enabled, their `drop_metrics` lists move from `metric_relabel_configs` to filter processors in the New Relic pipelines. That way New Relic gets the same metrics and VictoriaMetrics gets the full set. Use `drop_metrics.victoriametrics` in otel-node and otel-cluster to drop metrics from the VictoriaMetrics pipelines.
+
+Every collector scrapes its own metrics at `127.0.0.1:8888`, so a `pod` label keeps each collector's series separate in VictoriaMetrics.
+
+## Corporate environments
+
+Set `global.corp` to use a mirror registry, an image pull secret, a proxy and additional root CAs, see [obs-lib](../lib/obs-lib/README.md). All the charts pull their images from the mirror with the image pull secret. The gateway and forwarder collectors also use the proxy and trust the root CAs when they send to the targets, instead of the OpenShift (`osc`) proxy settings. `customCA` is unchanged. pc-dae-gitops sets them from the `cluster-config` ConfigMap.
+
+The charts depend on the `obs-lib` library chart, so run `helm dependency build` before rendering them locally, e.g. `helm dependency build otel/gateway/otel-gateway`.
+
+## Kind example
+
+On a pc-dae-gitops Kind cluster, deploy the [victoria-metrics](../victoria-metrics/README.md), [loki](../loki/README.md) and [grafana](../grafana/README.md) charts. For the node dashboards, also deploy node-exporter, e.g. the `prometheus-node-exporter` chart, which uses host networking. Then use these values for otel-node, otel-cluster and otel-gateway:
+
+```yaml
+clusterType: k8s
+clusterName: <cluster name>
+targets:
+  newrelic:
+    enabled: false
+  splunk:
+    enabled: false
+  victoriametrics:
+    enabled: true
+  loki:
+    enabled: true
+```
+
+To send to New Relic as well, leave `targets.newrelic` enabled and provide the `newrelic-key` secret.
+
+## Checking changes
+
+The New Relic and Splunk output must not change for OpenShift clusters unless intended. Before and after changing a chart, render it with `helm template` for `clusterType` `crc`, `osc` and `k8s`, with and without `hostSuffix`, and compare the output. The branch that added the targets and platforms rendered identically for `crc` and `tks` (now `osc`) with the default values.
+
+`otelcol-contrib validate --config=<file>` checks a rendered `collector.yaml`. It needs `/var/run/secrets/kubernetes.io/serviceaccount` and, for otel-node, `/hostfs` and `/var/lib/otelcol/node-allocatable/processor-config.yaml` to exist.
+
+## Testing
+
+The charts were tested on a two-node Kind v0.33.0 cluster (Kubernetes v1.37.0, arm64) with collector 0.153.0, kube-state-metrics 8.6.0, prometheus-node-exporter, and the victoria-metrics, loki and grafana charts:
+
+- **Targets only:** with the VictoriaMetrics and Loki targets only, all collectors started without errors, and every scrape job was up with a `cluster` label.
+- **Logs and events:** container logs and Kubernetes events reached Loki.
+- **Dashboards:** the dashboards had data; see the [grafana README](../grafana/README.md#verification).
+- **New Relic output:** the gateway's New Relic pipeline output was captured with the debug file exporter, with VictoriaMetrics disabled and then enabled. The same metrics were sent. The only difference was `kube_pod_container_status_waiting_reason`, which kube-state-metrics only reports while a container is waiting, so it depends on pod state during the capture.
+- **Validation:** rendered configurations pass `otelcol-contrib validate` for `crc`, `tks` and `k8s`, with the default targets and with all four targets enabled, and for a range of other target, debug and `mode: forward` combinations.
+- **Node names:** after the change to node name plus `hostSuffix` only, rendered otel-gateway configurations for `crc`, `osc` and `k8s`, with and without `hostSuffix` and with all four targets, pass `otelcol-contrib validate` 0.153.0. The otel-node configurations reference only defined processors, but `validate` can't complete them on macOS, because the hostmetrics `root_path` is Linux only and there is no service account token. The `osc` and `eks` output is unchanged. The earlier node name processors were run on sample metrics and logs, twice in a row, and set each name once. The suffix statements are the same as before.
+
+Not tested: OpenShift clusters (crc, osc), EKS, `mode: forward` with the VictoriaMetrics or Loki targets, VictoriaMetrics and Loki on another cluster, and the OpenShift node-exporter and CoreDNS scrapes. On `osc`, the gateway's `NO_PROXY` must include the VictoriaMetrics and Loki services when they're on the same cluster. When they're on another cluster, the proxy must allow access to their endpoints.

@@ -1,0 +1,264 @@
+imageVersion: 0.162.0
+clusterType: osc # crc for OpenShift Local, osc for OpenShift, eks for AWS EKS, k8s for any other Kubernetes cluster
+clusterRole: hst # hst hosted, acm ACM hub, mvm management cluster for VMs, mks management cluster for hosted Kubernetes clusters
+logLevel: info
+otelNamespace: otel #.  Our test clusters use otel-test namespace
+
+# Destinations for telemetry, the gateway exports to them, the node and cluster collectors only send data needed by enabled targets.
+# VictoriaMetrics and Loki are deployed by the victoria-metrics and loki charts in this repository.
+targets:
+  newrelic:
+    enabled: true
+  splunk:
+    enabled: true
+  # Set inCluster to false when VictoriaMetrics or Loki are deployed on another cluster, so their pods are not
+  # scraped here. Their metrics are scraped by otel-cluster on the cluster they are deployed on.
+  victoriametrics:
+    enabled: false
+    inCluster: true
+    # Enabled by default: also send the k8s_cluster OTLP metrics to VictoriaMetrics,
+    # promoting Kubernetes resource attributes to Prometheus labels. Set false to disable
+    # (e.g. to reduce cardinality).
+    includeResourceMetrics: true
+  loki:
+    enabled: false
+    inCluster: true
+
+# Platform specific settings, openshift is used for crc and osc clusters, kubernetes for eks and k8s clusters.
+platforms:
+  openshift:
+    serviceCAFile: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt # CA for OpenShift service serving certificates
+    kubeStateMetrics:
+      namespace: openshift-monitoring
+      scheme: https
+      portNames: https-main|https|metrics
+    podSecurityContext: {} # The SCC assigns the user and group
+    federate: true # Node CPU and memory requests from the OpenShift monitoring Prometheus recording rules
+    coreDNS: # Scraped for VictoriaMetrics, not tested on OpenShift, where CoreDNS metrics are served by kube-rbac-proxy
+      enabled: false
+      namespace: openshift-dns
+      podLabel: dns.operator.openshift.io/daemonset-dns
+      podLabelValue: default
+      port: 9154
+      scheme: https
+  kubernetes:
+    serviceCAFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    podSecurityContext: # Needed for runAsNonRoot, the busybox init container image runs as root by default
+      runAsUser: 10001
+      runAsGroup: 10001
+      fsGroup: 10001
+    kubeStateMetrics: # pc-dae-gitops deploys kube-state-metrics in kube-system on Kind clusters
+      namespace: kube-system
+      scheme: http
+      portNames: http|http-metrics|metrics
+    # Scrape the kube-controller-manager and kube-scheduler pods in kube-system. Their metrics endpoints must listen on
+    # all addresses, e.g. using resources/kind-extras/metrics.yaml in pc-dae-gitops when creating a Kind cluster.
+    # Not available on EKS.
+    controlPlaneComponents: false
+    coreDNS: # Scraped for VictoriaMetrics
+      enabled: true
+      namespace: kube-system
+      podLabel: k8s-app
+      podLabelValue: kube-dns
+      port: 9153
+      scheme: http
+
+# Metrics of the VictoriaMetrics and Loki charts in this repository, scraped for VictoriaMetrics and used by the
+# Grafana VictoriaMetrics and Loki dashboards. A backend is scraped when targets.victoriametrics is enabled and its
+# target is enabled with inCluster true, i.e. it is deployed on this cluster.
+# Pods in namespace with podLabel set to podLabelValue are scraped on their container port, the job label is the key.
+backendScrapeInterval: 30s
+backends:
+  victoria-metrics:
+    enabled: true
+    target: victoriametrics
+    namespace: victoria-metrics
+    podLabel: app.kubernetes.io/name
+    podLabelValue: vmsingle
+    port: 8428
+  victoria-metrics-operator:
+    enabled: true
+    target: victoriametrics
+    namespace: victoria-metrics
+    podLabel: app.kubernetes.io/name
+    podLabelValue: victoria-metrics-operator
+    port: 8080
+  loki:
+    enabled: true
+    target: loki
+    namespace: loki
+    podLabel: app.kubernetes.io/name
+    podLabelValue: loki
+    port: 3100
+
+controlplaneScrapeInterval: 60s
+k8sclusterCollectionInterval: 60s
+ksmScrapeInterval: 60s
+openshiftScrapeInterval: 60s
+selfScrapeInterval: 60s
+
+openshift_metrics: []
+
+storage: # Not currently used, uses default storage class
+  storageClassName: ""
+  
+resources:
+  requests:
+    cpu: 250m
+    memory: 250Mi
+  limits:
+    cpu: 500m
+    memory: 500Mi
+
+draining:
+  terminationGracePeriodSeconds: 120
+  preStop:
+    timeoutSeconds: 90
+    pollIntervalSeconds: 5
+
+startupProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  successThreshold: 1
+  failureThreshold: 3
+
+metrics: # Metrics exporter settings
+  queueSize: 20000
+  consumers: 8
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 2000
+    sendBatchMaxSize: 5000
+    timeout: 1s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+pipelines:
+  self:
+    debug: false
+  prometheus_kubernetes:
+    debug: false
+  k8s_cluster:
+    debug: false
+  nr:
+    debug: false
+  k8s_events_newrelic:
+    debug: false
+  ksm:
+    debug: false
+  kubernetes_controllers:
+    debug: false
+  openshift_metrics:
+    debug: false
+  victoriametrics:
+    debug: false
+
+debug:
+  enabled: false
+  storage:
+    size: 5Gi
+  fileExporter:
+    path: /var/lib/otelcol/debug
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 2
+
+# Per-job metric denylist.
+# Default list applies to all clusters. Override the entire list per-cluster in
+# config/<cluster>/config/cluster.yaml, or per-cluster-class via OpenShift policies.
+drop_metrics:
+
+  # When targets.victoriametrics is enabled the ksm list only applies to New Relic, the kube-state-metrics scrape is shared.
+  ksm:
+    - 'kube_pod_status_qos_class'
+    - 'kube_pod_tolerations'
+    - 'kube_secret_.*'
+    - 'kube_pod_annotations'
+    - 'kube_deployment_annotations'
+    - 'kube_namespace_annotations'
+    - 'kube_service_annotations'
+    - 'kube_node_annotations'
+    - 'kube_replicaset_annotations'
+    - 'kube_statefulset_annotations'
+    - 'kube_daemonset_annotations'
+    - 'kube_pod_deletion_timestamp'
+    # - 'kube_pod_labels'
+
+  kubernetes_controller:    # job: kubernetes-apiserver
+    - 'apiserver_flowcontrol_.*'
+    - 'go_gc_.*'
+    - 'apiserver_request_filter_duration_seconds.*'  # histogram
+    - 'apiserver_request_sli_duration_seconds.*'     # histogram
+    - 'apiserver_request_body_size_bytes.*'          # histogram
+    - 'apiserver_response_sizes.*'                   # histogram
+    - 'apiserver_watch_events_sizes.*'               # histogram
+    - 'apiserver_request_timestamp_comparison_time.*' # histogram
+    - 'apiserver_admission_controller_admission_duration_seconds.*'  # histogram
+    - 'apiserver_admission_step_admission_duration_seconds.*'        # histogram
+    - 'apiserver_admission_webhook_admission_duration_seconds.*'     # histogram
+    - 'authentication_token_cache_request_duration_seconds.*'        # histogram
+    - 'etcd_request_duration_seconds.*'              # histogram
+    - 'etcd_requests_total'                          # counter
+    - 'authentication_duration_seconds.*'            # histogram
+    - 'authorization_duration_seconds.*'             # histogram
+    - 'etcd_bookmark_counts'                         # gauge
+    - 'rest_client_request_size_bytes.*'             # histogram
+    - 'rest_client_request_duration_seconds.*'       # histogram
+    - 'rest_client_response_size_bytes.*'            # histogram
+    - 'workqueue_queue_duration_seconds.*'           # histogram
+    - 'workqueue_work_duration_seconds.*'            # histogram
+    - 'apiserver_storage_transformation_duration_seconds.*'  # histogram
+    - 'apiserver_cel_evaluation_duration_seconds.*'          # histogram
+    - 'apiserver_egress_dialer_dial_duration_seconds.*'      # histogram
+    - 'apiserver_client_certificate_expiration_seconds.*'    # histogram
+    - 'apiserver_watch_cache_.*'
+    - 'apiserver_storage_list_.*'
+    - 'apiserver_cache_list_.*'
+    - 'apiserver_storage_events_received_total'      # counter
+    - 'apiserver_watch_cache_events_received_total'  # counter
+    - 'apiserver_selfrequest_total'                  # counter
+    - 'apiserver_init_events_total'                  # counter
+    - 'kubernetes_feature_enabled'                   # gauge
+    - 'watch_cache_capacity'                         # gauge
+    - 'apiserver_request_total'                      # counter
+    - 'apiserver_request_duration_seconds.*'         # histogram
+    - 'apiserver_watch_events_total'                 # counter
+
+  victoriametrics: [] # Metrics dropped from the victoriametrics pipeline
+  controller_manager: []  # job: controller-manager — add metrics to drop here
+  scheduler: []           # job: scheduler — add metrics to drop here
+  openshift_metrics: []
+
+# Corporate environment settings, shared with any subcharts. pc-dae-gitops clusters set them from the cluster-config
+# ConfigMap, see lib/obs-lib and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to use the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY for outbound connections
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt for outbound connections

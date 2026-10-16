@@ -1,0 +1,65 @@
+[
+  {
+    "id": "cpu_usage_seconds",
+    "title": "CPU usage seconds",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT rate(sum(getField(container_cpu_usage_seconds_total, count)), 1 second) as 'usage' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "cpu_utilization",
+    "title": "CPU utilization",
+    "check": "number_gte_zero",
+    "args": [
+      "utilization"
+    ],
+    "nrql": "FROM Metric SELECT max(container.cpu.usage or container.cpu.utilization) as 'utilization' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_usage_bytes",
+    "title": "Memory usage bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT max(container_memory_working_set_bytes) as 'usage' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_utilization",
+    "title": "Memory utilization",
+    "check": "number_gte_zero",
+    "args": [
+      "utilization"
+    ],
+    "nrql": "FROM Metric SELECT max(container_memory_working_set_bytes) * 100 / filter(max(kube_pod_container_resource_limits), where resource = 'memory') as 'utilization' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "storage_usage",
+    "title": "Storage usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT max(container.filesystem.usage) as 'usage' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "storage_utilization",
+    "title": "Storage utilization",
+    "check": "number_gte_zero",
+    "args": [
+      "utilization"
+    ],
+    "nrql": "FROM Metric SELECT max(container.filesystem.usage) / max(container.filesystem.capacity) * 1000 as 'utilization' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "restart_count",
+    "title": "Restart count",
+    "check": "number_gte_zero",
+    "args": [
+      "count"
+    ],
+    "nrql": "FROM Metric SELECT latest(kube_pod_container_status_restarts_total) AS 'count' WHERE metricName= 'kube_pod_container_status_restarts_total' AND entity.guid = '{guid}'"
+  }
+]

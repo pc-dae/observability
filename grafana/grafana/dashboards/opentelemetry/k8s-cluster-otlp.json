@@ -1,0 +1,570 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "datasource",
+          "uid": "grafana"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "OTLP k8s_cluster receiver metrics (k8s.deployment.*, k8s.pod.phase, k8s.node.condition_ready, k8s.container.restarts, k8s.statefulset.*, k8s.daemonset.*) now reaching VictoriaMetrics via the OTEL cluster-collector victoriametrics pipeline when targets.victoriametrics.includeResourceMetrics=true. Resource attrs promoted to labels: k8s_namespace_name, k8s_pod_name, k8s_deployment_name, k8s_statefulset_name, k8s_daemonset_name, k8s_node_name. DISTINCT from the KSM kube_* 'Kubernetes State' dashboard — this shows the OTEL k8s_cluster receiver's view; both should agree. Mirrors New Relic OTEL test-suite assertions: tests/newrelic/tests/common/k8s-dashboard.sh and tests/tks/tks-management-cluster.sh (k8s_cluster-sourced assertions).",
+  "editable": false,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "OTLP-sourced metrics — requires the OTEL collectors to run with targets.victoriametrics.includeResourceMetrics=true. Metric names include add_metric_suffixes suffixes (_ratio/_bytes/_total). If a panel is empty, verify the metric exists in VM via Explore: label_values(__name__) or check the suffix. Mirrors New Relic test-suite assertions in tests/newrelic/tests.",
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "options": {
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "## OTel / VM — Cluster (k8s_cluster OTLP)\nThese panels use the **OTEL k8s_cluster receiver** metrics (`k8s_deployment_*`, `k8s_pod_phase`, `k8s_node_condition_ready`) now sent to VictoriaMetrics. Compare against the KSM-based **'Kubernetes State'** dashboard (`kube_*`) — both should agree. Requires **targets.victoriametrics.includeResourceMetrics=true**.\n\nOTLP-sourced metrics include `add_metric_suffixes` suffixes (`_ratio`/`_bytes`/`_total`). If a panel is empty, verify the metric exists in VM via Explore: `label_values(__name__)` or check the suffix. Mirrors New Relic test-suite assertions in `tests/newrelic/tests`.",
+        "mode": "markdown"
+      },
+      "pluginVersion": "11.0.0",
+      "title": "",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Mirrors k8s-dashboard.sh deployment health (k8s_cluster view). VM metrics: k8s_deployment_available and k8s_deployment_desired (k8s_cluster receiver, plain gauges, no unit suffix). Metric names assume add_metric_suffixes (none for plain gauges); if empty, check via VM label_values(__name__). Labels k8s_namespace_name/k8s_deployment_name promoted.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 3
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum(k8s_deployment_available{cluster=\"$cluster\"})",
+          "legendFormat": "available",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum(k8s_deployment_desired{cluster=\"$cluster\"})",
+          "legendFormat": "desired",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Deployments available vs desired",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Mirrors k8s-dashboard.sh unhealthy deployments — via the k8s_cluster receiver (distinct from the KSM kube_deployment_* dashboard). VM metrics: k8s_deployment_desired - k8s_deployment_available > 0 by (k8s_namespace_name, k8s_deployment_name), both plain gauges (no unit suffix). Metric names assume add_metric_suffixes; if empty, check via VM label_values(__name__).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true,
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 16,
+        "x": 8,
+        "y": 3
+      },
+      "id": 2,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "exemplar": false,
+          "expr": "(sum by (k8s_namespace_name, k8s_deployment_name) (k8s_deployment_desired{cluster=\"$cluster\"}) - sum by (k8s_namespace_name, k8s_deployment_name) (k8s_deployment_available{cluster=\"$cluster\"})) > 0",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "__auto",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Unavailable deployments (OTLP)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Mirrors k8s.pod.phase assertion from the k8s_cluster receiver. VM metric: k8s_pod_phase (plain gauge, no unit suffix) — numeric phase (1=Pending,2=Running,3=Succeeded,4=Failed,5=Unknown). Shows pod count per phase value. Metric name assumes add_metric_suffixes (none for plain gauge); if empty, check via VM label_values(__name__).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "count by (phase) (k8s_pod_phase{cluster=\"$cluster\"})",
+          "legendFormat": "phase {{phase}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Pods by phase (k8s_cluster)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Mirrors k8s.node.condition_ready from the k8s_cluster receiver — compare vs KSM kube_node_status_condition{condition=\"Ready\"}. VM metric: k8s_node_condition_ready (plain gauge, 1=ready). Metric name assumes add_metric_suffixes (none for plain gauge); if empty, check via VM label_values(__name__). Label `k8s_node_name` promoted from k8s.node.name.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum(k8s_node_condition_ready{cluster=\"$cluster\"})",
+          "legendFormat": "nodes ready",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Nodes Ready (k8s_cluster)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Mirrors k8s.container.restarts from the k8s_cluster receiver. VM metric: k8s_container_restarts (gauge of cumulative restart count per container). Shown per pod/container. Metric name assumes add_metric_suffixes; if empty, check via VM label_values(__name__). Labels k8s_namespace_name/k8s_pod_name promoted.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum by (k8s_namespace_name, k8s_pod_name) (k8s_container_restarts{cluster=\"$cluster\"})",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Container restarts (k8s_cluster)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds"
+      },
+      "description": "Workload health via the k8s_cluster receiver. VM metrics: k8s_statefulset_ready_pods / k8s_statefulset_desired_pods and k8s_daemonset_ready_nodes / k8s_daemonset_desired_scheduled_nodes (plain gauges, no unit suffix). Metric names assume add_metric_suffixes (none for plain gauges); if empty, check via VM label_values(__name__). NOTE: exact statefulset/daemonset metric names from the k8s_cluster receiver vary by collector version — verify in VM.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum(k8s_statefulset_ready_pods{cluster=\"$cluster\"})",
+          "legendFormat": "statefulset ready pods",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds"
+          },
+          "editorMode": "code",
+          "expr": "sum(k8s_daemonset_ready_nodes{cluster=\"$cluster\"})",
+          "legendFormat": "daemonset ready nodes",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "StatefulSets / DaemonSets ready",
+      "type": "stat"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "opentelemetry",
+    "otel-vm-comparison",
+    "otlp-resource-metrics",
+    "k8s-cluster"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "includeAll": false,
+        "name": "ds",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource"
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds"
+        },
+        "definition": "label_values(cluster)",
+        "includeAll": false,
+        "name": "cluster",
+        "options": [],
+        "query": {
+          "query": "label_values(cluster)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "",
+  "title": "OTel / VM — Cluster (k8s_cluster OTLP)",
+  "uid": "otel-vm-k8s-cluster-otlp",
+  "version": 1
+}

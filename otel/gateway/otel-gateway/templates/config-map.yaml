@@ -1,0 +1,1161 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-collector
+  namespace: {{ .Values.otelNamespace }}
+  labels:
+    app: gateway-collector
+data:
+  collector.yaml: |
+    {{- include "otel.validateCluster" . }}
+    {{ $logs := default dict .Values.logs }}
+    {{ $metrics := default dict .Values.metrics }}
+    {{- $nr := .Values.targets.newrelic.enabled }}
+    {{- $splunk := .Values.targets.splunk.enabled }}
+    {{- $vm := .Values.targets.victoriametrics.enabled }}
+    {{- $loki := .Values.targets.loki.enabled }}
+    {{- /* hostSuffix added to the VictoriaMetrics and Loki node names, see otel.nodeNameStatements. The New Relic */}}
+    {{- /* and Splunk pipelines use the hostSuffix processors */}}
+    {{- $lokiNodeNameResource := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"k8s.node.name\"]") (dict "path" "attributes[\"host.name\"]") (dict "path" "attributes[\"host.id\"]") (dict "path" "attributes[\"kubernetes.host\"]"))) | trim }}
+    {{- $lokiNodeNameLog := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"k8s.node.name\"]") (dict "path" "attributes[\"host.name\"]") (dict "path" "attributes[\"kubernetes.host\"]") (dict "path" "attributes[\"node\"]") (dict "path" "attributes[\"event.source.host\"]"))) | trim }}
+    {{- $vmNodeName := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"node\"]") (dict "path" "attributes[\"nodename\"]") (dict "path" "attributes[\"created_by_name\"]" "when" "metric.name == \"kube_pod_info\" and attributes[\"created_by_kind\"] == \"Node\"") (dict "path" "attributes[\"owner_name\"]" "when" "metric.name == \"kube_pod_owner\" and attributes[\"owner_kind\"] == \"Node\""))) | trim }}
+    {{- if not (or $nr $splunk $vm $loki) }}
+    {{- fail "at least one of targets.newrelic, targets.splunk, targets.victoriametrics and targets.loki must be enabled" }}
+    {{- end }}
+    {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      {{- range $remoteTargets }}
+      {{- with include "otel.targetAuthExtension" (dict "name" . "root" $) }}{{ . | nindent 6 }}{{- end }}
+      {{- end }}
+      file_storage/logs:
+        directory: /var/lib/otelcol/logs
+        create_directory: true
+        recreate: true
+        timeout: 1s
+        {{- if $logs.compaction.enabled }}
+        compaction:
+            directory: /var/lib/otelcol/logs/compaction
+            on_start: {{ default false $logs.compaction.on_start }}
+            cleanup_on_start: {{ default true $logs.compaction.cleanup_on_start }}
+            on_rebound: {{ default true $logs.compaction.on_rebound }}
+            rebound_needed_threshold_mib: {{ default 100 $logs.compaction.rebound_needed_threshold_mib }}
+            rebound_trigger_threshold_mib: {{ default 10 $logs.compaction.rebound_trigger_threshold_mib }}
+            check_interval: {{ default "5s" $logs.compaction.check_interval }}
+        {{- end }}
+      file_storage/metrics:
+        directory: /var/lib/otelcol/metrics
+        create_directory: true
+        recreate: true
+        timeout: 1s
+        {{- if $metrics.compaction.enabled }}
+        compaction:
+            directory: /var/lib/otelcol/metrics/compaction
+            on_start: {{ default false $metrics.compaction.on_start }}
+            cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+            on_rebound: {{ default true $metrics.compaction.on_rebound }}
+            rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+            rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+            check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+        {{- end }}
+
+    receivers:
+      prometheus/self:
+        config:
+          scrape_configs:
+            - job_name: 'otelcol-agent-self'
+              scrape_interval: {{ default "60s" .Values.selfScrapeInterval }}
+              metrics_path: /metrics
+              scheme: http
+              static_configs:
+                - targets: ['127.0.0.1:8888']
+                  labels:
+                    otelcol_component: gateway
+                    pod: ${K8S_POD_NAME}
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+                  action: keep
+
+      {{- if not (default false .Values.test.receive_fail) }}
+      otlp/nodes:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4322
+
+      otlp/node_logs:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4323
+
+      {{- if and (eq .Values.clusterType "crc") (or $splunk $loki) }}
+      otlp/clf_logs:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4324
+      {{- if and .Values.auditLogging $splunk }}
+      otlp/clf_audit_logs:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4328
+      {{- end }}
+      {{- end }}
+
+      otlp/cluster_metrics:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4325
+
+      otlp/newrelic_logs:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4326
+
+      otlp/ksm_metrics:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4327
+      {{- if $vm }}
+
+      otlp/victoriametrics:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4329
+      {{- end }}
+
+      {{- end }}
+
+    processors:
+      {{- if not (empty (default "" .Values.hostSuffix)) }}
+      transform/log_node_name_suffix:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["k8s.node.name"], Concat([attributes["k8s.node.name"], "{{ .Values.hostSuffix }}"], "")) where attributes["k8s.node.name"] != nil and not IsMatch(attributes["k8s.node.name"], ".*{{ .Values.hostSuffix }}$")
+              - set(attributes["host.name"], Concat([attributes["host.name"], "{{ .Values.hostSuffix }}"], "")) where attributes["host.name"] != nil and not IsMatch(attributes["host.name"], ".*{{ .Values.hostSuffix }}$")
+              - set(attributes["kubernetes.host"], Concat([attributes["kubernetes.host"], "{{ .Values.hostSuffix }}"], "")) where attributes["kubernetes.host"] != nil and not IsMatch(attributes["kubernetes.host"], ".*{{ .Values.hostSuffix }}$")
+
+
+      transform/log_resource_node_name_suffix:
+        error_mode: ignore
+        log_statements:
+          - context: resource
+            statements:
+              - set(attributes["k8s.node.name"], Concat([attributes["k8s.node.name"], "{{ .Values.hostSuffix }}"], "")) where attributes["k8s.node.name"] != nil and not IsMatch(attributes["k8s.node.name"], ".*{{ .Values.hostSuffix }}$")
+              - set(attributes["host.name"], Concat([attributes["host.name"], "{{ .Values.hostSuffix }}"], "")) where attributes["host.name"] != nil and not IsMatch(attributes["host.name"], ".*{{ .Values.hostSuffix }}$")
+              - set(attributes["kubernetes.host"], Concat([attributes["kubernetes.host"], "{{ .Values.hostSuffix }}"], "")) where attributes["kubernetes.host"] != nil and not IsMatch(attributes["kubernetes.host"], ".*{{ .Values.hostSuffix }}$")
+
+      transform/node_name_suffix:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(resource.attributes["k8s.node.name"], Concat([resource.attributes["k8s.node.name"], "{{ .Values.hostSuffix }}"], "")) where resource.attributes["k8s.node.name"] != nil and not IsMatch(resource.attributes["k8s.node.name"], ".*{{ .Values.hostSuffix }}$")
+              - set(attributes["k8s.node.name"], Concat([attributes["k8s.node.name"], "{{ .Values.hostSuffix }}"], "")) where attributes["k8s.node.name"] != nil and not IsMatch(attributes["k8s.node.name"], ".*{{ .Values.hostSuffix }}$")
+
+      transform/kube_pod_info_node_name_suffix:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(attributes["created_by_name"], Concat([attributes["created_by_name"], "{{ .Values.hostSuffix }}"], "")) where metric.name == "kube_pod_info" and attributes["created_by_kind"] == "Node" and attributes["created_by_name"] != nil and not IsMatch(attributes["created_by_name"], ".*{{ .Values.hostSuffix }}$")
+
+      transform/kube_pod_owner_node_name_suffix:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(attributes["owner_name"], Concat([attributes["owner_name"], "{{ .Values.hostSuffix }}"], "")) where metric.name == "kube_pod_owner" and attributes["owner_kind"] == "Node" and attributes["owner_name"] != nil and not IsMatch(attributes["owner_name"], ".*{{ .Values.hostSuffix }}$")
+      {{- end }}
+
+      {{- if .Values.auditLogging }}
+
+      # ── CLF audit: enabled guard ─────────────────────────────────────────────
+      # Drop ALL CLF audit records when auditLogs.enabled is false.
+      # This runs unconditionally (regardless of dropPredicates) so that
+      # an empty dropPredicates list never causes audit logs to leak to Splunk.
+      filter/clf_audit_disabled:
+        error_mode: ignore
+        logs:
+          log_record:
+            - '{{ if eq (default false .Values.auditLogs.enabled) false }}true{{ else }}false{{ end }}'
+
+      {{- if not (empty (default (list) .Values.auditLogs.dropPredicates)) }}
+
+      {{- if not (empty (default (list) .Values.auditLogs.keepPredicates)) }}
+      # ── CLF audit: keep guard ─────────────────────────────────────────────────
+      # Set tpc.audit.keep=true on events matching any keepPredicate.
+      # Checked in filter/clf_audit_drop — protected events are never dropped.
+      # Intentionally forwarded to Splunk as a debugging signal — operators can
+      # search for tpc.audit.keep=true to find events protected by a keepPredicate.
+      transform/clf_audit_keep:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              {{- range $pred := .Values.auditLogs.keepPredicates }}
+              - set(attributes["tpc.audit.keep"], true) where {{ $pred }}
+              {{- end }}
+      {{- end }}
+
+      # ── CLF audit: drop noisy system-operator records ────────────────────────
+      filter/clf_audit_drop:
+        error_mode: ignore
+        logs:
+          log_record:
+            {{- range $pred := .Values.auditLogs.dropPredicates }}
+            {{- if not (empty (default (list) $.Values.auditLogs.keepPredicates)) }}
+            - '{{ $pred }} and attributes["tpc.audit.keep"] != true'
+            {{- else }}
+            - '{{ $pred }}'
+            {{- end }}
+            {{- end }}
+
+      {{- end }}
+
+      # process logs from hosted cluster control planes
+      filter/controlplane_logs_namespace:
+        error_mode: ignore
+        logs:
+          log_record:
+            - not IsMatch(resource.attributes["k8s.namespace.name"], "^clusters-.*$")
+
+      transform/controlplane_logs:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(resource.attributes["k8s.cluster.name"], resource.attributes["k8s.namespace.name"])
+              - replace_pattern(resource.attributes["k8s.cluster.name"], "^clusters-", "")
+              - set(resource.attributes["k8s.cluster.name"], Concat([resource.attributes["k8s.cluster.name"], ".apps.{{ .Values.clusterName }}"], ""))
+
+      filter/cluster_logs_exclude_controlplane:
+        error_mode: ignore
+        logs:
+          log_record:
+            - IsMatch(resource.attributes["k8s.namespace.name"], "^clusters-.*$")
+      {{- end }}
+
+      # Drop log events whose body exceeds 10,000 characters.
+      filter/drop_oversized_events:
+        error_mode: ignore
+        logs:
+          log_record:
+            - 'IsString(body) and Len(body) > 9999'
+
+      {{- with .Values.drop_logs }}
+      # Drop noisy CLF-sourced log bodies — patterns defined in values.yaml drop_logs.
+      # Override per-cluster in config/<cluster>/config/cluster.yaml.
+      filter/drop_clf_noise:
+        error_mode: ignore
+        logs:
+          log_record:
+            {{- range $pattern := . }}
+            - 'IsString(body) and IsMatch(body, {{ $pattern | quote }})'
+            {{- end }}
+      {{- end }}
+
+      resource/cluster:
+        attributes:
+          - action: upsert
+            key: k8s.cluster.name
+            value: {{ .Values.clusterName | quote }}
+
+      resource/host:
+        attributes:
+          - action: upsert
+            key: host.name
+            from_attribute: k8s.node.name
+
+      # Normalise CLF log bodies — mirrors the body cleanup done in the node transform processor.
+      # CLF logs bypass the node collector entirely so this must be applied here in the gateway.
+      transform/normalize_body:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              # Collapse 2+ consecutive spaces/tabs into one space
+              - replace_pattern(body, "[ \\t]{2,}", " ") where IsString(body)
+              # Strip non-printable ASCII control chars — zero display value, pure byte waste
+              - replace_pattern(body, "[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]+", "") where IsString(body)
+
+      k8sattributes:
+        passthrough: false
+        pod_association:
+        - sources:
+          - from: resource_attribute
+            name: k8s.pod.ip
+        - sources:
+          - from: resource_attribute
+            name: k8s.pod.uid
+          - from: resource_attribute
+            name: k8s.pod.name
+          - from: resource_attribute
+            name: k8s.namespace.name
+        - sources:
+          - from: connection
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.deployment.name
+            - k8s.statefulset.name
+            - k8s.daemonset.name
+            - k8s.cronjob.name
+            - k8s.job.name
+            - k8s.node.name
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.pod.start_time
+
+      # Used in nr_all pipeline
+
+      attributes/self:
+        actions:
+          - key: k8s.pod.name
+            action: upsert
+            from_attribute: pod
+          - key: k8s.deployment.name
+            action: upsert
+            from_attribute: deployment
+          - key: k8s.node.name
+            action: upsert
+            from_attribute: node
+          - key: k8s.namespace.name
+            action: upsert
+            from_attribute: namespace
+
+      resource/prometheus_labels:
+        attributes:
+          - key: k8s.namespace.name
+            from_attribute: namespace
+            action: upsert
+          - key: k8s.namespace.name
+            from_attribute: exported_namespace
+            action: upsert
+          - key: k8s.pod.name
+            from_attribute: pod
+            action: upsert
+          - key: k8s.pod.name
+            from_attribute: pod_name
+            action: upsert
+          - key: k8s.node.name
+            from_attribute: node
+            action: upsert
+          - key: k8s.container.name
+            from_attribute: container
+            action: upsert
+          - key: k8s.replicaset.name
+            from_attribute: replicaset
+            action: upsert
+          - key: k8s.statefulset.name
+            from_attribute: statefulset
+            action: upsert
+          - key: k8s.daemonset.name
+            from_attribute: daemonset
+            action: upsert
+          - key: k8s.deployment.name
+            from_attribute: deployment
+            action: upsert
+          - key: service.instance.id
+            from_attribute: instance
+            action: upsert
+
+     # used in nodes pipeline
+
+      filter/k8s_cluster_dedup:
+        metrics:
+          metric:
+            # hpa → kube_horizontalpodautoscaler_* (NR uses kube_* form for HPA)
+            - 'IsMatch(metric.name, "^k8s[.]hpa[.].*")'
+            # namespace phase → kube_namespace_status_phase
+            - 'metric.name == "k8s.namespace.phase"'
+            # resource quota → kube_resourcequota (NR uses kube_* form)
+            - 'IsMatch(metric.name, "^k8s[.]resource_quota[.].*")'
+            # job / cronjob → kube_job_* / kube_cronjob_* (NR uses kube_* form)
+            - 'IsMatch(metric.name, "^k8s[.]job[.].*")'
+            - 'IsMatch(metric.name, "^k8s[.]cronjob[.].*")'
+
+      metricstransform/kube_pod_status_phase:
+        transforms:
+          - include: 'kube_pod_container_status_waiting'
+            match_type: strict 
+            action: update
+            new_name: 'kube_pod_container_status_phase'
+            operations:
+              - action: add_label
+                new_label: container_phase
+                new_value: waiting 
+          - include: 'kube_pod_container_status_running'
+            match_type: strict
+            action: update
+            new_name: 'kube_pod_container_status_phase'
+            operations:
+              - action: add_label
+                new_label: container_phase
+                new_value: running 
+          - include: 'kube_pod_container_status_terminated'
+            match_type: strict
+            action: update
+            new_name: 'kube_pod_container_status_phase'
+            operations:
+              - action: add_label
+                new_label: container_phase
+                new_value: terminated
+
+      # Map raw Linux process binary names → human-readable display names.
+      # Updates process.executable.name in-place — the exact attribute the default
+      # NR dashboard widget reads for "Process display name":
+      #   FACET process.pid, process.executable.name as 'Process display name'
+      # Lookup uses process.executable.name (full path filename, not truncated like
+      # process.name which is capped at 15 chars in /proc/<pid>/comm).
+      # Anything not listed keeps its original value unchanged.
+      transform/process_display_names:
+        error_mode: ignore
+        metric_statements:
+          - context: resource
+            statements:
+              # ── Infrastructure / Node processes ──────────────────────────────
+              - set(attributes["process.executable.name"], "Kubernetes Node Agent")    where attributes["process.executable.name"] == "kubelet"
+              - set(attributes["process.executable.name"], "CRI-O Container Runtime")  where attributes["process.executable.name"] == "crio"
+              - set(attributes["process.executable.name"], "containerd Runtime")       where attributes["process.executable.name"] == "containerd"
+              - set(attributes["process.executable.name"], "HAProxy Load Balancer")    where attributes["process.executable.name"] == "haproxy"
+              - set(attributes["process.executable.name"], "etcd Data Store")          where attributes["process.executable.name"] == "etcd"
+              - set(attributes["process.executable.name"], "System Init (systemd)")    where attributes["process.executable.name"] == "systemd"
+              - set(attributes["process.executable.name"], "K8s API Server")           where attributes["process.executable.name"] == "kube-apiserver"
+              - set(attributes["process.executable.name"], "K8s Scheduler")            where attributes["process.executable.name"] == "kube-scheduler"
+              - set(attributes["process.executable.name"], "K8s Controller Manager")   where attributes["process.executable.name"] == "kube-controller"
+              - set(attributes["process.executable.name"], "OTel Collector")           where IsMatch(attributes["process.executable.name"], "^otelcol")
+              - set(attributes["process.executable.name"], "Docker Daemon")            where attributes["process.executable.name"] == "dockerd"
+              - set(attributes["process.executable.name"], "Prometheus")               where attributes["process.executable.name"] == "prometheus"
+              # ── Application processes ────────────────────────────────────────
+              - set(attributes["process.executable.name"], "Java Application")         where attributes["process.executable.name"] == "java"
+              - set(attributes["process.executable.name"], "Node.js Application")      where attributes["process.executable.name"] == "node"
+              - set(attributes["process.executable.name"], "Python Application")       where IsMatch(attributes["process.executable.name"], "^python")
+              - set(attributes["process.executable.name"], "Ruby Application")         where attributes["process.executable.name"] == "ruby"
+              - set(attributes["process.executable.name"], ".NET Application")         where attributes["process.executable.name"] == "dotnet"
+
+      # Used by k8s_events_newrelic pipeline
+
+      resource/events:
+        attributes:
+          - key: newrelic.event.type
+            action: upsert
+            value: "OtlpInfrastructureEvent"
+          - key: category
+            action: upsert
+            value: "kubernetes"
+          - key: k8s.cluster.name
+            action: upsert
+            value: {{ .Values.clusterName | quote }}
+
+      # Used for all New Relic metrics
+
+      attributes:
+        actions:
+        #   - key: k8s.cluster.name
+        #     value: {{ .Values.clusterName | quote }}
+        #     action: upsert
+          - key: namespace
+            from_attribute: k8s.namespace.name
+            action: upsert
+          - key: pod
+            from_attribute: k8s.pod.name
+            action: upsert
+          - key: container
+            from_attribute: k8s.container.name
+            action: upsert
+
+      resource/chart:
+        attributes:
+          - key: gateway.chart.version
+            value: "{{ (split "+" .Chart.Version)._0 }}"
+            action: upsert
+          - key: gateway.pod
+            value: "${K8S_POD_NAME}"
+            action: upsert
+          - key: config.version
+            value: {{ .Values.configVersion | quote }}
+            action: upsert
+      resource:
+        attributes:
+          - key: k8s.cluster.name
+            action: upsert
+            value: {{ .Values.clusterName | quote }}
+          {{- if .Values.clusterRole }}
+          - key: cluster.role
+            action: upsert
+            value: {{ .Values.clusterRole | quote }}
+          {{- end }}
+          - key: newrelicOnly
+            action: upsert
+            value: 'true'
+          - key: service.name
+            action: delete
+          - key: service_name
+            action: delete
+
+      resource/newrelic:
+        attributes:
+          - key: clusterName
+            value: {{ .Values.clusterName | quote }}
+            action: upsert
+          - key: integrationName
+            value: "kubernetes"
+            action: upsert
+          - key: newrelic.entity.type
+            value: "k8s"
+            action: upsert
+          - key: newrelic.event.type
+            value: "OtlpInfrastructureEvent"
+            action: upsert
+          - key: newrelicOnly
+            action: upsert
+            value: 'true'
+          - key: category
+            action: upsert
+            value: "kubernetes"
+
+      transform/drop_unnecessary_attributes:
+        error_mode: ignore
+        metric_statements:
+          - context: metric
+            statements:
+              - set(description, "")
+              - set(unit, "")
+          - context: datapoint
+            statements:
+              - delete_key(attributes, "otel.library.name")
+              - delete_key(attributes, "otel.library.version")
+              - delete_key(attributes, "server.address")
+              - delete_key(attributes, "server.port")
+              - delete_key(attributes, "url.scheme")
+              - delete_key(attributes, "node")
+              - delete_key(attributes, "instance")
+              - delete_key(attributes, "build_date")
+              - delete_key(attributes, "git_commit")
+              - delete_key(attributes, "go_version")
+              - delete_key(attributes, "compiler")
+              - delete_key(attributes, "process.command_line")
+              - delete_key(attributes, "process.command")
+              - delete_key(attributes, "process.owner")
+              - delete_key(attributes, "newrelic.source")
+          - context: resource
+            statements:
+              - delete_key(attributes, "otel.library.name")
+              - delete_key(attributes, "otel.library.version")
+              - delete_key(attributes, "server.address")
+              - delete_key(attributes, "server.port")
+              - delete_key(attributes, "url.scheme")
+              - delete_key(attributes, "node")
+              - delete_key(attributes, "instance")
+              - delete_key(attributes, "k8s.pod.start_time")
+              - delete_key(attributes, "build_date")
+              - delete_key(attributes, "git_commit")
+              - delete_key(attributes, "go_version")
+              - delete_key(attributes, "compiler")
+              - delete_key(attributes, "process.command_line")
+              - delete_key(attributes, "process.command")
+              - delete_key(attributes, "process.owner")
+              - delete_key(attributes, "newrelic.source")  
+              - delete_matching_keys(attributes, "^label_cpu_feature_node_kubevirt_io_.*")
+              - delete_matching_keys(attributes, "^label_cpu_model_migration_node_kubevirt_io_.*")
+
+      {{- if .Values.debug.enabled }}
+      {{- range $name, $config := .Values.pipelines }}
+      transform/add_pipeline_{{ $name }}:
+        error_mode: ignore
+        {{- if or (eq $name "clf_logs") (eq $name "clf_audit_logs") (eq $name "node_logs") (eq $name "cluster_logs") (eq $name "controlplane_logs") (eq $name "splunk") (eq $name "k8s_events_newrelic") (eq $name "loki") (eq $name "loki_events") }}
+        log_statements:
+          - context: resource
+            statements:
+              - set(resource.attributes["pipelines"], {{ printf "gateway_%s" $name | quote }}) where resource.attributes["pipelines"] == nil
+              - set(resource.attributes["pipelines"], Concat([resource.attributes["pipelines"], {{ printf ",gateway_%s" $name | quote }}], "")) where resource.attributes["pipelines"] != nil and IsMatch(resource.attributes["pipelines"], {{ printf "(^|,)gateway_%s(,|$)" $name | quote }}) == false
+        {{- else }}
+        metric_statements:
+          - context: resource
+            statements:
+              - set(resource.attributes["pipelines"], {{ printf "gateway_%s" $name | quote }}) where resource.attributes["pipelines"] == nil
+              - set(resource.attributes["pipelines"], Concat([resource.attributes["pipelines"], {{ printf ",gateway_%s" $name | quote }}], "")) where resource.attributes["pipelines"] != nil and IsMatch(resource.attributes["pipelines"], {{ printf "(^|,)gateway_%s(,|$)" $name | quote }}) == false
+        {{- end }}
+      {{- end }}
+      {{- end }}
+
+      {{- if $vm }}
+      # Used by victoriametrics pipeline, the Kubernetes dashboards filter on the cluster label
+      transform/victoriametrics:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(datapoint.attributes["cluster"], {{ .Values.clusterName | quote }})
+      {{- with $vmNodeName }}
+      transform/victoriametrics_node_name: # The node names and hostSuffix used by the other targets
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              {{- . | nindent 14 }}
+      {{- end }}
+      {{- end }}
+
+      {{- if $loki }}
+      # Used by loki_events pipeline, events are selected in Loki with {service_name="kubernetes-events"}
+      resource/loki_events:
+        attributes:
+          - key: service.name
+            value: kubernetes-events
+            action: upsert
+          - key: k8s.cluster.name
+            value: {{ .Values.clusterName | quote }}
+            action: upsert
+      {{- if or $lokiNodeNameResource $lokiNodeNameLog }}
+      # Used by the loki and loki_events pipelines, the node names and hostSuffix used by the other targets
+      transform/loki_node_name:
+        error_mode: ignore
+        log_statements:
+          {{- with $lokiNodeNameResource }}
+          - context: resource
+            statements:
+              {{- . | nindent 14 }}
+          {{- end }}
+          {{- with $lokiNodeNameLog }}
+          - context: log
+            statements:
+              {{- . | nindent 14 }}
+          {{- end }}
+      {{- end }}
+      {{- end }}
+
+      batch/metrics:
+        timeout: {{ default "2s" $metrics.batch.timeout }}
+        send_batch_size: {{ default 2000 $metrics.batch.sendBatchSize }}
+        send_batch_max_size: {{ default 5000 $metrics.batch.sendBatchMaxSize }}
+
+      batch/logs:
+        timeout: {{ default "2s" $logs.batch.timeout }}
+        send_batch_size: {{ default 1000 $logs.batch.sendBatchSize }}
+        send_batch_max_size: {{ default 2000 $logs.batch.sendBatchMaxSize }}
+
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 75
+        spike_limit_percentage: 15
+
+    exporters:
+      nop: {}
+      {{- if .Values.debug.enabled }}
+      {{- range $name, $config := .Values.pipelines }}
+      {{- if $config.debug }}
+      file/{{ $name }}:
+        path: {{ printf "%s/%s.json" (default "/var/lib/otelcol/debug" $.Values.debug.fileExporter.path) $name | quote }}
+        rotation:
+          max_megabytes: {{ default 100 $.Values.debug.fileExporter.rotation.maxMegabytes }}
+          max_days: {{ default 1 $.Values.debug.fileExporter.rotation.maxDays }}
+          max_backups: {{ default 1 $.Values.debug.fileExporter.rotation.maxBackups }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+
+      {{- if eq .Values.mode "forward" }}
+      otlp_http/forward_logs:
+        endpoint: {{ printf "https://%s-forwarder-logs.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+        {{- if .Values.customCA.enabled }}
+        tls:
+          ca_file: /etc/pki/tls/certs/ca-bundle.crt
+        {{- end }}
+        timeout: {{ default "30s" $logs.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $logs.queueSize }}
+          num_consumers: {{ default "8" $logs.consumers | int }}
+          storage: file_storage/logs
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $logs.initialInterval }}
+          max_interval: {{ default "1m" $logs.maxInterval }}
+          max_elapsed_time: {{ default "10m" $logs.maxElapsed }}
+
+      otlp_http/forward_metrics:
+        endpoint: {{ printf "https://%s-forwarder-metrics.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+        {{- if .Values.customCA.enabled }}
+        tls:
+          ca_file: /etc/pki/tls/certs/ca-bundle.crt
+        {{- end }}
+        timeout: {{ default "30s" $metrics.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $metrics.queueSize }}
+          num_consumers: {{ default "8" $metrics.consumers | int }}
+          storage: file_storage/metrics
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $metrics.initialInterval }}
+          max_interval: {{ default "1m" $metrics.maxInterval }}
+          max_elapsed_time: {{ default "10m" $metrics.maxElapsed }}
+
+      otlp_http/newrelic_logs:
+        endpoint: {{ printf "https://%s-newrelic-logs.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+        {{- if .Values.customCA.enabled }}
+        tls:
+          ca_file: /etc/pki/tls/certs/ca-bundle.crt
+        {{- end }}
+        timeout: {{ default "30s" $metrics.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $metrics.queueSize }}
+          num_consumers: {{ default "8" $metrics.consumers | int }}
+          storage: file_storage/metrics
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $metrics.initialInterval }}
+          max_interval: {{ default "1m" $metrics.maxInterval }}
+          max_elapsed_time: {{ default "10m" $metrics.maxElapsed }}
+
+      {{- else }}
+      {{- if $splunk }}
+      splunk_hec:
+        token: "${env:SPLUNK_HEC_TOKEN}"
+        {{- if (default false .Values.test.splunk_fail) }} # Used for testing failures
+        endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/not-there"
+        {{- else }}
+        endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/services/collector/event"
+        {{- end }}
+        tls:
+          insecure_skip_verify: true
+        source: "otel"
+        sourcetype: "otel:logs"
+        index: "{{ default "main" .Values.targets.splunk.index }}"
+        log_data_enabled: true
+        profiling_data_enabled: false
+        timeout: {{ default "30s" $logs.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $logs.queueSize }}
+          num_consumers: {{ default "8" $logs.consumers | int }}
+          storage: file_storage/logs
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $logs.initialInterval }}
+          max_interval: {{ default "30s" $logs.maxInterval }}
+          max_elapsed_time: {{ default "300s" $logs.maxElapsed }}
+      {{- end }}
+
+      {{- if $nr }}
+      otlp_http/newrelic:
+        {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+        endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+        {{- else }}
+        endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+        {{- end }}
+        headers:
+          api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+        {{- if .Values.customCA.enabled }}
+        tls:
+          ca_file: /etc/pki/tls/certs/ca-bundle.crt
+        {{- end }}
+        timeout: {{ default "3s" $metrics.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $metrics.queueSize }}
+          num_consumers: {{ default "8" $metrics.consumers | int }}
+          storage: file_storage/metrics
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $metrics.initialInterval }}
+          max_interval: {{ default "30s" $metrics.maxInterval }}
+          max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      {{- end }}
+      {{- end }}
+
+      {{- if $vm }}
+      prometheusremotewrite/victoriametrics:
+        endpoint: {{ .Values.targets.victoriametrics.endpoint | quote }}
+        {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 8 }}{{- end }}
+        timeout: {{ default "30s" $metrics.timeout }}
+        max_batch_request_parallelism: {{ default "8" $metrics.consumers | int }}
+        remote_write_queue:
+          enabled: true
+          queue_size: {{ default 20000 $metrics.queueSize }}
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $metrics.initialInterval }}
+          max_interval: {{ default "30s" $metrics.maxInterval }}
+          max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      {{- end }}
+
+      {{- if $loki }}
+      otlp_http/loki:
+        endpoint: {{ .Values.targets.loki.endpoint | quote }}
+        {{- with include "otel.targetExporterSecurity" (dict "name" "loki" "root" $) }}{{ . | nindent 8 }}{{- end }}
+        timeout: {{ default "30s" $logs.timeout }}
+        sending_queue:
+          enabled: true
+          queue_size: {{ default 20000 $logs.queueSize }}
+          num_consumers: {{ default "8" $logs.consumers | int }}
+          storage: file_storage/logs
+        retry_on_failure:
+          enabled: true
+          initial_interval: {{ default "5s" $logs.initialInterval }}
+          max_interval: {{ default "30s" $logs.maxInterval }}
+          max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+      {{- end }}
+
+    connectors:
+      {{- if $nr }}
+      forward/nr_all: {}
+      forward/nr: {}
+      {{- end }}
+      {{- if or $splunk $loki }}
+      forward/logs: {}
+      {{- end }}
+      {{- if $splunk }}
+      forward/splunk: {}
+      {{- end }}
+      {{- if $loki }}
+      forward/loki: {}
+      {{- end }}
+
+    service:
+      telemetry:
+        metrics:
+          level: detailed 
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+        logs:
+          level: '{{ default "info" .Values.logLevel }}'
+      extensions:
+        - file_storage/logs
+        - file_storage/metrics
+        - health_check
+        {{- range $remoteTargets }}
+        {{- with include "otel.targetAuthenticator" (dict "name" . "root" $) }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+
+      pipelines:
+        {{- if $nr }}
+        metrics/self:
+          receivers:
+            - prometheus/self
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_self
+            {{- end }}
+          exporters: 
+            {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
+            - forward/nr_all
+            {{- else }}
+            - nop
+            {{- end }}
+            {{- if .Values.pipelines.self.debug }}
+            - file/self
+            {{- end }}
+        {{- end }}
+
+        {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
+        {{- if $nr }}
+        metrics/nodes:
+          receivers:
+            - otlp/nodes
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_nodes
+            {{- end }}
+            - filter/k8s_cluster_dedup
+            - k8sattributes
+            - metricstransform/kube_pod_status_phase
+            - transform/process_display_names
+
+          exporters:
+            - forward/nr_all
+            {{- if .Values.pipelines.nodes.debug }}
+            - file/nodes
+            {{- end }}
+
+        metrics/nr_all:
+          receivers:
+            - otlp/cluster_metrics
+            - forward/nr_all
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_nr_all
+            {{- end }}
+            - attributes/self
+            - resource/prometheus_labels
+          exporters:
+            - forward/nr
+            {{- if .Values.pipelines.nr_all.debug }}
+            - file/nr_all
+            {{- end }}
+
+        metrics/nr:
+          receivers:
+            - forward/nr
+            - otlp/ksm_metrics
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_nr
+            {{- end }}
+            - attributes
+            - resource
+            - resource/newrelic
+            - resource/chart
+            - transform/drop_unnecessary_attributes
+            {{- if not (empty (default "" .Values.hostSuffix)) }}
+            - transform/node_name_suffix
+            - transform/kube_pod_info_node_name_suffix
+            - transform/kube_pod_owner_node_name_suffix
+            {{- end }}
+            - batch/metrics
+          exporters:
+            {{- if eq .Values.mode "direct" }}
+            - otlp_http/newrelic
+            {{- else }}
+            - otlp_http/forward_metrics
+            {{- end }}
+            {{- if .Values.pipelines.nr.debug }}
+            - file/nr
+            {{- end }}
+        {{- end }}
+
+        {{- if $vm }}
+
+        metrics/victoriametrics:
+          receivers:
+            - otlp/victoriametrics
+            - prometheus/self
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_victoriametrics
+            {{- end }}
+            - transform/victoriametrics
+            {{- if $vmNodeName }}
+            - transform/victoriametrics_node_name
+            {{- end }}
+            - batch/metrics
+          exporters:
+            - prometheusremotewrite/victoriametrics
+            {{- if .Values.pipelines.victoriametrics.debug }}
+            - file/victoriametrics
+            {{- end }}
+        {{- end }}
+
+        {{- if or $splunk $loki }}
+        {{- if eq .Values.clusterType "crc" }}
+        {{- if and .Values.auditLogging $splunk }}
+        logs/clf_audit_logs:
+          receivers:
+            - otlp/clf_audit_logs
+          processors:
+            - memory_limiter
+            - filter/drop_oversized_events
+            - filter/clf_audit_disabled
+            {{- if not (empty (default (list) .Values.auditLogs.dropPredicates)) }}
+            {{- if not (empty (default (list) .Values.auditLogs.keepPredicates)) }}
+            - transform/clf_audit_keep
+            {{- end }}
+            - filter/clf_audit_drop
+            {{- end }}
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_clf_audit_logs
+            {{- end }}
+            - resource/cluster
+            - resource/host
+          exporters:
+            - forward/splunk
+            {{- if .Values.pipelines.clf_audit_logs.debug }}
+            - file/clf_audit_logs
+            {{- end }}
+        {{- end }}
+
+        logs/clf_logs:
+          receivers:
+            - otlp/clf_logs
+          processors:
+            - memory_limiter
+            - filter/drop_oversized_events
+            {{- if .Values.drop_logs }}
+            - filter/drop_clf_noise
+            {{- end }}
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_clf_logs
+            {{- end }}
+            - resource/host
+          exporters:
+            - forward/logs
+            {{- if .Values.pipelines.clf_logs.debug }}
+            - file/clf_logs
+            {{- end }}
+        {{- end }}
+
+        logs/node_logs:
+          receivers:
+            - otlp/node_logs
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_node_logs
+            {{- end }}
+          exporters:
+            - forward/logs
+            {{- if .Values.pipelines.node_logs.debug }}
+            - file/node_logs
+            {{- end }}
+
+        logs/cluster_logs:
+          receivers:
+            - forward/logs
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_cluster_logs
+            {{- end }}
+            {{- if .Values.auditLogging }}
+            - filter/cluster_logs_exclude_controlplane
+            {{- end }}
+            - k8sattributes
+            - transform/normalize_body
+            - attributes
+            - resource/cluster
+          exporters:
+            {{- if $splunk }}
+            - forward/splunk
+            {{- end }}
+            {{- if $loki }}
+            - forward/loki
+            {{- end }}
+            {{- if .Values.pipelines.cluster_logs.debug }}
+            - file/cluster_logs
+            {{- end }}
+
+        {{- if and .Values.auditLogging $splunk }}
+        logs/controlplane_logs:
+          receivers:
+            - forward/logs
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_controlplane_logs
+            {{- end }}
+            - filter/controlplane_logs_namespace
+            - transform/controlplane_logs
+          exporters:
+            - forward/splunk
+            {{- if .Values.pipelines.controlplane_logs.debug }}
+            - file/controlplane_logs
+            {{- end }}
+        {{- end }}
+
+        {{- if $splunk }}
+        logs/splunk:
+          receivers:
+            - forward/splunk
+          processors:
+            - memory_limiter
+            - resource/chart
+            {{- if not (empty (default "" .Values.hostSuffix)) }}
+            - transform/log_node_name_suffix
+            - transform/log_resource_node_name_suffix
+            {{- end }}
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_splunk
+            {{- end }}
+            - batch/logs
+          exporters:
+            {{- if .Values.logging.enabled }}
+            {{- if eq .Values.mode "direct" }}
+            - splunk_hec
+            {{- else }}
+            - otlp_http/forward_logs
+            {{- end }}
+            {{- else }}
+            - nop
+            {{- end }}
+            {{- if .Values.pipelines.splunk.debug }}
+            - file/splunk
+            {{- end }}
+        {{- end }}
+        {{- end }}
+
+        {{- if $loki }}
+
+        logs/loki:
+          receivers:
+            - forward/loki
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_loki
+            {{- end }}
+            {{- if or $lokiNodeNameResource $lokiNodeNameLog }}
+            - transform/loki_node_name
+            {{- end }}
+            - batch/logs
+          exporters:
+            - otlp_http/loki
+            {{- if .Values.pipelines.loki.debug }}
+            - file/loki
+            {{- end }}
+
+        logs/loki_events:
+          receivers:
+            - otlp/newrelic_logs
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_loki_events
+            {{- end }}
+            {{- if or $lokiNodeNameResource $lokiNodeNameLog }}
+            - transform/loki_node_name
+            {{- end }}
+            - resource/loki_events
+            - batch/logs
+          exporters:
+            - otlp_http/loki
+            {{- if .Values.pipelines.loki_events.debug }}
+            - file/loki_events
+            {{- end }}
+        {{- end }}
+
+        {{- if $nr }}
+
+        logs/k8s_events_newrelic:
+          receivers:
+            - otlp/newrelic_logs
+          processors:
+            - memory_limiter
+            {{- if .Values.debug.enabled }}
+            - transform/add_pipeline_k8s_events_newrelic
+            {{- end }}
+            # - k8sattributes 
+            - resource/events
+            - resource/newrelic
+            - resource/chart
+            {{- if not (empty (default "" .Values.hostSuffix)) }}
+            - transform/log_node_name_suffix
+            - transform/log_resource_node_name_suffix
+            {{- end }}
+            - batch/metrics # Because they are not real logs, they are K8s events going to NewRelic not logs going to Splunk 
+          exporters:
+            {{- if eq .Values.mode "direct" }}
+            - otlp_http/newrelic
+            {{- else }}
+            - otlp_http/newrelic_logs
+            {{- end }}
+            {{- if .Values.pipelines.k8s_events_newrelic.debug }}
+            - file/k8s_events_newrelic
+            {{- end }}
+        {{- end }}
+        {{- end }} # End test

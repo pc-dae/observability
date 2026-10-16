@@ -1,0 +1,19 @@
+{{- /* osc: edge-terminated Route served by the cluster default wildcard cert (no cert-manager, no local-ca-issuer).
+The upstream cert-manager Ingress is disabled on osc in release.yaml. crc/k8s keep the Ingress. */}}
+{{- $hosts := dig "ingress" "hosts" (list) .Values.loki }}
+{{- if and (has .Values.clusterType (list "osc")) $hosts }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: loki
+  namespace: {{ .Release.Namespace }}
+spec:
+  host: {{ index $hosts 0 }}
+  to:
+    kind: Service
+    name: loki
+  port:
+    targetPort: http-metrics
+  tls:
+    termination: edge
+{{- end }}

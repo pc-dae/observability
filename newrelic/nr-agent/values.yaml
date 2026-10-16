@@ -1,0 +1,65 @@
+# New Relic Kubernetes agent, settings for Kind and other Kubernetes clusters. Upstream settings go under the
+# nri-bundle key, see https://github.com/newrelic/helm-charts/tree/master/charts/nri-bundle
+# values-crc.yaml and values-osc.yaml add the OpenShift settings, the HelmRelease adds the one for its clusterType.
+
+# The upstream nri-bundle chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm release is called
+# <release name>-upstream unless releaseName is set.
+upstream:
+  nri-bundle:
+    chart: nri-bundle
+    version: 8.0.30
+    repository: https://helm-charts.newrelic.com
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 8m
+
+# Set to true on OpenShift, by values-crc.yaml and values-osc.yaml, to bind the release namespace's service accounts to
+# the privileged SCC
+openshift: false
+
+# The corporate environment settings in global.corp are added to the nri-bundle values, see templates/release.yaml
+nri-bundle:
+  global:
+    cluster: "" # Required, set by the HelmRelease
+    # The license key of the New Relic account the otel gateway sends to, from the otel app's newrelic-key secret
+    customSecretName: newrelic-key
+    customSecretLicenseKey: licenseKey
+    # The agents work out the region from the license key, an eu01 key sends to the EU endpoints like the otel gateway
+
+  newrelic-infrastructure:
+    enabled: true
+    ksm:
+      config:
+        # Use the kube-state-metrics in kube-system that the otel collectors use on pc-dae-gitops Kind clusters, so the
+        # bundled one isn't deployed. Restricted to kube-system so nr-otel's bundled one isn't discovered as well.
+        namespace: kube-system
+
+  kube-state-metrics:
+    enabled: false
+
+  nri-kube-events:
+    enabled: true
+
+  nri-metadata-injection:
+    enabled: false
+
+  newrelic-logging:
+    enabled: false
+
+  nri-prometheus:
+    enabled: false
+
+  newrelic-prometheus-agent:
+    enabled: false
+
+  newrelic-k8s-metrics-adapter:
+    enabled: false
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md. The agents send to New Relic through the proxy, set from the proxy-config ConfigMap's HTTPS_PROXY.
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to send to New Relic using the proxy-config ConfigMap's HTTPS_PROXY
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt when sending to New Relic

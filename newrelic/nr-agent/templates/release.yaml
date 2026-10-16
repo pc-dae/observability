@@ -1,0 +1,39 @@
+{{- /*
+The upstream nri-bundle chart, with the global.corp settings added to .Values.nri-bundle:
+- mirror and image pull secret, global.images for the New Relic charts, global.imageRegistry and
+  global.imagePullSecrets for kube-state-metrics
+- proxy, global.proxy, the agents' proxy for sending to New Relic, from the proxy-config ConfigMap's HTTPS_PROXY.
+  It is read when the chart is installed, so it is not set by helm template.
+- custom-ca, mounted in the newrelic-infrastructure pods with their extra volumes, and in the nri-kube-events
+  forwarder by a post renderer, as nri-kube-events has no values for extra volumes
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy (index .Values "nri-bundle") }}
+{{- $upstream := index .Values.upstream "nri-bundle" }}
+{{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "images" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
+{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "images" "pullSecrets") "items" $corp.pullSecrets) }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- if include "corp.proxyEnabled" . }}
+{{- with (lookup "v1" "ConfigMap" .Release.Namespace "proxy-config").data }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "proxy") "value" .HTTPS_PROXY) }}
+{{- end }}
+{{- end }}
+{{- range list "kubelet" "ksm" "controlPlane" }}
+{{- include "obs.append" (dict "values" $values "path" (list "newrelic-infrastructure" . "extraVolumes") "items" $corp.caVolumes) }}
+{{- include "obs.append" (dict "values" $values "path" (list "newrelic-infrastructure" . "extraVolumeMounts") "items" $corp.caVolumeMounts) }}
+{{- end }}
+{{- /* The bundled kube-state-metrics, used on OpenShift, where monitoring's is behind kube-rbac-proxy */}}
+{{- if and (dig "kube-state-metrics" "enabled" false $values) (not (dig "newrelic-infrastructure" "ksm" "config" "staticUrl" "" $values)) }}
+{{- include "obs.set" (dict "values" $values "path" (list "newrelic-infrastructure" "ksm" "config" "staticUrl") "value" (printf "http://%s-kube-state-metrics.%s.svc:8080/metrics" $name .Release.Namespace)) }}
+{{- end }}
+{{- $postRenderers := list }}
+{{- if and $corp.caVolumes (dig "nri-kube-events" "enabled" false $values) }}
+{{- $deployment := printf "%s-nri-kube-events" $name }}
+{{- $patch := dict "apiVersion" "apps/v1" "kind" "Deployment" "metadata" (dict "name" $deployment) "spec" (dict "template" (dict "spec" (dict "volumes" $corp.caVolumes "containers" (list (dict "name" "forwarder" "volumeMounts" $corp.caVolumeMounts))))) }}
+{{- $postRenderers = list (dict "kustomize" (dict "patches" (list (dict "target" (dict "kind" "Deployment" "name" $deployment) "patch" (toYaml $patch))))) }}
+{{- end }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values "postRenderers" $postRenderers) }}

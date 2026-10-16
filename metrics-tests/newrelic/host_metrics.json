@@ -1,0 +1,79 @@
+[
+  {
+    "id": "memory_free_bytes_bytes",
+    "title": "Memory free bytes (bytes)",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "SELECT average(system.memory.usage) FROM Metric WHERE state = 'free' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_used_bytes_bytes",
+    "title": "Memory used bytes (bytes)",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "SELECT average(system.memory.usage) FROM Metric WHERE state = 'used' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "free_disk",
+    "title": "Free disk (%)",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "SELECT (1 - average(system.filesystem.utilization)) * 100 AS 'Free Disk %' FROM Metric WHERE type != 'squashfs' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "disk_read_i_o_operations_ops_s",
+    "title": "Disk read I/O operations (ops/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.disk.operations), 1 second) AS 'Read ops/s' FROM Metric WHERE device NOT LIKE 'loop%' AND direction = 'read' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "disk_write_i_o_operations_ops_s",
+    "title": "Disk write I/O operations (ops/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.disk.operations), 1 second) AS 'Write ops/s' FROM Metric WHERE device NOT LIKE 'loop%' AND direction = 'write' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_in_bytes_s",
+    "title": "Network in (bytes/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.io), 1 second) AS 'Transmit bytes per second' FROM Metric WHERE device != 'lo' AND direction = 'receive' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_in_packets_s",
+    "title": "Network in (packets/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.packets), 1 second) AS 'Receive packets per second' FROM Metric WHERE device != 'lo' AND direction = 'receive' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_in_dropped_packets_s",
+    "title": "Network in dropped (packets/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.dropped), 1 second) AS 'Dropped packets per second' FROM Metric WHERE device != 'lo' AND direction = 'receive' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_out_bytes_s",
+    "title": "Network out (bytes/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.io), 1 second) AS 'Transmit bytes per second' FROM Metric WHERE device != 'lo' AND direction = 'transmit' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_out_packets_s",
+    "title": "Network out (packets/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.packets), 1 second) AS 'transmit packets per second' FROM Metric WHERE device != 'lo' AND direction = 'transmit' AND entity.guid = '{guid}'"
+  },
+  {
+    "id": "network_out_packets_s_2",
+    "title": "Network out (packets/s)",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT rate(sum(system.network.packets), 1 second) AS 'transmit packets per second' FROM Metric WHERE device != 'lo' AND direction = 'transmit' AND entity.guid = '{guid}'"
+  }
+]

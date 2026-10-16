@@ -1,0 +1,14 @@
+{
+  "disk_used": {
+    "value": "fs.utilization_percent",
+    "tolerance": 5
+  },
+  "disk_bytes_used": {
+    "value": "fs.used_bytes",
+    "tolerance": 5
+  },
+  "disk_bytes_free": {
+    "value": "fs.free_bytes",
+    "tolerance": 5
+  }
+}

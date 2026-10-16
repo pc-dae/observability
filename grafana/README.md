@@ -1,0 +1,246 @@
+> **Confidentiality:** Internal
+> **Document Status:** DRAFT - REVIEWED BY AI
+
+# Grafana
+
+The `grafana` Helm chart deploys Grafana on a Kind or AWS EKS cluster, with datasources for VictoriaMetrics and Loki and a set of Kubernetes dashboards. It wraps the upstream [grafana](https://github.com/grafana-community/helm-charts/tree/main/charts/grafana) chart (13.2.7, Grafana 13.2.3). Upstream settings go under the `grafana:` key in `values.yaml`.
+
+The Grafana chart now lives in the grafana-community repository; the copy in the `grafana` repository is no longer updated.
+
+## Datasources
+
+| Name | UID | URL |
+| --- | --- | --- |
+| VictoriaMetrics (default) | `victoriametrics` | `http://vmsingle-vm.victoria-metrics.svc:8428` |
+| Loki | `loki` | `http://loki.loki.svc:3100` |
+
+The URLs assume the [victoria-metrics](../victoria-metrics/README.md) and [loki](../loki/README.md) charts are deployed in namespaces of the same names. If they aren't, change the URLs under `grafana.datasources`.
+
+## Dashboards
+
+The dashboards are stored in this repository under `grafana/dashboards/<folder>/`, so their versions are fixed and don't depend on internet access at runtime. The chart creates one ConfigMap per JSON file. Grafana's dashboard sidecar then loads each dashboard into the Grafana folder set in `dashboards.folders`.
+
+To stop a file from loading, list its name, without `.json`, under the folder's `exclude`. The "Loaded by default" column shows which dashboards are excluded to start with.
+
+| Folder | Dashboard | Loaded by default | Source | Licence |
+| --- | --- | --- | --- | --- |
+| Kubernetes | Kubernetes / Views / Global, Namespaces, Nodes, Pods | Yes | [dotdc/grafana-dashboards-kubernetes](https://github.com/dotdc/grafana-dashboards-kubernetes) | Apache 2.0 |
+| Kubernetes | Kubernetes / System / API Server, CoreDNS | Yes | [dotdc/grafana-dashboards-kubernetes](https://github.com/dotdc/grafana-dashboards-kubernetes) | Apache 2.0 |
+| Kubernetes | Node Exporter Full | Yes | [rfmoz/grafana-dashboards](https://github.com/rfmoz/grafana-dashboards) | LGPL 3.0 |
+| Kubernetes | Kubernetes / Logs, Kubernetes / Events (Loki) | Yes | This repository | |
+| VictoriaMetrics | VictoriaMetrics - single-node, operator | Yes | [VictoriaMetrics/VictoriaMetrics](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/dashboards) | Apache 2.0 |
+| VictoriaMetrics | VictoriaMetrics - vmagent | No, it needs vmagent, which is disabled in the victoria-metrics chart | [VictoriaMetrics/VictoriaMetrics](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/dashboards) | Apache 2.0 |
+| Loki | Loki - ingestion and performance | Yes | This repository | |
+| New Relic Comparison | New Relic / Kubernetes Cluster Overview, Host Summary, Kubernetes Workloads, and a dashboard for each New Relic UI page the metrics tests cover, the pod, container, host and Kubernetes node pages, with the same charts as New Relic's, see [newrelic-comparison](newrelic-comparison/README.md) | Yes | This repository | |
+
+The OpenTelemetry folder holds the [OpenTelemetry Collector](https://grafana.com/grafana/dashboards/15983) dashboard, revision 31, for the collectors' own metrics. Grafana downloads it from grafana.com when it starts, so it needs internet access. It's GPL-3.0 licensed, so it isn't stored in this repository. It's configured under `grafana.dashboardProviders` and `grafana.dashboards`; if you set `grafana.dashboardProviders` in the HelmRelease values, include the `opentelemetry` provider to keep it.
+
+The Loki folder holds the Loki - ingestion and performance dashboard, which has these rows:
+
+- **Overview:** version, uptime, lines and bytes received, active streams and discarded lines
+- **Ingestion:** lines and bytes received by tenant and format, discarded lines by reason, push request rate, latency and average line size
+- **Ingester and storage:** streams, chunks, chunk flush failures, bytes stored, compression ratio and write ahead log usage
+- **Queries:** query request rate and p99 latency by route, queries in progress and queued, 5xx errors, result lines and result cache hit ratio
+- **Resources:** CPU, memory, goroutines and restarts
+
+Select the cluster, job and instance at the top. VictoriaMetrics' ingestion and performance are shown by the VictoriaMetrics - single-node dashboard, e.g. its rows for ingestion rate, active series, query latency and resource usage.
+
+### Where the data comes from
+
+The Prometheus dashboards need metrics that the otel collectors send when `targets.victoriametrics` is enabled; see the [otel README](../otel/README.md):
+
+| Dashboards | Metrics | Collected by |
+| --- | --- | --- |
+| Kubernetes views | kube-state-metrics, cAdvisor, kubelet `/metrics` | otel-cluster, otel-node |
+| Global and Nodes views, Node Exporter Full | node-exporter | otel-node. node-exporter must be deployed; pc-dae-gitops doesn't deploy it yet |
+| API Server, CoreDNS | API server, CoreDNS | otel-cluster |
+| OpenTelemetry Collector | the collectors' own metrics | all collectors |
+| VictoriaMetrics - single-node, operator | VictoriaMetrics and operator metrics | otel-cluster |
+| Loki - ingestion and performance | Loki metrics | otel-cluster |
+
+Every series has a `cluster` label, which the gateway sets from `clusterName`. The Loki dashboards use the `k8s_*` labels Loki creates from OTLP resource attributes. Kubernetes events have `service_name="kubernetes-events"`, and their reason, type and object are structured metadata.
+
+The files were downloaded on 30 September 2026 from these commits:
+
+| File | Commit |
+| --- | --- |
+| `k8s-views-global.json` | dotdc `42a9975` |
+| `k8s-views-namespaces.json` | dotdc `a5ce3d4` |
+| `k8s-views-nodes.json` | dotdc `b4e0422` |
+| `k8s-views-pods.json` | dotdc `e4faf59` |
+| `k8s-system-api-server.json` | dotdc `055be49` |
+| `k8s-system-coredns.json` | dotdc `a240082` |
+| `node-exporter-full.json` | rfmoz `99a25cc` |
+| `victoriametrics.json` | VictoriaMetrics `c2dd929` |
+| `vmagent.json`, `operator.json` | VictoriaMetrics `0b9d4fe` |
+
+`k8s-logs.json`, `k8s-events.json` and `loki/loki.json` were written for this repository.
+
+The dashboards choose their datasource with a template variable, so they work with any Prometheus-compatible datasource without editing.
+
+Grafana's built-in Logs Drilldown app (Drilldown → Logs) lets you browse the Loki logs without a dashboard.
+
+### Adding dashboards
+
+There are three ways to add dashboards:
+
+1. **In this repository.** Add a JSON file to an existing folder under `grafana/dashboards/`. For a new Grafana folder, add a directory and an entry to `dashboards.folders`:
+
+   ```yaml
+   dashboards:
+     folders:
+       my-team:
+         enabled: true
+         title: My Team
+   ```
+
+   Export the dashboard JSON from Grafana (Share → Export) without "Export for sharing externally". Use a datasource template variable, or the `victoriametrics` / `loki` UIDs. Keep each file under 1MiB, the ConfigMap size limit.
+
+2. **From another app.** A ConfigMap in any namespace with the label `grafana_dashboard: "1"` is loaded as well. Its `grafana_folder` annotation sets the folder, which lets an app ship its own dashboard:
+
+   ```yaml
+   apiVersion: v1
+   kind: ConfigMap
+   metadata:
+     name: my-app-dashboard
+     labels:
+       grafana_dashboard: "1"
+     annotations:
+       grafana_folder: My App
+   data:
+     my-app.json: |
+       { ...dashboard JSON... }
+   ```
+
+3. **From grafana.com or a URL.** Grafana downloads these when it starts, so they need internet access. Add a dashboard provider and the dashboards together in the HelmRelease values; the provider logs errors if it has no dashboards:
+
+   ```yaml
+   grafana:
+     dashboardProviders:
+       dashboardproviders.yaml:
+         apiVersion: 1
+         providers:
+           - name: extra
+             folder: Extra
+             type: file
+             options:
+               path: /var/lib/grafana/dashboards/extra
+     dashboards:
+       extra:
+         cert-manager:
+           gnetId: 20842
+           revision: 3
+           datasource: VictoriaMetrics
+   ```
+
+   Use `url:` in place of `gnetId:` to download a dashboard from any URL. Setting `dashboardProviders` replaces the default list, so include the `opentelemetry` provider if you want to keep the OpenTelemetry Collector dashboard.
+
+## Admin login
+
+When `grafana.admin.existingSecret` is empty, the chart creates the `grafana` secret with the user `admin` and a random password:
+
+```bash
+kubectl -n grafana get secret grafana -o jsonpath='{.data.admin-password}' | base64 -d
+```
+
+To set the password yourself, create a Secret with the keys `admin-user` and `admin-password`, e.g. using an ExternalSecret from Vault, and set `grafana.admin.existingSecret` to its name. pc-dae-gitops does this with the `grafana-admin` secret. Persistence is off, so Grafana sets the admin password from the Secret each time it starts.
+
+Persistence is off, because the dashboards and datasources are provisioned from the chart. Enable `grafana.persistence` to keep dashboards created in the UI.
+
+## Chart dependencies
+
+The chart doesn't list the upstream grafana chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `grafana:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.grafana`.
+
+The chart depends on the `obs-lib` library chart. `charts/` and `Chart.lock` are excluded by `.gitignore`. To render the chart locally, run `helm dependency build grafana/grafana` first.
+
+## Corporate environments
+
+Set `global.corp` to use a mirror registry, an image pull secret, a proxy and additional root CAs. The proxy is used by Grafana and the download-dashboards init container, and the root CAs are trusted by Grafana, see [obs-lib](../lib/obs-lib/README.md). pc-dae-gitops sets them from the `cluster-config` ConfigMap.
+
+## Deploying with pc-dae-gitops
+
+Add a `grafana` app in the `grafana` namespace to `resource-descriptions/apps.yaml`, with the same `config` as the victoria-metrics app. In `mac-k8s`, add `local-cluster/apps/grafana` with the following:
+
+- `source/`: a copy of `local-cluster/apps/otel/source`.
+- `kustomization.yaml`, listing `release.yaml`.
+- `release.yaml`:
+
+```yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: grafana
+  namespace: ${nameSpace}
+spec:
+  interval: 1m
+  timeout: 5m
+  targetNamespace: ${nameSpace}
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    remediation:
+      retries: -1
+      remediateLastFailure: true
+  chart:
+    spec:
+      chart: ./grafana/grafana
+      sourceRef:
+        kind: GitRepository
+        name: observability
+        namespace: ${nameSpace}
+  valuesFrom:
+    - kind: ConfigMap
+      name: grafana-values
+      valuesKey: values.yaml
+      optional: true
+  values:
+    grafana:
+      ingress:
+        enabled: true
+        ingressClassName: nginx
+        annotations:
+          cert-manager.io/cluster-issuer: local-ca-issuer
+        hosts:
+          - grafana.${dnsSuffix}
+        tls:
+          - secretName: grafana-tls
+            hosts:
+              - grafana.${dnsSuffix}
+```
+
+On EKS, use `ingressClassName: alb` with the AWS Load Balancer Controller annotations, and leave out the cert-manager annotation.
+
+## Verification
+
+The chart was installed with `helm install` on a two-node Kind v0.33.0 cluster (Kubernetes v1.37.0, arm64). The cluster also had the victoria-metrics and loki charts, kube-state-metrics, node-exporter, and the otel-node, otel-cluster and otel-gateway charts from this repository with the VictoriaMetrics and Loki targets enabled. The test confirmed that:
+
+- all 11 dashboards load into the Kubernetes, OpenTelemetry and VictoriaMetrics folders, and Grafana logs no errors
+- panels with data, with the dashboard queries run against the stored data:
+
+  | Dashboard | Panels with data |
+  | --- | --- |
+  | API Server | 12/12 |
+  | CoreDNS | 13/14 |
+  | Global | 23/26 |
+  | Namespaces | 19/25 |
+  | Nodes | 31/35 |
+  | Pods | 22/25 |
+  | Node Exporter Full | 103/125 |
+  | VictoriaMetrics - single-node | 64/75 |
+  | OpenTelemetry Collector | 15/41 |
+  | Kubernetes / Logs | 3/3 |
+  | Kubernetes / Events | 4/4 |
+
+  The empty panels are for things that didn't happen on the test cluster, e.g. throttling, OOM kills and persistent volume usage, or that aren't collected, e.g. hardware sensors, traces and gRPC.
+- a labelled ConfigMap from another namespace and a grafana.com dashboard, added as shown above, both load
+
+It was also deployed by Flux on a pc-dae-gitops Kind cluster, with an nginx ingress and the admin login from a Vault ExternalSecret, and the otel-cluster collector scraping VictoriaMetrics, the operator and Loki. All 13 dashboards loaded. Run against the stored data, these queries returned data:
+
+| Dashboard | Queries with data |
+| --- | --- |
+| Loki - ingestion and performance | 34/38, the others need discarded lines, recent queries or a queued query |
+| VictoriaMetrics - single-node | 90/110 |
+| VictoriaMetrics - operator | 25/29 |
+
+EKS has not been tested.

@@ -1,0 +1,47 @@
+{
+  "restart_count": {
+    "value": "container.restarts",
+    "tolerance": 0
+  },
+  "is_ready": {
+    "value": "container.ready",
+    "tolerance": 0,
+    "note": "The minimum in the window, so it fails if the container started or restarted in the window"
+  },
+  "cpu_utilization_healthy": {
+    "value": "kubelet.container.cpu_cores * 100",
+    "tolerance": 80,
+    "note": "The maximum in 10 minutes against the current usage"
+  },
+  "cpu_usage_in_seconds": {
+    "value": "kubelet.container.cpu_cores",
+    "tolerance": 80,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "cpu_limit_and_request": {
+    "value": "container.limits.cpu",
+    "tolerance": 1
+  },
+  "memory_usage_mib_present": {
+    "value": "kubelet.container.memory_working_set_bytes / 1048576",
+    "tolerance": 15
+  },
+  "memory_utilization_healthy": {
+    "value": "kubelet.container.memory_working_set_bytes * 100 / container.limits.memory",
+    "tolerance": 15
+  },
+  "memory_mapped_bytes": {
+    "value": "cadvisor.container.container_memory_mapped_file",
+    "tolerance": 30,
+    "note": "The maximum in 10 minutes against the current value, which grows after the container starts"
+  },
+  "memory_limit_and_request": {
+    "value": "container.limits.memory",
+    "tolerance": 1
+  },
+  "filesystem_utilization": {
+    "value": "kubelet.container.rootfs_used_bytes / kubelet.container.rootfs_capacity_bytes * 1000",
+    "tolerance": 5,
+    "note": "kubeletstats' container.filesystem.usage, the kubelet's container rootfs usedBytes, the container's writable layer. The New Relic query multiplies by 1000"
+  }
+}

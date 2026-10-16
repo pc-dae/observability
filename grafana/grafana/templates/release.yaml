@@ -1,0 +1,33 @@
+{{- /*
+The upstream grafana chart, with the global.corp settings added to .Values.grafana:
+- mirror and image pull secret, for all the images
+- proxy, Grafana downloads plugins and the download-dashboards init container dashboards from grafana.com
+- custom-ca, trusted by Grafana. The init container's curl uses -k by default, see defaultCurlOptions
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy .Values.grafana }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
+{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- /* Grafana adds envValueFrom before env, so NO_PROXY can use $(PROXY_CONFIG_NO_PROXY) */}}
+{{- range $corp.proxyEnv }}
+{{- if .valueFrom }}
+{{- include "obs.set" (dict "values" $values "path" (list "envValueFrom" .name) "value" .valueFrom) }}
+{{- else }}
+{{- include "obs.set" (dict "values" $values "path" (list "env" .name) "value" .value) }}
+{{- end }}
+{{- end }}
+{{- range $corp.proxyEnvFrom }}
+{{- include "obs.set" (dict "values" $values "path" (list "downloadDashboards" "envValueFrom" .name) "value" .valueFrom) }}
+{{- end }}
+{{- range $corp.caVolumeMounts }}
+{{- include "obs.append" (dict "values" $values "path" (list "extraConfigmapMounts") "items" (list (dict "name" .name "mountPath" .mountPath "subPath" .subPath "configMap" "custom-ca" "readOnly" true))) }}
+{{- end }}
+{{- /* On osc there is no local-ca-issuer, so the cert-manager Ingress yields no Route. Disable the upstream
+Ingress and render an edge Route (templates/route.yaml) served by the cluster default wildcard cert instead. */}}
+{{- if has .Values.clusterType (list "osc") }}
+{{- include "obs.set" (dict "values" $values "path" (list "ingress" "enabled") "value" false) }}
+{{- end }}
+{{- $name := .Values.upstream.grafana.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" .Values.upstream.grafana "name" $name "values" $values) }}

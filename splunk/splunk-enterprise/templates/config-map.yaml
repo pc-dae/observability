@@ -1,0 +1,32 @@
+{{- $indexes := dict }}
+{{- range .Values.indexes }}
+{{- $_ := set $indexes .name (dict
+  "homePath" (printf "$SPLUNK_DB/%s/db" .name)
+  "coldPath" (printf "$SPLUNK_DB/%s/colddb" .name)
+  "thawedPath" (printf "$SPLUNK_DB/%s/thaweddb" .name)
+  "datatype" (.datatype | default "event")
+  "maxTotalDataSizeMB" (.maxTotalDataSizeMB | default 10240)
+  "frozenTimePeriodInSecs" (.frozenTimePeriodInSecs | default 604800)) }}
+{{- end }}
+{{- $conf := list }}
+{{- if $indexes }}
+{{- $conf = append $conf (dict "key" "indexes" "value" (dict "directory" "/opt/splunk/etc/apps/search/local" "content" $indexes)) }}
+{{- end }}
+{{- if not .Values.web.enabled }}
+{{- $conf = append $conf (dict "key" "web" "value" (dict "directory" "/opt/splunk/etc/system/local" "content" (dict "settings" (dict "startwebserver" 0)))) }}
+{{- end }}
+{{- $splunk := dict "conf" $conf }}
+{{- if .Values.optimisticFileLocking }}
+{{- $_ := set $splunk "launch" (dict "OPTIMISTIC_ABOUT_FILE_LOCKING" 1) }}
+{{- end }}
+{{- $splunk = mergeOverwrite $splunk .Values.extraDefaults }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splunk-defaults
+  namespace: {{ .Values.splunkNamespace }}
+  labels:
+    app: splunk
+data:
+  default.yml: |
+{{ dict "splunk" $splunk | toYaml | indent 4 }}

@@ -1,0 +1,1169 @@
+{
+  "uid": "nr-k8s-node-overview",
+  "title": "New Relic / Kubernetes Node Overview",
+  "description": "The infrastructure host summary's Kubernetes node overview, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Node Ready",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'Ready') AS 'Ready' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `node_ready`, see the observability repository's metrics-tests.\n\nThe series with the value 1 is the node's current status, otel-cluster only sends those to New Relic",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"Ready\"}[$__range]) == 1)",
+          "legendFormat": "{{condition}} {{status}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Memory Pressure",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'MemoryPressure') AS 'MemoryPressure' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `memory_pressure`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"MemoryPressure\"}[$__range]) == 1)",
+          "legendFormat": "{{condition}} {{status}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Disk Pressure",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'DiskPressure') AS 'DiskPressure' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `disk_pressure`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"DiskPressure\"}[$__range]) == 1)",
+          "legendFormat": "{{condition}} {{status}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "PID Pressure",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'PIDPressure') AS 'PIDPressure' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `pid_pressure`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (condition, status) (last_over_time(kube_node_status_condition{cluster=\"$cluster\",node=\"$host\",condition=\"PIDPressure\"}[$__range]) == 1)",
+          "legendFormat": "{{condition}} {{status}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "CPU % since 1 hour ago",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(node.cpu.usage.percentage) * 100 AS 'cpu' WHERE k8s.node.name = '$host' COMPARE WITH 1 Hour ago\n```\n\nMetrics test `cpu_since_1_hour_ago`, see the observability repository's metrics-tests.\n\nNRQL's COMPARE WITH 1 hour ago is the second query, with offset 1h",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range])) * 100",
+          "legendFormat": "cpu",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range] offset 1h)) * 100",
+          "legendFormat": "cpu 1 hour ago",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Memory % since 1 hour ago",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(node.memory.usage.percentage) * 100 AS 'memory' WHERE k8s.node.name = '$host' COMPARE WITH 1 Hour ago\n```\n\nMetrics test `memory_since_1_hour_ago`, see the observability repository's metrics-tests.\n\nNRQL's COMPARE WITH 1 hour ago is the second query, with offset 1h",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range])) * 100",
+          "legendFormat": "memory",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range] offset 1h)) * 100",
+          "legendFormat": "memory 1 hour ago",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Pod capacity since 1 hour ago",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT filter(uniqueCount(k8s.pod.name), WHERE kube_pod_status_phase IS NOT NULL AND phase = 'Running') / filter(latest(kube_node_status_allocatable), WHERE resource = 'pods') * 100 AS 'PodCap' WHERE k8s.node.name = '$host' COMPARE WITH 1 Hour ago\n```\n\nMetrics test `pod_capacity_since_1_hour_ago`, see the observability repository's metrics-tests.\n\nRunning pods on the node as a percentage of its allocatable pods. kube_pod_status_phase has no node label, the node is from kube_pod_info. NRQL counts every pod running at some point in the window, so it differs while pods start and stop",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (namespace, pod) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase=\"Running\"}[$__range]) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$__range]))) / max(last_over_time(kube_node_status_allocatable{cluster=\"$cluster\",node=\"$host\",resource=\"pods\"}[$__range])) * 100",
+          "legendFormat": "PodCap",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (namespace, pod) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase=\"Running\"}[$__range] offset 1h) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$__range] offset 1h))) / max(last_over_time(kube_node_status_allocatable{cluster=\"$cluster\",node=\"$host\",resource=\"pods\"}[$__range] offset 1h)) * 100",
+          "legendFormat": "PodCap 1 hour ago",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "CPU Usage / allocatable %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(node.cpu.usage.percentage) * 100 AS 'cpu' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `cpu_usage_allocatable`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "legendFormat": "CPU Usage / allocatable %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "CPU average load",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT latest(`system.cpu.load_average.1m`) as '1mins', latest(`system.cpu.load_average.5m`) AS '5mins', latest(`system.cpu.load_average.15m`) AS '15mins' WHERE entity.guid = '<entity.guid>'\n```\n\nMetrics test `cpu_average_load`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(last_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "5mins",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(last_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "1mins",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(last_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "15mins",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Memory Usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(node.memory.usage.percentage) * 100 AS 'memory' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `memory_usage`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "legendFormat": "Memory Usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Problem Pods",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM (FROM Metric SELECT filter(latest(phase), WHERE metricName = 'kube_pod_status_phase') AS status, filter(latest(if(condition = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_pod_status_ready' AND kube_pod_status_ready['latest'] = 1.0) AS ready, filter(max(kube_pod_container_status_restarts_total), WHERE metricName = 'kube_pod_container_status_restarts_total') AS restarts, filter(latest(reason), WHERE metricName = 'kube_pod_container_status_waiting_reason') AS waitingReason, filter(latest(reason), WHERE metricName = 'kube_pod_container_status_last_terminated_reason') AS terminatedReason WHERE k8s.node.name = '$host' FACET k8s.pod.name as podName, k8s.deployment.name as workload, k8s.namespace.name as namespace LIMIT 100) SELECT podName, workload, namespace, ready, status, restarts, waitingReason, terminatedReason AS 'Last Terminated Reason' WHERE status != 'Running' AND status != 'Succeeded' LIMIT 100\n```\n\nMetrics test `problem_pods`, see the observability repository's metrics-tests.\n\nThe node's pods whose phase isn't Running or Succeeded, the New Relic table also shows their readiness, restarts and waiting and terminated reasons",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (namespace, pod, phase) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\",phase!~\"Running|Succeeded\"}[$__range]) == 1) * on (namespace, pod) group_left () max by (namespace, pod) (last_over_time(kube_pod_info{cluster=\"$cluster\",node=\"$host\"}[$__range]))",
+          "legendFormat": "{{namespace}}/{{pod}} {{phase}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "FS capacity",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(system.filesystem.utilization) * 100 AS 'fs' WHERE k8s.node.name = '$host' COMPARE WITH 1 Hour ago\n```\n\nMetrics test `fs_capacity`, see the observability repository's metrics-tests.\n\nThe average utilisation of the node's filesystems, NRQL's COMPARE WITH 1 hour ago is the second query",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range])) * 100",
+          "legendFormat": "fs",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range] offset 1h)) * 100",
+          "legendFormat": "fs 1 hour ago",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Runtime FS capacity",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT (latest(k8s.node.filesystem.usage) / latest(k8s.node.filesystem.capacity)) * 100 AS 'fs' WHERE k8s.node.name = '$host' COMPARE WITH 1 Hour ago\n```\n\nMetrics test `runtime_fs_capacity`, see the observability repository's metrics-tests.\n\nkubelet's node filesystem, NRQL's COMPARE WITH 1 hour ago is the second query",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 60,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(last_over_time(k8s_node_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range])) / max(last_over_time(k8s_node_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range])) * 100",
+          "legendFormat": "fs",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(last_over_time(k8s_node_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range] offset 1h)) / max(last_over_time(k8s_node_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range] offset 1h)) * 100",
+          "legendFormat": "fs 1 hour ago",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Network Telemetry",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT ((max(container_network_transmit_bytes_total) / 1000) or 0) AS 'Transmitted', ((max(container_network_receive_bytes_total) / 1000) or 0) AS 'Received', ((max(container_network_receive_errors_total) / 1000) or 0) + ((max(container_network_transmit_errors_total) / 1000) or 0) AS 'Errors' WHERE k8s.node.name = '$host'\n```\n\nMetrics test `network_telemetry`, see the observability repository's metrics-tests.\n\nNew Relic stores the cAdvisor counters as deltas, so NRQL's max() is the largest increase between two scrapes of any interface, in kB. increase() over 30s, every 10s, finds the increase between each pair of scrapes. A new series' first New Relic delta is its total since it started, e.g. a new pod's, which VictoriaMetrics doesn't see, so New Relic is higher for a window after a pod starts",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(increase(container_network_receive_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$__range:10s])) / 1000",
+          "legendFormat": "Received",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max(max_over_time(increase(container_network_transmit_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$__range:10s])) / 1000",
+          "legendFormat": "Transmitted",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max(max_over_time(increase(container_network_receive_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$__range:10s])) or vector(0)) / 1000 + (max(max_over_time(increase(container_network_transmit_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\"}[30s])[$__range:10s])) or vector(0)) / 1000",
+          "legendFormat": "Errors",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "deckbytes",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "PV Usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT latest(k8s.pod.name) AS 'Mounted By', filter(latest(k8s.volume.capacity) / 1048576, WHERE metricName = 'k8s.volume.capacity') AS 'Capacity (MB)', filter(latest(k8s.pod.volume.usage) / 1048576, WHERE metricName = 'k8s.pod.volume.usage') AS 'Used (MB)', filter(latest(k8s.volume.inodes), WHERE metricName = 'k8s.volume.inodes') AS 'Total inodes', filter(latest(k8s.volume.inodes.used), WHERE metricName = 'k8s.volume.inodes.used') AS 'Used inodes' WHERE k8s.node.name = '$host' AND k8s.persistent = 'true' FACET k8s.volume.name AS 'Volume Name' LIMIT 100\n```\n\nMetrics test `pv_usage`, see the observability repository's metrics-tests.\n\nThe persistent volumes mounted on the node, in MB. The NRQL filters k8s.persistent = 'true', which these collectors don't set, so New Relic returns no rows. kubelet_volume_stats_* are the persistent volume claims' volumes; k8s_volume_* has no volume name label in VictoriaMetrics",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (namespace, persistentvolumeclaim) (last_over_time(kubelet_volume_stats_capacity_bytes{cluster=\"$cluster\",node=\"$host\"}[$__range])) / 1048576",
+          "legendFormat": "{{namespace}}/{{persistentvolumeclaim}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Top 5 Pods CPU",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM (FROM Metric SELECT latest(k8s.namespace.name) AS 'namespace', rate(sum(container_cpu_usage_seconds_total), 1 second) AS avgUsage, average(k8s.pod.cpu_limit_utilization) * 100 AS 'Limit' WHERE k8s.node.name = '$host' FACET k8s.pod.name AS podName LIMIT MAX) SELECT podName, namespace, avgUsage, 'Limit' ORDER BY avgUsage DESC LIMIT 5\n```\n\nMetrics test `top_5_pods_cpu`, see the observability repository's metrics-tests.\n\nCores, the sum of the pod's cAdvisor series, its containers and the pod's cgroup, as NRQL's rate(sum(container_cpu_usage_seconds_total), 1 second) FACET k8s.pod.name. The busiest pods' rates over a short window differ by up to 15% because New Relic's rate() sums its deltas and VictoriaMetrics' uses the samples either side of the window",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sort_desc(topk(5, sum by (pod, namespace) (rate(container_cpu_usage_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",pod!=\"\"}[$__range]))))",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Top 5 Pods Memory",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM (FROM Metric SELECT latest(k8s.namespace.name) AS namespace, average(container_memory_working_set_bytes) / 1073741824 AS 'mem', average(k8s.pod.memory_limit_utilization) * 100 AS 'Limit' WHERE k8s.node.name = '$host' AND container_memory_working_set_bytes IS NOT NULL FACET k8s.pod.name AS podName LIMIT MAX) SELECT podName, namespace, mem AS 'mem', 'Limit' ORDER BY 'mem' DESC LIMIT 5\n```\n\nMetrics test `top_5_pods_memory`, see the observability repository's metrics-tests.\n\nGiB, the average of the pod's cAdvisor series, as NRQL's average(container_memory_working_set_bytes) FACET k8s.pod.name. pod!=\"\" excludes kubeletstats' container.memory.working_set, which has the same name in VictoriaMetrics",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sort_desc(topk(5, avg by (pod, namespace) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",pod!=\"\"}[$__range])) / 1073741824))",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decgbytes"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "text",
+      "title": "Events",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM OtlpInfrastructureEvent SELECT timestamp, severity.text AS 'Type', k8s.object.name AS 'Object', message AS 'Message' WHERE k8s.node.name = '$host' AND `severity.text` = 'Warning' LIMIT 20\n```\n\nMetrics test `events`, see the observability repository's metrics-tests.\n\nKubernetes events are OtlpInfrastructureEvent in New Relic and log records in Loki, not metrics, see the Kubernetes / Events dashboard: {service_name=\"kubernetes-events\"}",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            }
+          }
+        }
+      ],
+      "options": {
+        "mode": "markdown",
+        "content": "Not in VictoriaMetrics: Kubernetes events are OtlpInfrastructureEvent in New Relic and log records in Loki, not metrics, see the Kubernetes / Events dashboard: {service_name=\"kubernetes-events\"}"
+      }
+    }
+  ]
+}

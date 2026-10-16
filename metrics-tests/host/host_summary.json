@@ -1,0 +1,22 @@
+{
+  "cpu_utilization_healthy": {
+    "value": "cpu.utilization_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "memory_utilization_healthy": {
+    "value": "memory.used_percent",
+    "tolerance": 10
+  },
+  "network_traffic_present": {
+    "value": "net.all.tx_bytes_total",
+    "vm_counter": "system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}",
+    "tolerance": 3,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. The interfaces of pods deleted in the last 2 minutes are still in VictoriaMetrics, so allow 3%"
+  },
+  "load": {
+    "value": "load.1m",
+    "tolerance": 80,
+    "note": "The load average now against a 10 minute average or the latest in the window, they only agree when the load is steady"
+  }
+}

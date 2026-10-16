@@ -1,0 +1,104 @@
+[
+  {
+    "id": "pod_count_present",
+    "title": "Pod count present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(k8s.pod.name) AS 'Pod count' WHERE k8s.cluster.name = '{cluster}'"
+  },
+  {
+    "id": "cpu_utilization_sane",
+    "title": "CPU utilization (%) sane",
+    "check": "number_in_range",
+    "args": [
+      "0",
+      "100"
+    ],
+    "nrql": "FROM Metric SELECT average(1 - system.cpu.utilization) * 100 AS 'CPU utilization (%)' WHERE k8s.cluster.name = '{cluster}' AND host.id IS NOT NULL AND state = 'idle'"
+  },
+  {
+    "id": "memory_utilization_sane",
+    "title": "Memory utilization (%) sane",
+    "check": "number_in_range",
+    "args": [
+      "0",
+      "100"
+    ],
+    "nrql": "FROM Metric SELECT average(system.memory.utilization) * 100 AS 'Memory utilization (%)' WHERE k8s.cluster.name = '{cluster}' AND host.id IS NOT NULL AND state = 'used'"
+  },
+  {
+    "id": "storage_utilization_sane",
+    "title": "Storage utilization (%) sane",
+    "check": "number_in_range",
+    "args": [
+      "0",
+      "100"
+    ],
+    "nrql": "FROM Metric SELECT average(system.filesystem.utilization) * 100 AS 'Storage utilization (%)' WHERE k8s.cluster.name = '{cluster}' AND host.id IS NOT NULL AND `type` != 'squashfs'"
+  },
+  {
+    "id": "network_throughput_bytes_sec_sane",
+    "title": "Network throughput (bytes/sec) sane",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT rate(sum(system.network.io), 1 second) AS 'Network throughput (bytes/sec)' WHERE k8s.cluster.name = '{cluster}' AND host.id IS NOT NULL AND device != 'lo'"
+  },
+  {
+    "id": "host_ids_on_cpu_metrics_present",
+    "title": "Host IDs on CPU metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(host.id) AS 'Host IDs on CPU metrics' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'system.cpu.utilization'"
+  },
+  {
+    "id": "host_names_on_cpu_metrics_present",
+    "title": "Host names on CPU metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(host.name) AS 'Host names on CPU metrics' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'system.cpu.utilization'"
+  },
+  {
+    "id": "node_names_on_cpu_metrics_present",
+    "title": "Node names on CPU metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(k8s.node.name) AS 'Node names on CPU metrics' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'system.cpu.utilization'"
+  },
+  {
+    "id": "process_metrics_present",
+    "title": "Process metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(process.executable.name) AS 'Process count' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'process.cpu.utilization'"
+  },
+  {
+    "id": "namespace_names_on_pod_phase_metrics_present",
+    "title": "Namespace names on pod phase metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(k8s.namespace.name) AS 'Namespace names on kube_pod_status_phase' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'kube_pod_status_phase'"
+  },
+  {
+    "id": "pod_names_on_pod_phase_metrics_present",
+    "title": "Pod names on pod phase metrics present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT uniqueCount(k8s.pod.name) AS 'Pod names on kube_pod_status_phase' WHERE k8s.cluster.name = '{cluster}' AND metricName = 'kube_pod_status_phase'"
+  },
+  {
+    "id": "node_requested_memory_sane",
+    "title": "Node requested memory sane",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT max(k8s.node.memory_requested_bytes) AS 'Node requested memory' WHERE k8s.cluster.name = '{cluster}'",
+    "optional": "k8s.node.memory_requested_bytes and k8s.node.cpu_requested_cores are not produced by these collectors"
+  },
+  {
+    "id": "node_requested_cpu_sane",
+    "title": "Node requested CPU sane",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT max(k8s.node.cpu_requested_cores) AS 'Node requested CPU' WHERE k8s.cluster.name = '{cluster}'",
+    "optional": "k8s.node.memory_requested_bytes and k8s.node.cpu_requested_cores are not produced by these collectors"
+  }
+]

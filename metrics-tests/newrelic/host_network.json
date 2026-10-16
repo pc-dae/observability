@@ -1,0 +1,58 @@
+[
+  {
+    "id": "transmit_bytes",
+    "title": "Transmit bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.io), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "transmit_dropped",
+    "title": "Transmit dropped",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.dropped), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "transmit_errors",
+    "title": "Transmit errors",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.errors), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}')LIMIT 1"
+  },
+  {
+    "id": "transmit_packets",
+    "title": "Transmit packets",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.packets), where direction = 'transmit') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "receive_bytes",
+    "title": "Receive bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.io), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "receive_dropped",
+    "title": "Receive dropped",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.dropped), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "receive_errors",
+    "title": "Receive errors",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.errors), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  },
+  {
+    "id": "receive_packets",
+    "title": "Receive packets",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.network.packets), where direction = 'receive') FROM Metric WHERE (entity.guid IN ('{guid}')) FACET CASES (WHERE (entity.guid = '{guid}' AND device = '{net_if}') AS '{label} - {net_if}') LIMIT 1"
+  }
+]

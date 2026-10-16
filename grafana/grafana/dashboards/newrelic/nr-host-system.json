@@ -1,0 +1,1373 @@
+{
+  "uid": "nr-host-system",
+  "title": "New Relic / Host System",
+  "description": "The infrastructure host's system page, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CPU %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average((1-system.cpu.utilization)*100), WHERE state='idle') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__interval]))) * 100",
+          "legendFormat": "CPU %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Load average 1m",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(`system.cpu.load_average.1m`) FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `load_average_1m`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "Load average 1m",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Load average 5m",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(`system.cpu.load_average.5m`) FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `load_average_5m`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "Load average 5m",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Load average 15m",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(`system.cpu.load_average.15m`) FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `load_average_15m`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "legendFormat": "Load average 15m",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Memory used %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.memory.usage)*100, WHERE state = 'used') / (filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') ) AS 'used' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `memory_used`, see the observability repository's metrics-tests.\n\notel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "legendFormat": "Memory used %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CPU user %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.cpu.utilization*100), WHERE state = 'user') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu_user`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"user\"}[$__interval])) * 100",
+          "legendFormat": "CPU user %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "CPU system %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.cpu.utilization*100), WHERE state = 'system') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu_system`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"system\"}[$__interval])) * 100",
+          "legendFormat": "CPU system %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "CPU wait %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.cpu.utilization*100), WHERE state = 'wait') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu_wait`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"wait\"}[$__interval])) * 100",
+          "legendFormat": "CPU wait %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "CPU steal %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.cpu.utilization*100), WHERE state = 'steal') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu_steal`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"steal\"}[$__interval])) * 100",
+          "legendFormat": "CPU steal %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "CPU idle %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.cpu.utilization*100), WHERE state = 'idle') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `cpu_idle`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__interval])) * 100",
+          "legendFormat": "CPU idle %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Disk free bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.filesystem.usage), WHERE state = 'free') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_free_bytes`, see the observability repository's metrics-tests.\n\nThe average of the filesystems, as the NRQL",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "legendFormat": "Disk free bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Disk free %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average((1 - system.filesystem.utilization)*100) FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_free`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(1 - avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "legendFormat": "Disk free %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Disk total bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.filesystem.usage),WHERE state='used') + filter(average(system.filesystem.usage),WHERE state='free') AS 'bytes' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_total_bytes`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) + avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "legendFormat": "Disk total bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Disk used bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.filesystem.usage), WHERE state = 'used') FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_used_bytes`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "legendFormat": "Disk used bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Disk used %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(system.filesystem.utilization*100) FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_used`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "legendFormat": "Disk used %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Disk utilization %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(system.disk.io_time / ((endTimestamp-timestamp)/1000))*100 FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_utilization`, see the observability repository's metrics-tests.\n\nThe average busy time of the disks, otel-node drops the loop devices for New Relic. Needs otel-node 0.1.75, before it New Relic's disk rates were wrong. The disks are busy for a few hundredths of a percent, io_time changes in steps of 10ms, so a single step changes the result by a few percent",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(rate(system_disk_io_time_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\"}[$__interval])) * 100",
+          "legendFormat": "Disk utilization %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Memory free %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.memory.usage)*100, WHERE state = 'used') / (filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') ) as 'free' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `memory_free`, see the observability repository's metrics-tests.\n\nThe NRQL calculates the used percentage, though its alias is free. otel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "legendFormat": "Memory free %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Memory bytes free",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.memory.usage), WHERE state = 'free') as 'free' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `memory_bytes_free`, see the observability repository's metrics-tests.\n\notel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$__interval]))",
+          "legendFormat": "Memory bytes free",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Memory bytes used",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.memory.usage), WHERE state = 'used') as 'used' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `memory_bytes_used`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "legendFormat": "Memory bytes used",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Memory bytes total",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') as 'total' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `memory_bytes_total`, see the observability repository's metrics-tests.\n\notel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "legendFormat": "Memory bytes total",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Swap free bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.paging.usage),WHERE state='free') as 'free' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `swap_free_bytes`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "legendFormat": "Swap free bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Swap used bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.paging.usage),WHERE state='used') as 'used' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `swap_used_bytes`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "legendFormat": "Swap used bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Swap total bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(system.paging.usage),WHERE state='used') + filter(average(system.paging.usage),WHERE state='free') as 'total' FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `swap_total_bytes`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) + avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "legendFormat": "Swap total bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

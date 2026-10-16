@@ -1,0 +1,40 @@
+# OpenShift settings, added to values.yaml on osc clusters. Keep values-crc.yaml the same.
+nr-k8s-otel-collector:
+  # Binds the collectors' service accounts to the privileged SCC
+  provider: OPEN_SHIFT
+
+  daemonset:
+    # Scrape the kubelet at the host IP because node names may not resolve in pods. The chart's kubelet_stats
+    # endpoint is ${KUBE_NODE_NAME}:10250, its HOST_IP env is the host IP. KUBE_NODE_NAME must stay the node name,
+    # the cadvisor and kubelet prometheus jobs match it against __meta_kubernetes_node_name, and the chart sets it, so
+    # adding it to envs duplicates it, which server-side apply rejects.
+    extraArgs:
+      - "--config=yaml:receivers::kubelet_stats::endpoint: ${env:HOST_IP}:10250"
+    containerSecurityContext:
+      privileged: true
+      allowPrivilegeEscalation: true
+      seccompProfile:
+        type: RuntimeDefault
+
+  # New Relic only creates a host entity, shown on the cluster's Hosts tab, for host metrics with host.id. The chart
+  # leaves it to the cloud resource detectors, which find nothing on OpenShift, so set host.id and host.name to the node
+  # name, like otel-node does. The processors are added to the Deployment collector too, it has no system.* metrics.
+  processors:
+    transform/host_identity:
+      metric_statements:
+        - context: metric
+          conditions:
+            - IsMatch(metric.name, "^system\\.")
+          statements:
+            - set(resource.attributes["host.id"], "${env:KUBE_NODE_NAME}")
+            - set(resource.attributes["host.name"], "${env:KUBE_NODE_NAME}")
+  metricsPipeline:
+    collectorIngress:
+      processors:
+        - transform/host_identity
+
+  kube-state-metrics:
+    # The chart's pod securityContext runs as 65534, which the restricted-v2 SCC rejects. Without it, the SCC sets a
+    # UID and fsGroup from the namespace's range, and the RuntimeDefault seccomp profile.
+    securityContext:
+      enabled: false

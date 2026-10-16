@@ -1,0 +1,1718 @@
+{
+  "uid": "nr-k8s-cluster-overview",
+  "title": "New Relic / Kubernetes Cluster Overview",
+  "description": "The New Relic Kubernetes cluster explorer overview and the Kubernetes cluster entity's golden metrics, each panel's description has the NRQL it matches",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)",
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "query": {
+          "query": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)",
+          "refId": "namespace"
+        },
+        "definition": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Golden metrics, as on the New Relic cluster entity",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "CPU usage (%)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(node.cpu.usage.percentage) * 100 AS 'Cpu Usage' FROM Metric WHERE k8s.cluster.name = '$cluster'\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\"}[$__range])) * 100",
+          "legendFormat": "Cpu Usage",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Memory usage (%)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(node.memory.usage.percentage) * 100 AS 'Memory Usage' FROM Metric WHERE k8s.cluster.name = '$cluster'\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\"}[$__range])) * 100",
+          "legendFormat": "Memory Usage",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Nodes unavailable",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(uniqueCount(k8s.cluster.name, k8s.node.name), WHERE (condition = 'Ready' AND status = 'false') OR (condition IN ('MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable') AND status = 'true') OR status = 'unknown') AS 'Nodes Unavailable' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'kube_node_status_condition' AND k8s.node.name IS NOT NULL\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__range]))) or vector(0)",
+          "legendFormat": "Nodes Unavailable",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Nodes",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.node.name) AS 'Nodes' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.node.cpu.usage'\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_node_name) (last_over_time(k8s_node_cpu_usage{cluster=\"$cluster\"}[$__range])))",
+          "legendFormat": "Nodes",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Namespaces",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.namespace.name) AS 'Namespaces' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.phase'\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_namespace_name) (last_over_time(k8s_pod_phase{cluster=\"$cluster\"}[$__range])))",
+          "legendFormat": "Namespaces",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Deployments",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.namespace.name, k8s.deployment.name) AS 'Deployments' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.deployment.desired'\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_namespace_name, k8s_deployment_name) (last_over_time(k8s_deployment_desired{cluster=\"$cluster\"}[$__range])))",
+          "legendFormat": "Deployments",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Pods running",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.pod.uid) AS 'Running' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.phase' AND k8s.pod.phase = 2\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\"}[$__range]) == 2) or vector(0)",
+          "legendFormat": "Running",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Pods pending",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.pod.uid) AS 'Pending' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.phase' AND k8s.pod.phase = 1\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\"}[$__range]) == 1) or vector(0)",
+          "legendFormat": "Pending",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Pods failed",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.pod.uid) AS 'Failed' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.phase' AND k8s.pod.phase = 4\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\"}[$__range]) == 4) or vector(0)",
+          "legendFormat": "Failed",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Containers",
+      "description": "New Relic NRQL:\n\n```\nSELECT uniqueCount(k8s.pod.uid, k8s.container.name) AS 'Containers' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.container.ready'\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_pod_uid, k8s_container_name) (last_over_time(k8s_container_ready{cluster=\"$cluster\"}[$__range])))",
+          "legendFormat": "Containers",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "CPU cores used",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.node.cpu.usage) * uniqueCount(k8s.node.name) AS 'Cores used' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.node.cpu.usage'\n```\n\nThe sum of the nodes' average CPU usage, in NRQL the average of all the nodes' datapoints times the number of nodes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(k8s_node_cpu_usage{cluster=\"$cluster\"}[$__range]))",
+          "legendFormat": "Cores used",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Memory used (working set)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.node.memory.working_set) * uniqueCount(k8s.node.name) AS 'Memory used' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.node.memory.working_set'\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(k8s_node_memory_working_set_bytes{cluster=\"$cluster\"}[$__range]))",
+          "legendFormat": "Memory used",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Nodes",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "CPU usage (%) by node",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(node.cpu.usage.percentage) * 100 FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.node.name LIMIT MAX TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\"}[$__interval])) * 100",
+          "legendFormat": "{{k8s_node_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Memory usage (%) by node",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(node.memory.usage.percentage) * 100 FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.node.name LIMIT MAX TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\"}[$__interval])) * 100",
+          "legendFormat": "{{k8s_node_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "CPU cores, used and allocatable",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(average(k8s.node.cpu.usage) * uniqueCount(k8s.node.name), WHERE metricName = 'k8s.node.cpu.usage') AS 'Used', filter(average(kube_node_status_allocatable) * uniqueCount(k8s.node.name), WHERE metricName = 'kube_node_status_allocatable' AND resource = 'cpu') AS 'Allocatable' FROM Metric WHERE k8s.cluster.name = '$cluster' TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(k8s_node_cpu_usage{cluster=\"$cluster\"}[$__interval]))",
+          "legendFormat": "Used",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(kube_node_status_allocatable{cluster=\"$cluster\",resource=\"cpu\"}[$__interval]))",
+          "legendFormat": "Allocatable",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Memory, used (working set) and allocatable",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(average(k8s.node.memory.working_set) * uniqueCount(k8s.node.name), WHERE metricName = 'k8s.node.memory.working_set') AS 'Used', filter(average(kube_node_status_allocatable) * uniqueCount(k8s.node.name), WHERE metricName = 'kube_node_status_allocatable' AND resource = 'memory') AS 'Allocatable' FROM Metric WHERE k8s.cluster.name = '$cluster' TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(k8s_node_memory_working_set_bytes{cluster=\"$cluster\"}[$__interval]))",
+          "legendFormat": "Used",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(avg_over_time(kube_node_status_allocatable{cluster=\"$cluster\",resource=\"memory\"}[$__interval]))",
+          "legendFormat": "Allocatable",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Node filesystem usage (%)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.node.filesystem.usage) / average(k8s.node.filesystem.capacity) * 100 FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.node.name LIMIT MAX TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(k8s_node_filesystem_usage_bytes{cluster=\"$cluster\"}[$__interval])) / avg by (k8s_node_name) (avg_over_time(k8s_node_filesystem_capacity_bytes{cluster=\"$cluster\"}[$__interval])) * 100",
+          "legendFormat": "{{k8s_node_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Network traffic received by node (bytes/s)",
+      "description": "New Relic NRQL:\n\n```\nSELECT rate(sum(system.network.io), 1 second) FROM Metric WHERE k8s.cluster.name = '$cluster' AND device != 'lo' AND direction = 'receive' FACET host.name LIMIT MAX TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (k8s_node_name) (rate(system_network_io_bytes_total{cluster=\"$cluster\",device!=\"lo\",direction=\"receive\"}[$__rate_interval]))",
+          "legendFormat": "{{k8s_node_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Network traffic transmitted by node (bytes/s)",
+      "description": "New Relic NRQL:\n\n```\nSELECT rate(sum(system.network.io), 1 second) FROM Metric WHERE k8s.cluster.name = '$cluster' AND device != 'lo' AND direction = 'transmit' FACET host.name LIMIT MAX TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (k8s_node_name) (rate(system_network_io_bytes_total{cluster=\"$cluster\",device!=\"lo\",direction=\"transmit\"}[$__rate_interval]))",
+          "legendFormat": "{{k8s_node_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Nodes unavailable",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(uniqueCount(k8s.cluster.name, k8s.node.name), WHERE (condition = 'Ready' AND status = 'false') OR (condition IN ('MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable') AND status = 'true') OR status = 'unknown') AS 'Nodes Unavailable' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'kube_node_status_condition' AND k8s.node.name IS NOT NULL TIMESERIES\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__interval]))) or vector(0)",
+          "legendFormat": "Nodes Unavailable",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "Nodes",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(node.cpu.usage.percentage) * 100 AS 'CPU %', average(node.memory.usage.percentage) * 100 AS 'Memory %', average(k8s.node.cpu.usage) AS 'CPU cores', average(k8s.node.memory.working_set) AS 'Memory working set', filter(uniqueCount(k8s.pod.uid), WHERE metricName = 'k8s.pod.phase' AND k8s.pod.phase = 2) AS 'Running pods' FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.node.name LIMIT MAX\n```",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\"}[$__range])) * 100",
+          "legendFormat": "CPU %",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\"}[$__range])) * 100",
+          "legendFormat": "Memory %",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(k8s_node_cpu_usage{cluster=\"$cluster\"}[$__range]))",
+          "legendFormat": "CPU cores",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg by (k8s_node_name) (avg_over_time(k8s_node_memory_working_set_bytes{cluster=\"$cluster\"}[$__range]))",
+          "legendFormat": "Memory working set",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_node_name) (last_over_time(k8s_pod_phase{cluster=\"$cluster\"}[$__range]) == 2)",
+          "legendFormat": "Running pods",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Memory working set"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Memory %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "CPU %",
+              "Value #B": "Memory %",
+              "Value #C": "CPU cores",
+              "Value #D": "Memory working set",
+              "Value #E": "Running pods",
+              "k8s_node_name": "k8s.node.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Pods and namespaces",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Pods by phase",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 1) AS 'Pending', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 2) AS 'Running', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 3) AS 'Succeeded', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 4) AS 'Failed', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 5) AS 'Unknown' FROM Metric WHERE metricName = 'k8s.pod.phase' AND k8s.cluster.name = '$cluster' TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.\n\nPods whose latest phase in the interval is the phase, New Relic counts the pods with a datapoint in the phase",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 1)",
+          "legendFormat": "Pending",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 2)",
+          "legendFormat": "Running",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 3)",
+          "legendFormat": "Succeeded",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 4)",
+          "legendFormat": "Failed",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 5)",
+          "legendFormat": "Unknown",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "CPU cores used by namespace",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.pod.cpu.usage) * uniqueCount(k8s.pod.uid) FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.cpu.usage' FACET k8s.namespace.name LIMIT MAX TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (k8s_namespace_name) (avg_over_time(k8s_pod_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]))",
+          "legendFormat": "{{k8s_namespace_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Memory working set by namespace",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.pod.memory.working_set) * uniqueCount(k8s.pod.uid) FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.pod.memory.working_set' FACET k8s.namespace.name LIMIT MAX TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (k8s_namespace_name) (avg_over_time(k8s_pod_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]))",
+          "legendFormat": "{{k8s_namespace_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "table",
+      "title": "Pods by namespace and phase",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 1) AS 'Pending', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 2) AS 'Running', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 3) AS 'Succeeded', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 4) AS 'Failed', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 5) AS 'Unknown' FROM Metric WHERE metricName = 'k8s.pod.phase' AND k8s.cluster.name = '$cluster' FACET k8s.namespace.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_namespace_name)(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]) == 1)",
+          "legendFormat": "Pending",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_namespace_name)(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]) == 2)",
+          "legendFormat": "Running",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_namespace_name)(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]) == 3)",
+          "legendFormat": "Succeeded",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_namespace_name)(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]) == 4)",
+          "legendFormat": "Failed",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count by (k8s_namespace_name)(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]) == 5)",
+          "legendFormat": "Unknown",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Pending",
+              "Value #B": "Running",
+              "Value #C": "Succeeded",
+              "Value #D": "Failed",
+              "Value #E": "Unknown",
+              "k8s_namespace_name": "k8s.namespace.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

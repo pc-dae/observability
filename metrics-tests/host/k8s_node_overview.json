@@ -1,0 +1,33 @@
+{
+  "cpu_since_1_hour_ago": {
+    "value": "node.cpu_usage_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "memory_since_1_hour_ago": {
+    "value": "node.memory_usage_percent",
+    "tolerance": 10
+  },
+  "pod_capacity_since_1_hour_ago": {
+    "value": "node.pod_capacity_percent",
+    "tolerance": 10
+  },
+  "cpu_usage_allocatable": {
+    "value": "node.cpu_usage_percent",
+    "tolerance": 60,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "cpu_average_load": {
+    "value": "load.1m",
+    "tolerance": 80,
+    "note": "The load average now against a 10 minute average or the latest in the window, they only agree when the load is steady"
+  },
+  "memory_usage": {
+    "value": "node.memory_usage_percent",
+    "tolerance": 10
+  },
+  "runtime_fs_capacity": {
+    "value": "kubelet.node.fs_used_bytes / kubelet.node.fs_capacity_bytes * 100",
+    "tolerance": 5
+  }
+}

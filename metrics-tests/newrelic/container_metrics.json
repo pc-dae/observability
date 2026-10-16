@@ -1,0 +1,109 @@
+[
+  {
+    "id": "restart_count",
+    "title": "Restart count",
+    "check": "number_gte_zero",
+    "args": [
+      "count"
+    ],
+    "nrql": "FROM Metric SELECT latest(kube_pod_container_status_restarts_total) AS 'count' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "is_ready",
+    "title": "Is ready",
+    "check": "number_gte_zero",
+    "args": [
+      "IsReady"
+    ],
+    "nrql": "FROM Metric SELECT min(kube_pod_container_status_ready) as 'IsReady' WHERE entity.guid = '{guid}' AND metricName = 'kube_pod_container_status_ready'"
+  },
+  {
+    "id": "cpu_utilization_healthy",
+    "title": "CPU utilization (%) healthy",
+    "check": "number_in_healthy_range",
+    "args": [
+      "0",
+      "{cpu_max}"
+    ],
+    "nrql": "FROM Metric SELECT max(container.cpu.usage OR container.cpu.utilization) * 100 AS 'utilization' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "cpu_usage_in_seconds",
+    "title": "CPU usage (in seconds)",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT rate(sum(getField(container_cpu_usage_seconds_total, count)), 1 second) AS 'usage' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "cpu_limit_and_request",
+    "title": "CPU limit and request",
+    "check": "number_gte_zero",
+    "args": [
+      "limit"
+    ],
+    "nrql": "FROM Metric SELECT filter(max(kube_pod_container_resource_limits), WHERE resource = 'cpu') AS 'limit', latest(kube_pod_container_resource_requests) AS 'request' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_usage_mib_present",
+    "title": "Memory usage (MiB) present",
+    "check": "number_gt_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT max(container_memory_working_set_bytes) / 1024 / 1024 AS 'Memory usage (MiB)' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_utilization_healthy",
+    "title": "Memory utilization (%) healthy",
+    "check": "number_in_healthy_range",
+    "args": [
+      "0",
+      "{memory_max}"
+    ],
+    "nrql": "FROM Metric SELECT max(container_memory_working_set_bytes) * 100 / filter(max(kube_pod_container_resource_limits), WHERE resource = 'memory') AS 'Memory utilization (%)' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_mapped_bytes",
+    "title": "Memory mapped bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT max(container_memory_mapped_file) WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_limit_and_request",
+    "title": "Memory limit and request",
+    "check": "number_gte_zero",
+    "args": [
+      "limit"
+    ],
+    "nrql": "FROM Metric SELECT latest(container_spec_memory_limit_bytes) AS 'limit', latest(kube_pod_container_memory_usage_bytes) AS 'request' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "filesystem_utilization",
+    "title": "Filesystem utilization",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT max(container.filesystem.usage) / max(container.filesystem.capacity) * 1000 WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "filesystem_usage_bytes",
+    "title": "Filesystem usage bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT rate(sum(container.filesystem.usage), 1 second) AS 'usage' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "filesystem_available",
+    "title": "Filesystem available",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT rate(sum(container.filesystem.available), 1 second) AS 'avaiable' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "filesystem_total",
+    "title": "Filesystem total",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "FROM Metric SELECT rate(sum(container.filesystem.capacity), 1 second) AS 'capacity' WHERE entity.guid = '{guid}'"
+  }
+]

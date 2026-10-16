@@ -1,0 +1,45 @@
+[
+  {
+    "id": "cpu_usage_seconds",
+    "metricsql": "sum(increase(container_cpu_usage_seconds_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$window])) / $window",
+    "unit": "short",
+    "note": "New Relic stores Prometheus counters as deltas between scrapes, rate(sum(x), 1 second) is their sum divided by the window, increase(x[$window]) / $window here",
+    "tolerance": 10
+  },
+  {
+    "id": "cpu_utilization",
+    "metricsql": "max(max_over_time(container_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$window]))",
+    "unit": "short",
+    "note": "container.cpu.usage from kubeletstats, in cores"
+  },
+  {
+    "id": "memory_usage_bytes",
+    "metricsql": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$window]))",
+    "unit": "bytes",
+    "note": "cAdvisor's container_memory_working_set_bytes, the container label selects it rather than the kubeletstats metric of the same name"
+  },
+  {
+    "id": "memory_utilization",
+    "metricsql": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$window])) * 100 / max(max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\",resource=\"memory\"}[$window]))",
+    "unit": "percent"
+  },
+  {
+    "id": "storage_usage",
+    "metricsql": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$window]))",
+    "unit": "bytes",
+    "note": "kubeletstats container.filesystem.usage, the container's writable layer"
+  },
+  {
+    "id": "storage_utilization",
+    "metricsql": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$window])) / max(max_over_time(container_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$window])) * 1000",
+    "unit": "short",
+    "note": "As the New Relic query, usage / capacity * 1000"
+  },
+  {
+    "id": "restart_count",
+    "metricsql": "sum(irate(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$window]) * scrape_interval(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$window]))",
+    "unit": "short",
+    "panel": "stat",
+    "note": "New Relic stores the counter as deltas between scrapes, latest() is the last delta, the last per second increase times the scrape interval here"
+  }
+]

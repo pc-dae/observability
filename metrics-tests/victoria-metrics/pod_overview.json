@@ -1,0 +1,123 @@
+[
+  {
+    "id": "pod_info",
+    "metricsql": {
+      "Scheduled": "last_over_time(kube_pod_status_scheduled{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",condition=\"true\"}[$window]) == 1"
+    },
+    "panel": "table"
+  },
+  {
+    "id": "pod_info_2",
+    "metricsql": {
+      "Ready": "last_over_time(kube_pod_status_ready{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",condition=\"true\"}[$window]) == 1"
+    },
+    "panel": "table"
+  },
+  {
+    "id": "pod_info_3",
+    "metricsql": {
+      "node": "last_over_time(kube_pod_info{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window])",
+      "created": "max(last_over_time(kube_pod_created{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window])) * 1000"
+    },
+    "panel": "table"
+  },
+  {
+    "id": "pod_readiness",
+    "metricsql": {
+      "Ready": "min(min_over_time(kube_pod_status_ready{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",condition=\"true\"}[$window]))",
+      "Scheduled": "min(min_over_time(kube_pod_status_scheduled{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",condition=\"true\"}[$window]))"
+    },
+    "unit": "short",
+    "panel": "stat",
+    "note": "0 if the pod wasn't ready at any time in the window, New Relic's query also counts the datapoints with condition false and value 1"
+  },
+  {
+    "id": "pod_network",
+    "metricsql": {
+      "Transmitted": "max(rollup_increase(container_network_transmit_bytes_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window], \"max\")) / 1000",
+      "Received": "max(rollup_increase(container_network_receive_bytes_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window], \"max\")) / 1000",
+      "Errors": "(max(rollup_increase(container_network_receive_errors_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window], \"max\")) / 1000 or vector(0)) + (max(rollup_increase(container_network_transmit_errors_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window], \"max\")) / 1000 or vector(0))"
+    },
+    "unit": "short",
+    "tolerance": 10,
+    "note": "New Relic stores the counters as deltas between scrapes, max() is the largest delta of any interface, rollup_increase(..., \"max\") here. A host network pod has the host's interfaces"
+  },
+  {
+    "id": "pod_containers",
+    "metricsql": {
+      "container": "max by (container) (max_over_time(kube_pod_container_resource_requests{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",resource=\"memory\"}[$window])) / 1024 / 1024",
+      "Mem Limit (MiB)": "max by (container) (max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",resource=\"memory\"}[$window])) / 1024 / 1024",
+      "CPU Req (cores)": "max by (container) (max_over_time(kube_pod_container_resource_requests{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",resource=\"cpu\"}[$window]))",
+      "CPU Limit (cores)": "max by (container) (max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",resource=\"cpu\"}[$window]))",
+      "Restarts": "sum by (container) (increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window]))",
+      "Ready": "max by (container) (last_over_time(kube_pod_container_status_ready{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window]))"
+    },
+    "panel": "table",
+    "note": "One row per container, the first column is the memory request in MiB"
+  },
+  {
+    "id": "cpu_usage_in_seconds",
+    "metricsql": "max(rollup_increase(container_cpu_usage_seconds_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container!=\"\",container!=\"POD\"}[$window], \"avg\")) / $window",
+    "unit": "short",
+    "tolerance": 20,
+    "note": "rate(average(x), 1 second) of a counter is the average delta between scrapes divided by the window, rollup_increase(..., \"avg\") / $window here, for the container with the highest value. New Relic averages its datapoints, which may include the first after a restart"
+  },
+  {
+    "id": "cpu_usage_in_milli_cores",
+    "metricsql": "max(max_over_time(container_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name!=\"\"}[$window])) * 1000",
+    "unit": "short"
+  },
+  {
+    "id": "memory_usage",
+    "metricsql": "max(max by (container) (max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container!=\"\",container!=\"POD\"}[$window])))",
+    "unit": "bytes"
+  },
+  {
+    "id": "memory_utilizatnon",
+    "metricsql": "max(max by (container) (max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container!=\"\",container!=\"POD\"}[$window])) / max by (container) (max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",resource=\"memory\"}[$window])))",
+    "unit": "percentunit"
+  },
+  {
+    "id": "filesystem_usage",
+    "metricsql": "max(max_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}[$window]) - min_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}[$window]))",
+    "unit": "bytes",
+    "note": "otel-node sends New Relic container.filesystem.usage for the pod as k8s.pod.filesystem capacity - available, see metricsgeneration/filesystem_usage, its maximum in the window is the maximum capacity less the minimum available here, the generated values can pair a capacity with an available from another scrape"
+  },
+  {
+    "id": "filesystem_utilization",
+    "metricsql": "max(max_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}[$window]) - min_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}[$window])) / max(max_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\"}[$window]))",
+    "unit": "percentunit",
+    "note": "otel-node sends New Relic container.filesystem.usage for the pod as k8s.pod.filesystem capacity - available, see metricsgeneration/filesystem_usage, its maximum in the window is the maximum capacity less the minimum available here, the generated values can pair a capacity with an available from another scrape"
+  },
+  {
+    "id": "last_state_info",
+    "metricsql": {
+      "name": "max by (container) (last_over_time(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window]))",
+      "lastTerminatedExitCode": "max by (container) (last_over_time(kube_pod_container_status_last_terminated_exitcode{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window]))"
+    },
+    "panel": "table",
+    "note": "One row per container, the restart count, and the last exit code of containers that have terminated"
+  },
+  {
+    "id": "restart_count",
+    "metricsql": "max(sum by (container) (increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\"}[$window])))",
+    "unit": "short",
+    "panel": "stat",
+    "note": "New Relic's sum of the counter's deltas is the increase in the window"
+  },
+  {
+    "id": "events_list",
+    "unsupported": "Kubernetes events are logs, they are in Loki, service_name=\"kubernetes-events\", not VictoriaMetrics"
+  },
+  {
+    "id": "events_count",
+    "unsupported": "Kubernetes events are logs, they are in Loki, service_name=\"kubernetes-events\", not VictoriaMetrics"
+  },
+  {
+    "id": "pod_readiness_2",
+    "metricsql": "max(last_over_time(kube_pod_status_ready{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",condition=\"true\"}[$window]))",
+    "unit": "short",
+    "panel": "stat",
+    "note": "newrelic.goldenmetrics.infra.kubernetes_pod.podReadiness, latest(if(condition = 'true', 1, 0)) of kube_pod_status_ready, see the New Relic entity definition infra-kubernetes_pod"
+  }
+]

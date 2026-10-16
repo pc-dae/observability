@@ -1,0 +1,158 @@
+[
+  {
+    "id": "node_ready",
+    "title": "Node Ready",
+    "check": "query_returns_list_containing",
+    "args": [
+      "Ready"
+    ],
+    "nrql": "FROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'Ready') AS 'Ready' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "memory_pressure",
+    "title": "Memory Pressure",
+    "check": "query_returns_list_containing",
+    "args": [
+      "MemoryPressure"
+    ],
+    "nrql": "FROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'MemoryPressure') AS 'MemoryPressure' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "disk_pressure",
+    "title": "Disk Pressure",
+    "check": "query_returns_list_containing",
+    "args": [
+      "DiskPressure"
+    ],
+    "nrql": "FROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'DiskPressure') AS 'DiskPressure' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "pid_pressure",
+    "title": "PID Pressure",
+    "check": "query_returns_list_containing",
+    "args": [
+      "PIDPressure"
+    ],
+    "nrql": "FROM Metric SELECT filter(latest(if(status = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_node_status_condition' AND condition = 'PIDPressure') AS 'PIDPressure' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "cpu_since_1_hour_ago",
+    "title": "CPU % since 1 hour ago",
+    "check": "query_returns_list_containing",
+    "args": [
+      "cpu"
+    ],
+    "nrql": "FROM Metric SELECT average(node.cpu.usage.percentage) * 100 AS 'cpu' WHERE k8s.node.name = '{label}' COMPARE WITH 1 Hour ago"
+  },
+  {
+    "id": "memory_since_1_hour_ago",
+    "title": "Memory % since 1 hour ago",
+    "check": "query_returns_list_containing",
+    "args": [
+      "memory"
+    ],
+    "nrql": "FROM Metric SELECT average(node.memory.usage.percentage) * 100 AS 'memory' WHERE k8s.node.name = '{label}' COMPARE WITH 1 Hour ago"
+  },
+  {
+    "id": "pod_capacity_since_1_hour_ago",
+    "title": "Pod capacity since 1 hour ago",
+    "check": "query_returns_list_containing",
+    "args": [
+      "PodCap"
+    ],
+    "nrql": "FROM Metric SELECT filter(uniqueCount(k8s.pod.name), WHERE kube_pod_status_phase IS NOT NULL AND phase = 'Running') / filter(latest(kube_node_status_allocatable), WHERE resource = 'pods') * 100 AS 'PodCap' WHERE k8s.node.name = '{label}' COMPARE WITH 1 Hour ago"
+  },
+  {
+    "id": "cpu_usage_allocatable",
+    "title": "CPU Usage / allocatable %",
+    "check": "number_gte_zero",
+    "args": [
+      "cpu"
+    ],
+    "nrql": "FROM Metric SELECT average(node.cpu.usage.percentage) * 100 AS 'cpu' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "cpu_average_load",
+    "title": "CPU average load",
+    "check": "number_gte_zero",
+    "args": [
+      "5mins"
+    ],
+    "nrql": "FROM Metric SELECT latest(`system.cpu.load_average.1m`) as '1mins', latest(`system.cpu.load_average.5m`) AS '5mins', latest(`system.cpu.load_average.15m`) AS '15mins' WHERE entity.guid = '{guid}'"
+  },
+  {
+    "id": "memory_usage",
+    "title": "Memory Usage",
+    "check": "number_gte_zero",
+    "args": [
+      "memory"
+    ],
+    "nrql": "FROM Metric SELECT average(node.memory.usage.percentage) * 100 AS 'memory' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "problem_pods",
+    "title": "Problem Pods",
+    "check": "query_returns_list",
+    "args": [],
+    "nrql": "FROM (FROM Metric SELECT filter(latest(phase), WHERE metricName = 'kube_pod_status_phase') AS status, filter(latest(if(condition = 'true', 'TRUE', 'FALSE')), WHERE metricName = 'kube_pod_status_ready' AND kube_pod_status_ready['latest'] = 1.0) AS ready, filter(max(kube_pod_container_status_restarts_total), WHERE metricName = 'kube_pod_container_status_restarts_total') AS restarts, filter(latest(reason), WHERE metricName = 'kube_pod_container_status_waiting_reason') AS waitingReason, filter(latest(reason), WHERE metricName = 'kube_pod_container_status_last_terminated_reason') AS terminatedReason WHERE k8s.node.name = '{label}' FACET k8s.pod.name as podName, k8s.deployment.name as workload, k8s.namespace.name as namespace LIMIT 100) SELECT podName, workload, namespace, ready, status, restarts, waitingReason, terminatedReason AS 'Last Terminated Reason' WHERE status != 'Running' AND status != 'Succeeded' LIMIT 100"
+  },
+  {
+    "id": "fs_capacity",
+    "title": "FS capacity",
+    "check": "number_gte_zero",
+    "args": [
+      "fs"
+    ],
+    "nrql": "FROM Metric SELECT average(system.filesystem.utilization) * 100 AS 'fs' WHERE k8s.node.name = '{label}' COMPARE WITH 1 Hour ago"
+  },
+  {
+    "id": "runtime_fs_capacity",
+    "title": "Runtime FS capacity",
+    "check": "number_gte_zero",
+    "args": [
+      "fs"
+    ],
+    "nrql": "FROM Metric SELECT (latest(k8s.node.filesystem.usage) / latest(k8s.node.filesystem.capacity)) * 100 AS 'fs' WHERE k8s.node.name = '{label}' COMPARE WITH 1 Hour ago"
+  },
+  {
+    "id": "network_telemetry",
+    "title": "Network Telemetry",
+    "check": "number_gte_zero",
+    "args": [
+      "Received"
+    ],
+    "nrql": "FROM Metric SELECT ((max(container_network_transmit_bytes_total) / 1000) or 0) AS 'Transmitted', ((max(container_network_receive_bytes_total) / 1000) or 0) AS 'Received', ((max(container_network_receive_errors_total) / 1000) or 0) + ((max(container_network_transmit_errors_total) / 1000) or 0) AS 'Errors' WHERE k8s.node.name = '{label}'"
+  },
+  {
+    "id": "pv_usage",
+    "title": "PV Usage",
+    "check": "query_returns_list",
+    "args": [],
+    "nrql": "FROM Metric SELECT latest(k8s.pod.name) AS 'Mounted By', filter(latest(k8s.volume.capacity) / 1048576, WHERE metricName = 'k8s.volume.capacity') AS 'Capacity (MB)', filter(latest(k8s.pod.volume.usage) / 1048576, WHERE metricName = 'k8s.pod.volume.usage') AS 'Used (MB)', filter(latest(k8s.volume.inodes), WHERE metricName = 'k8s.volume.inodes') AS 'Total inodes', filter(latest(k8s.volume.inodes.used), WHERE metricName = 'k8s.volume.inodes.used') AS 'Used inodes' WHERE k8s.node.name = '{label}' AND k8s.persistent = 'true' FACET k8s.volume.name AS 'Volume Name' LIMIT 100"
+  },
+  {
+    "id": "top_5_pods_cpu",
+    "title": "Top 5 Pods CPU",
+    "check": "number_gte_zero",
+    "args": [
+      "avgUsage"
+    ],
+    "nrql": "FROM (FROM Metric SELECT latest(k8s.namespace.name) AS 'namespace', rate(sum(container_cpu_usage_seconds_total), 1 second) AS avgUsage, average(k8s.pod.cpu_limit_utilization) * 100 AS 'Limit' WHERE k8s.node.name = '{label}' FACET k8s.pod.name AS podName LIMIT MAX) SELECT podName, namespace, avgUsage, 'Limit' ORDER BY avgUsage DESC LIMIT 5"
+  },
+  {
+    "id": "top_5_pods_memory",
+    "title": "Top 5 Pods Memory",
+    "check": "number_gte_zero",
+    "args": [
+      "mem"
+    ],
+    "nrql": "FROM (FROM Metric SELECT latest(k8s.namespace.name) AS namespace, average(container_memory_working_set_bytes) / 1073741824 AS 'mem', average(k8s.pod.memory_limit_utilization) * 100 AS 'Limit' WHERE k8s.node.name = '{label}' AND container_memory_working_set_bytes IS NOT NULL FACET k8s.pod.name AS podName LIMIT MAX) SELECT podName, namespace, mem AS 'mem', 'Limit' ORDER BY 'mem' DESC LIMIT 5"
+  },
+  {
+    "id": "events",
+    "title": "Events",
+    "check": "query_returns_list",
+    "args": [],
+    "nrql": "FROM OtlpInfrastructureEvent SELECT timestamp, severity.text AS 'Type', k8s.object.name AS 'Object', message AS 'Message' WHERE k8s.node.name = '{label}' AND `severity.text` = 'Warning' LIMIT 20"
+  }
+]

@@ -1,0 +1,92 @@
+# A privileged pod on one node, used by run-tests.py --validate-host to measure the node, its processes and pods
+# directly, see collect.sh. Deployed by debug-pod.sh, which sets ${NODE} and ${IMAGE}. It has the host's PID and
+# network namespaces and the host's root filesystem, read only, at /host, and can read nodes, pods and the kubelet's
+# stats, so only deploy it while testing and delete it afterwards, debug-pod.sh <node> --delete
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: host-debug
+  labels:
+    # Privileged pods are only allowed in namespaces with this Pod Security level
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: host-debug
+  namespace: host-debug
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: host-debug
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "namespaces", "persistentvolumes", "persistentvolumeclaims"]
+    verbs: ["get", "list"]
+  # The kubelet's /stats/summary and /metrics/cadvisor, through the API server or directly on port 10250
+  - apiGroups: [""]
+    resources: ["nodes/proxy", "nodes/stats", "nodes/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: host-debug
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: host-debug
+subjects:
+  - kind: ServiceAccount
+    name: host-debug
+    namespace: host-debug
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: host-debug
+  namespace: host-debug
+  labels:
+    app: host-debug
+spec:
+  nodeName: ${NODE}
+  serviceAccountName: host-debug
+  hostPID: true
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: debug
+      image: ${IMAGE}
+      command: ["sleep", "infinity"]
+      securityContext:
+        privileged: true
+        runAsUser: 0
+      env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: NODE_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      volumeMounts:
+        - name: host
+          mountPath: /host
+          readOnly: true
+          mountPropagation: HostToContainer
+  volumes:
+    - name: host
+      hostPath:
+        path: /

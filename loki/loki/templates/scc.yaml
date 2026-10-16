@@ -1,0 +1,18 @@
+{{- /* On OpenShift (crc/osc) the upstream loki chart's hardcoded runAsUser/fsGroup 10001 is outside the
+namespace's allowed range, so bind the loki ServiceAccount to the nonroot-v2 SCC (RunAsAny fsGroup,
+non-root uid). Not needed on plain Kubernetes. clusterType is set from cluster-config, see the HelmRelease. */}}
+{{- if has .Values.clusterType (list "crc" "osc") }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: loki-scc-nonroot-v2
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:nonroot-v2
+subjects:
+  - kind: ServiceAccount
+    name: loki
+    namespace: {{ .Release.Namespace }}
+{{- end }}

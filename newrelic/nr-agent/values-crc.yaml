@@ -1,0 +1,16 @@
+# OpenShift settings, added to values.yaml on crc clusters. Keep values-osc.yaml the same.
+openshift: true # Binds the release namespace's service accounts to the privileged SCC
+
+nri-bundle:
+  global:
+    provider: OPEN_SHIFT
+
+  newrelic-infrastructure:
+    ksm:
+      config:
+        # OpenShift monitoring's kube-state-metrics is behind kube-rbac-proxy, so the bundled one is used, the
+        # release template sets staticUrl to its service
+        namespace: newrelic
+
+  kube-state-metrics:
+    enabled: true

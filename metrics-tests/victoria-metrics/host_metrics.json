@@ -1,0 +1,69 @@
+[
+  {
+    "id": "memory_free_bytes_bytes",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$window]))",
+    "unit": "bytes",
+    "note": "otel-node sends New Relic used and free memory, free is the sum of the other states, see transform/make_all_free, after dropping slab_unreclaimable and inactive, see filter/exclude_memory_usage"
+  },
+  {
+    "id": "memory_used_bytes_bytes",
+    "metricsql": "avg(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "free_disk",
+    "metricsql": "(1 - avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$window]))) * 100",
+    "unit": "percent",
+    "legend": "Free Disk %"
+  },
+  {
+    "id": "disk_read_i_o_operations_ops_s",
+    "metricsql": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"read\"}[$window] offset -1m))",
+    "unit": "iops",
+    "legend": "Read ops/s",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "disk_write_i_o_operations_ops_s",
+    "metricsql": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"write\"}[$window] offset -1m))",
+    "unit": "iops",
+    "legend": "Write ops/s",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_in_bytes_s",
+    "metricsql": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m))",
+    "unit": "Bps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_in_packets_s",
+    "metricsql": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m))",
+    "unit": "pps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_in_dropped_packets_s",
+    "metricsql": "sum(rate(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$window] offset -1m))",
+    "unit": "pps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_out_bytes_s",
+    "metricsql": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m))",
+    "unit": "Bps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_out_packets_s",
+    "metricsql": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m))",
+    "unit": "pps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  },
+  {
+    "id": "network_out_packets_s_2",
+    "metricsql": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$window] offset -1m))",
+    "unit": "pps",
+    "note": "New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals"
+  }
+]

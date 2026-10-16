@@ -1,0 +1,81 @@
+{
+  "process_cpu": {
+    "value": "process.pid0.cpu_percent",
+    "tolerance": 80,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "process_cpu_user": {
+    "value": "process.pid0.cpu_user_percent",
+    "tolerance": 80,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "process_cpu_system": {
+    "value": "process.pid0.cpu_system_percent",
+    "tolerance": 80,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "process_memory_resident": {
+    "value": "process.pid0.rss_bytes",
+    "tolerance": 15
+  },
+  "process_memory_virtual": {
+    "value": "process.pid0.vms_bytes",
+    "tolerance": 10
+  },
+  "process_i_o_read_bytes": {
+    "value": "process.pid1.rchar_total",
+    "vm_counter": "process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.io is /proc/<pid>/io rchar and wchar"
+  },
+  "process_i_o_read_count": {
+    "value": "process.pid1.syscr_total",
+    "vm_counter": "process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.operations is /proc/<pid>/io syscr and syscw"
+  },
+  "process_i_o_write_bytes": {
+    "value": "process.pid2.wchar_total",
+    "vm_counter": "process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.io is /proc/<pid>/io rchar and wchar"
+  },
+  "process_i_o_write_count": {
+    "value": "process.pid2.syscw_total",
+    "vm_counter": "process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.operations is /proc/<pid>/io syscr and syscw"
+  },
+  "process_i_o_file_descriptor_count": {
+    "value": "process.pid3.fds",
+    "tolerance": 10
+  },
+  "process_threads": {
+    "value": "process.pid4.threads",
+    "tolerance": 10
+  },
+  "process_i_o_total_read_bytes": {
+    "value": "process.pid1.rchar_total",
+    "vm_counter": "process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.io is /proc/<pid>/io rchar and wchar"
+  },
+  "process_i_o_total_read_count": {
+    "value": "process.pid1.syscr_total",
+    "vm_counter": "process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.operations is /proc/<pid>/io syscr and syscw"
+  },
+  "process_i_o_total_write_bytes": {
+    "value": "process.pid2.wchar_total",
+    "vm_counter": "process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.io is /proc/<pid>/io rchar and wchar"
+  },
+  "process_i_o_total_write_count": {
+    "value": "process.pid2.syscw_total",
+    "vm_counter": "process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}",
+    "tolerance": 5,
+    "note": "The host's counter total against VictoriaMetrics' raw counter at the same time, a 30 second host sample can't validate a 10 minute rate. The test's rate is validated by comparing New Relic and VictoriaMetrics. process.disk.operations is /proc/<pid>/io syscr and syscw"
+  }
+}

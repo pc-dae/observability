@@ -1,0 +1,365 @@
+{
+  "uid": "nr-host-root-cause",
+  "title": "New Relic / Host Root Cause",
+  "description": "The host's root cause analysis, anomaly and incident response, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CPU usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(newrelic.goldenmetrics.infra.host.cpuUsage) AS 'usage' FROM Metric WHERE entity.guid in ('<entity.guid>') LIMIT MAX\n```\n\nMetrics test `cpu_usage`, see the observability repository's metrics-tests.\n\nnewrelic.goldenmetrics.infra.host.cpuUsage, average(1 - system.cpu.utilization) * 100 WHERE state = idle. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__interval]))) * 100",
+          "legendFormat": "CPU usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Memory usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(newrelic.goldenmetrics.infra.host.memoryUsage) AS 'usage' WHERE entity.guid = '<entity.guid>' LIMIT MAX\n```\n\nMetrics test `memory_usage`, see the observability repository's metrics-tests.\n\nnewrelic.goldenmetrics.infra.host.memoryUsage, average(system.memory.utilization) * 100 WHERE state = used",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_memory_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) * 100",
+          "legendFormat": "Memory usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Storage usage",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(newrelic.goldenmetrics.infra.host.storageUsage) AS 'usage' WHERE entity.guid = '<entity.guid>' LIMIT MAX\n```\n\nMetrics test `storage_usage`, see the observability repository's metrics-tests.\n\nnewrelic.goldenmetrics.infra.host.storageUsage, average(system.filesystem.utilization) * 100 WHERE type != squashfs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$__interval])) * 100",
+          "legendFormat": "Storage usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Network Transmit",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(newrelic.goldenmetrics.infra.host.networkTrafficTx) AS 'usage' WHERE entity.guid = '<entity.guid>' LIMIT MAX\n```\n\nMetrics test `network_transmit`, see the observability repository's metrics-tests.\n\nNew Relic's golden metric divides the bytes by the intervals of every datapoint with a device and direction, the system.network io, packets, errors and dropped metrics, as its NRQL has no metricName, so it's about a quarter of the average per device. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m)) / (60 * (sum(count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m))))",
+          "legendFormat": "Network Transmit",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Network Receive",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nFROM Metric SELECT average(newrelic.goldenmetrics.infra.host.networkTrafficRx) AS 'usage' WHERE entity.guid = '<entity.guid>' LIMIT MAX\n```\n\nMetrics test `network_receive`, see the observability repository's metrics-tests.\n\nNew Relic's golden metric divides the bytes by the intervals of every datapoint with a device and direction, the system.network io, packets, errors and dropped metrics, as its NRQL has no metricName, so it's about a quarter of the average per device. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. New Relic computes the golden metrics per minute, with its own minute alignment, and they arrive about 3 minutes late, so the end of the window has no golden datapoints yet; the query uses the golden metric's definition from the raw metrics, which matches for steady values but bursts of traffic land in different minutes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m)) / (60 * (sum(count_over_time(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_errors_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m)) + sum(count_over_time(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m))))",
+          "legendFormat": "Network Receive",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

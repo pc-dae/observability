@@ -1,0 +1,972 @@
+{
+  "uid": "nr-k8s-workloads",
+  "title": "New Relic / Kubernetes Workloads",
+  "description": "The New Relic Kubernetes cluster explorer's workload, pod and container charts, each panel's description has the NRQL it matches",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)",
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "query": {
+          "query": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)",
+          "refId": "namespace"
+        },
+        "definition": "label_values(k8s_pod_phase{cluster=\"$cluster\"}, k8s_namespace_name)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Pods",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Top 10 pods by CPU usage (cores)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.pod.cpu.usage) FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Top 10 pods by memory working set",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.pod.memory.working_set) FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Top 10 pods by network received (bytes/s)",
+      "description": "New Relic NRQL:\n\n```\nSELECT rate(sum(k8s.pod.network.io), 1 second) FROM Metric WHERE k8s.cluster.name = '$cluster' AND direction = 'receive' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"receive\"}[$__rate_interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Top 10 pods by network transmitted (bytes/s)",
+      "description": "New Relic NRQL:\n\n```\nSELECT rate(sum(k8s.pod.network.io), 1 second) FROM Metric WHERE k8s.cluster.name = '$cluster' AND direction = 'transmit' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"transmit\"}[$__rate_interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Top 10 pods by filesystem usage",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.pod.filesystem.usage) FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.\n\notel-node sends New Relic k8s.pod.filesystem.usage as capacity - available, the usage of the node's filesystem the pod uses, see metricsgeneration/filesystem_usage. VictoriaMetrics has kubelet's value, the pod's writable layer, as k8s_pod_filesystem_usage_bytes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Pods by phase",
+      "description": "New Relic NRQL:\n\n```\nSELECT filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 1) AS 'Pending', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 2) AS 'Running', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 3) AS 'Succeeded', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 4) AS 'Failed', filter(uniqueCount(k8s.pod.uid), WHERE k8s.pod.phase = 5) AS 'Unknown' FROM Metric WHERE metricName = 'k8s.pod.phase' AND k8s.cluster.name = '$cluster' TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 17,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 1)",
+          "legendFormat": "Pending",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 2)",
+          "legendFormat": "Running",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 3)",
+          "legendFormat": "Succeeded",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 4)",
+          "legendFormat": "Failed",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "count(last_over_time(k8s_pod_phase{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) == 5)",
+          "legendFormat": "Unknown",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Containers",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Top 10 containers by CPU limit utilisation (%)",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(k8s.container.cpu_limit_utilization) * 100 FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]))) * 100",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Top 10 containers by memory working set",
+      "description": "New Relic NRQL:\n\n```\nSELECT average(container.memory.working_set) FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT 10 TIMESERIES\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",k8s_container_name!=\"\"}[$__interval])))",
+          "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Container restarts",
+      "description": "New Relic NRQL:\n\n```\nSELECT latest(k8s.container.restarts) AS 'Restarts' FROM Metric WHERE k8s.cluster.name = '$cluster' AND k8s.container.restarts > 0 FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (last_over_time(k8s_container_restarts{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range])) > 0",
+          "legendFormat": "Restarts",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Restarts",
+              "k8s_namespace_name": "k8s.namespace.name",
+              "k8s_pod_name": "k8s.pod.name",
+              "k8s_container_name": "k8s.container.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Containers not ready",
+      "description": "New Relic NRQL:\n\n```\nSELECT latest(k8s.container.ready) AS 'Ready' FROM Metric WHERE k8s.cluster.name = '$cluster' AND metricName = 'k8s.container.ready' AND k8s.container.ready = 0 FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "min by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (last_over_time(k8s_container_ready{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range])) == 0",
+          "legendFormat": "Ready",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Ready",
+              "k8s_namespace_name": "k8s.namespace.name",
+              "k8s_pod_name": "k8s.pod.name",
+              "k8s_container_name": "k8s.container.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Workloads",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Deployments",
+      "description": "New Relic NRQL:\n\n```\nSELECT latest(k8s.deployment.desired) AS 'Desired', latest(k8s.deployment.available) AS 'Available' FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.deployment.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_deployment_name) (last_over_time(k8s_deployment_desired{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Desired",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_deployment_name) (last_over_time(k8s_deployment_available{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Available",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Desired",
+              "Value #B": "Available",
+              "k8s_namespace_name": "k8s.namespace.name",
+              "k8s_deployment_name": "k8s.deployment.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "StatefulSets",
+      "description": "New Relic NRQL:\n\n```\nSELECT latest(k8s.statefulset.desired_pods) AS 'Desired', latest(k8s.statefulset.ready_pods) AS 'Ready' FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.statefulset.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_statefulset_name) (last_over_time(k8s_statefulset_desired_pods{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Desired",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_statefulset_name) (last_over_time(k8s_statefulset_ready_pods{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Ready",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Desired",
+              "Value #B": "Ready",
+              "k8s_namespace_name": "k8s.namespace.name",
+              "k8s_statefulset_name": "k8s.statefulset.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "DaemonSets",
+      "description": "New Relic NRQL:\n\n```\nSELECT latest(k8s.daemonset.desired_scheduled_nodes) AS 'Desired', latest(k8s.daemonset.ready_nodes) AS 'Ready' FROM Metric WHERE k8s.cluster.name = '$cluster' FACET k8s.namespace.name, k8s.daemonset.name LIMIT MAX\n```\n\nThe NRQL isn't filtered by the Namespace variable, add `AND k8s.namespace.name IN (...)` to filter it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_daemonset_name) (last_over_time(k8s_daemonset_desired_scheduled_nodes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Desired",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "max by (k8s_namespace_name, k8s_daemonset_name) (last_over_time(k8s_daemonset_ready_nodes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__range]))",
+          "legendFormat": "Ready",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Desired",
+              "Value #B": "Ready",
+              "k8s_namespace_name": "k8s.namespace.name",
+              "k8s_daemonset_name": "k8s.daemonset.name"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

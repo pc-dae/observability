@@ -1,0 +1,32 @@
+[
+  {
+    "id": "disk_used",
+    "metricsql": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\"}[$window])) * 100",
+    "unit": "percent",
+    "legend": "$host - $mount_point"
+  },
+  {
+    "id": "disk_bytes_used",
+    "metricsql": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\",state=\"used\"}[$window]))",
+    "unit": "bytes",
+    "legend": "$host - $mount_point"
+  },
+  {
+    "id": "disk_bytes_free",
+    "metricsql": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",mountpoint=\"$mount_point\",state=\"free\"}[$window]))",
+    "unit": "bytes",
+    "legend": "$host - $mount_point"
+  },
+  {
+    "id": "read_bytes",
+    "metricsql": "avg(rate(system_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"read\"}[$window] offset -1m))",
+    "unit": "Bps",
+    "note": "otel-node sets every disk's system.disk.io mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint, so the New Relic query is the average over the disks; the endTimestamp it divides by is 60 seconds after the datapoint, see transform/system_disk_end_timestamp. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. Known otel-node bug: transform/system_disk_end_timestamp sets endTimestamp to the sample time + 60 seconds, but after cumulativetodelta New Relic's timestamp is the start of the interval, so endTimestamp - timestamp is 120 seconds and the New Relic value is about half the real rate, which this query returns"
+  },
+  {
+    "id": "write_bytes",
+    "metricsql": "avg(rate(system_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"write\"}[$window] offset -1m))",
+    "unit": "Bps",
+    "note": "otel-node sets every disk's system.disk.io mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint, so the New Relic query is the average over the disks; the endTimestamp it divides by is 60 seconds after the datapoint, see transform/system_disk_end_timestamp. New Relic stores each delta of a counter at the start of its interval, VictoriaMetrics stores each sample at its end, so offset -1m, the collection interval, covers the same intervals. Known otel-node bug: transform/system_disk_end_timestamp sets endTimestamp to the sample time + 60 seconds, but after cumulativetodelta New Relic's timestamp is the start of the interval, so endTimestamp - timestamp is 120 seconds and the New Relic value is about half the real rate, which this query returns"
+  }
+]

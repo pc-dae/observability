@@ -1,0 +1,80 @@
+[
+  {
+    "id": "pod_count_present",
+    "metricsql": "count(count by (k8s_pod_name) (last_over_time({cluster=\"$cluster\",k8s_pod_name!=\"\"}[$window])))",
+    "unit": "short",
+    "panel": "stat",
+    "tolerance": 10,
+    "note": "Pods with any metric in the window, short lived pods make the counts differ"
+  },
+  {
+    "id": "cpu_utilization_sane",
+    "metricsql": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",state=\"idle\"}[$window]))) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "memory_utilization_sane",
+    "metricsql": "avg(avg_over_time(system_memory_utilization_ratio{cluster=\"$cluster\",state=\"used\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "storage_utilization_sane",
+    "metricsql": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",type!=\"squashfs\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "network_throughput_bytes_sec_sane",
+    "metricsql": "sum(increase(system_network_io_bytes_total{cluster=\"$cluster\",device!=\"lo\"}[$window])) / $window",
+    "unit": "Bps",
+    "tolerance": 10,
+    "note": "Rates of counters differ by up to 10%, see the observability README"
+  },
+  {
+    "id": "host_ids_on_cpu_metrics_present",
+    "metricsql": "count(count by (k8s_node_name) (last_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\"}[$window])))",
+    "unit": "short",
+    "panel": "stat",
+    "note": "VictoriaMetrics has no host_id label, k8s_node_name identifies the host"
+  },
+  {
+    "id": "host_names_on_cpu_metrics_present",
+    "metricsql": "count(count by (k8s_node_name) (last_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\"}[$window])))",
+    "unit": "short",
+    "panel": "stat",
+    "note": "A node's hostmetrics have k8s_node_name rather than host_name"
+  },
+  {
+    "id": "node_names_on_cpu_metrics_present",
+    "metricsql": "count(count by (k8s_node_name) (last_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\"}[$window])))",
+    "unit": "short",
+    "panel": "stat"
+  },
+  {
+    "id": "process_metrics_present",
+    "metricsql": "count(count by (process_executable_name) (last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",process_executable_name!=\"\"}[$window])))",
+    "unit": "short",
+    "panel": "stat"
+  },
+  {
+    "id": "namespace_names_on_pod_phase_metrics_present",
+    "metricsql": "count(count by (namespace) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\"}[$window])))",
+    "unit": "short",
+    "panel": "stat"
+  },
+  {
+    "id": "pod_names_on_pod_phase_metrics_present",
+    "metricsql": "count(count by (pod) (last_over_time(kube_pod_status_phase{cluster=\"$cluster\"}[$window])))",
+    "unit": "short",
+    "panel": "stat",
+    "tolerance": 10,
+    "note": "Pods with any datapoint in the window, short lived pods make the counts differ"
+  },
+  {
+    "id": "node_requested_memory_sane",
+    "unsupported": "k8s.node.memory_requested_bytes isn't produced by these collectors, the equivalent is sum by (node) (kube_pod_container_resource_requests{resource=\"memory\"})"
+  },
+  {
+    "id": "node_requested_cpu_sane",
+    "unsupported": "k8s.node.cpu_requested_cores isn't produced by these collectors, the equivalent is sum by (node) (kube_pod_container_resource_requests{resource=\"cpu\"})"
+  }
+]

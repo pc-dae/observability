@@ -1,0 +1,35 @@
+{
+  "cpu_usage_seconds": {
+    "value": "kubelet.container.cpu_cores",
+    "tolerance": 80,
+    "note": "The host value is a 30 second sample, the metric is a 10 minute average, so a busy value can differ a lot"
+  },
+  "cpu_utilization": {
+    "value": "kubelet.container.cpu_cores",
+    "tolerance": 80,
+    "note": "The maximum in 10 minutes against the current usage"
+  },
+  "memory_usage_bytes": {
+    "value": "kubelet.container.memory_working_set_bytes",
+    "tolerance": 15,
+    "note": "The maximum in 10 minutes against the current working set"
+  },
+  "memory_utilization": {
+    "value": "kubelet.container.memory_working_set_bytes * 100 / container.limits.memory",
+    "tolerance": 15
+  },
+  "storage_usage": {
+    "value": "kubelet.container.rootfs_used_bytes",
+    "tolerance": 5,
+    "note": "kubeletstats' container.filesystem.usage, the kubelet's container rootfs usedBytes, the container's writable layer"
+  },
+  "storage_utilization": {
+    "value": "kubelet.container.rootfs_used_bytes / kubelet.container.rootfs_capacity_bytes * 1000",
+    "tolerance": 5,
+    "note": "kubeletstats' container.filesystem.usage, the kubelet's container rootfs usedBytes, the container's writable layer. The New Relic query multiplies by 1000"
+  },
+  "restart_count": {
+    "value": "container.restarts",
+    "tolerance": 0
+  }
+}

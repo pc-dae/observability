@@ -1,0 +1,124 @@
+[
+  {
+    "id": "cpu",
+    "metricsql": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$window]))) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "load_average_1m",
+    "metricsql": "avg(avg_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))",
+    "unit": "short"
+  },
+  {
+    "id": "load_average_5m",
+    "metricsql": "avg(avg_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))",
+    "unit": "short"
+  },
+  {
+    "id": "load_average_15m",
+    "metricsql": "avg(avg_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window]))",
+    "unit": "short"
+  },
+  {
+    "id": "memory_used",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$window]))",
+    "unit": "percent",
+    "note": "otel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage"
+  },
+  {
+    "id": "cpu_user",
+    "metricsql": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"user\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "cpu_system",
+    "metricsql": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"system\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "cpu_wait",
+    "metricsql": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"wait\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "cpu_steal",
+    "metricsql": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"steal\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "cpu_idle",
+    "metricsql": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "disk_free_bytes",
+    "metricsql": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$window]))",
+    "unit": "bytes",
+    "note": "The average of the filesystems, as the NRQL"
+  },
+  {
+    "id": "disk_free",
+    "metricsql": "avg(1 - avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "disk_total_bytes",
+    "metricsql": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) + avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "disk_used_bytes",
+    "metricsql": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "disk_used",
+    "metricsql": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$window])) * 100",
+    "unit": "percent"
+  },
+  {
+    "id": "disk_utilization",
+    "metricsql": "avg(rate(system_disk_io_time_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\"}[$window])) * 100",
+    "unit": "percent",
+    "note": "The average busy time of the disks, otel-node drops the loop devices for New Relic. Needs otel-node 0.1.75, before it New Relic's disk rates were wrong. The disks are busy for a few hundredths of a percent, io_time changes in steps of 10ms, so a single step changes the result by a few percent",
+    "tolerance": 15
+  },
+  {
+    "id": "memory_free",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$window]))",
+    "unit": "percent",
+    "note": "The NRQL calculates the used percentage, though its alias is free. otel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage"
+  },
+  {
+    "id": "memory_bytes_free",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$window]))",
+    "unit": "bytes",
+    "note": "otel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage"
+  },
+  {
+    "id": "memory_bytes_used",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "memory_bytes_total",
+    "metricsql": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$window]))",
+    "unit": "bytes",
+    "note": "otel-node sends New Relic used and free memory, free being every other state, and cached, buffered and slab_reclaimable as 0, so the NRQL's total is used + free, the sum of the states here, except slab_unreclaimable and inactive, which otel-node drops for New Relic, see filter/exclude_memory_usage"
+  },
+  {
+    "id": "swap_free_bytes",
+    "metricsql": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "swap_used_bytes",
+    "metricsql": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window]))",
+    "unit": "bytes"
+  },
+  {
+    "id": "swap_total_bytes",
+    "metricsql": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$window])) + avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$window]))",
+    "unit": "bytes"
+  }
+]

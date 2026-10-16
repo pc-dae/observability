@@ -1,0 +1,23 @@
+{{- /* One ConfigMap per dashboard JSON file in dashboards/<folder>/, loaded by the Grafana dashboard sidecar into the folder's Grafana folder */}}
+{{- range $folder, $config := .Values.dashboards.folders }}
+{{- if $config.enabled }}
+{{- range $path, $_ := $.Files.Glob (printf "dashboards/%s/*.json" $folder) }}
+{{- $name := base $path | trimSuffix ".json" }}
+{{- if not (has $name ($config.exclude | default list)) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "dashboard-%s-%s" $folder $name | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{ $.Values.grafana.sidecar.dashboards.label }}: {{ $.Values.grafana.sidecar.dashboards.labelValue | quote }}
+  annotations:
+    {{ $.Values.grafana.sidecar.dashboards.folderAnnotation }}: {{ $config.title | default $folder | quote }}
+data:
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

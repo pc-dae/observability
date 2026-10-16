@@ -1,0 +1,197 @@
+# The upstream loki and alloy charts, deployed by Flux HelmReleases, see templates/release.yaml. The Helm releases are
+# called <release name>-upstream and <release name>-alloy unless releaseName is set.
+# crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
+clusterType: osc
+
+upstream:
+  loki:
+    chart: loki
+    version: 18.13.7
+    repository: https://grafana-community.github.io/helm-charts
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 5m
+  alloy:
+    chart: alloy
+    version: 1.13.0
+    repository: https://grafana.github.io/helm-charts
+    repositorySecretName: ""
+    releaseName: ""
+    timeout: 5m
+
+# Values for the upstream loki chart, see https://github.com/grafana-community/helm-charts/tree/main/charts/loki
+# The corporate environment settings in global.corp are added to them, see templates/release.yaml
+# Single replica, monolithic mode with filesystem storage. Loki push and query API is loki:3100.
+loki:
+  fullnameOverride: loki
+  deploymentMode: Monolithic
+
+  loki:
+    auth_enabled: false # Single tenant, no X-Scope-OrgID header required
+    commonConfig:
+      replication_factor: 1
+    storage:
+      type: filesystem # Set to s3 with bucketNames and s3 settings on EKS, see README
+    schemaConfig:
+      configs:
+        - from: "2024-04-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: loki_index_
+            period: 24h
+    limits_config:
+      retention_period: 168h # 7 days
+      allow_structured_metadata: true
+      volume_enabled: true
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+    pattern_ingester:
+      enabled: true # Used by the Grafana Logs Drilldown app
+
+  singleBinary:
+    replicas: 1
+    persistence:
+      enabled: true
+      size: 10Gi
+      # storageClass: gp3 # Uses the cluster default storage class when not set
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+
+  # Components not used in monolithic mode
+  read:
+    replicas: 0
+  write:
+    replicas: 0
+  backend:
+    replicas: 0
+
+  # Memcached caches need several GiB of memory, not needed at this scale
+  chunksCache:
+    enabled: false
+  resultsCache:
+    enabled: false
+
+  memberlist:
+    service:
+      publishNotReadyAddresses: true # Lets Loki join its own ring before it is ready, avoids a several minute startup delay
+
+  gateway:
+    enabled: false # Clients use the loki service directly
+  lokiCanary:
+    enabled: false
+  test:
+    enabled: false
+
+# Grafana Alloy DaemonSet that tails pod logs from /var/log/pods on each node and pushes them to Loki.
+# Disabled by default, Loki is a target for the otel gateway using the otlphttp exporter with
+# endpoint http://loki.<namespace>.svc:3100/otlp. Enable it to collect logs without otel.
+# Values for the upstream alloy chart, apart from enabled, with the global.corp settings added
+alloy:
+  enabled: false
+  fullnameOverride: alloy-logs
+  clusterName: "" # Added to every log stream as the cluster label, set in the HelmRelease values
+  controller:
+    type: daemonset
+    tolerations:
+      - operator: Exists # Collect logs from control plane nodes as well
+  alloy:
+    mounts:
+      varlog: true
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    extraEnv:
+      - name: NODE_NAME
+        valueFrom:
+          fieldRef:
+            fieldPath: spec.nodeName
+    configMap:
+      # Passed through tpl by the alloy chart, .Values refers to the alloy values
+      content: |
+        // Pods scheduled on this node
+        discovery.kubernetes "pods" {
+          role = "pod"
+          selectors {
+            role  = "pod"
+            field = "spec.nodeName=" + sys.env("NODE_NAME")
+          }
+        }
+
+        discovery.relabel "pod_logs" {
+          targets = discovery.kubernetes.pods.targets
+
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label  = "namespace"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label  = "pod"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_name"]
+            target_label  = "container"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_node_name"]
+            target_label  = "node"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_controller_name", "__meta_kubernetes_pod_name"]
+            regex         = "^;*([^;]+)(;.*)?$"
+            target_label  = "app"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_namespace", "app"]
+            separator     = "/"
+            target_label  = "job"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+            separator     = "/"
+            replacement   = "/var/log/pods/*$1/*.log"
+            target_label  = "__path__"
+          }
+        }
+
+        local.file_match "pod_logs" {
+          path_targets = discovery.relabel.pod_logs.output
+        }
+
+        loki.source.file "pod_logs" {
+          targets    = local.file_match.pod_logs.targets
+          forward_to = [loki.process.pod_logs.receiver]
+        }
+
+        loki.process "pod_logs" {
+          stage.cri {}
+          forward_to = [loki.write.default.receiver]
+        }
+
+        loki.write "default" {
+          endpoint {
+            url = "http://loki:3100/loki/api/v1/push"
+          }
+          external_labels = {
+            cluster = "{{ .Values.clusterName | default "unknown" }}",
+          }
+        }
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md. Loki and Alloy don't access the internet, so only the mirror and image pull secret are used.
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false
+    certs: false

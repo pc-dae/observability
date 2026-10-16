@@ -1,0 +1,37 @@
+{{- /*
+The upstream nr-k8s-otel-collector chart, with the global.corp settings added to .Values.nr-k8s-otel-collector:
+- mirror and image pull secret, global.images for the New Relic chart, global.imageRegistry and
+  global.imagePullSecrets for kube-state-metrics
+- proxy, the collectors' environment variables. The DaemonSet collector's NO_PROXY also has the kubelet it scrapes,
+  at $(KUBE_NODE_NAME), and the node's IP. The chart's own proxy setting, global.proxy, has no NO_PROXY.
+- custom-ca, mounted in the collectors with their extra volumes
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy (index .Values "nr-k8s-otel-collector") }}
+{{- $upstream := index .Values.upstream "nr-k8s-otel-collector" }}
+{{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "images" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
+{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "images" "pullSecrets") "items" $corp.pullSecrets) }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- $daemonsetProxyEnv := list }}
+{{- range $corp.proxyEnv }}
+{{- if eq .name "NO_PROXY" }}
+{{- $daemonsetProxyEnv = append $daemonsetProxyEnv (dict "name" .name "value" (replace "$(PROXY_CONFIG_NO_PROXY)," "$(PROXY_CONFIG_NO_PROXY),$(KUBE_NODE_NAME),$(HOST_IP)," .value)) }}
+{{- else }}
+{{- $daemonsetProxyEnv = append $daemonsetProxyEnv . }}
+{{- end }}
+{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "daemonset" "envs") "items" $daemonsetProxyEnv) }}
+{{- include "obs.append" (dict "values" $values "path" (list "deployment" "envs") "items" $corp.proxyEnv) }}
+{{- range list "daemonset" "deployment" }}
+{{- include "obs.append" (dict "values" $values "path" (list . "extraVolumes") "items" $corp.caVolumes) }}
+{{- include "obs.append" (dict "values" $values "path" (list . "extraVolumeMounts") "items" $corp.caVolumeMounts) }}
+{{- end }}
+{{- /* Only scrape the bundled kube-state-metrics, its instance label is the upstream release name */}}
+{{- if not (dig "receivers" "prometheus" "ksmSelector" "" $values) }}
+{{- include "obs.set" (dict "values" $values "path" (list "receivers" "prometheus" "ksmSelector") "value" (printf "app.kubernetes.io/instance=%s" $name)) }}
+{{- end }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values) }}

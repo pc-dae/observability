@@ -1,0 +1,7 @@
+apiVersion: v2
+name: otel-forwarder
+version: 0.1.53
+dependencies:
+  - name: obs-lib
+    version: 0.1.0
+    repository: file://../../../lib/obs-lib

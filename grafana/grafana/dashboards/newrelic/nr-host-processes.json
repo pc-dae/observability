@@ -1,0 +1,1010 @@
+{
+  "uid": "nr-host-processes",
+  "title": "New Relic / Host Processes",
+  "description": "The infrastructure host's processes page, the panels are the metrics tests' MetricsQL, each description has the NRQL",
+  "tags": [
+    "newrelic-comparison",
+    "opentelemetry"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics"
+        },
+        "hide": 0
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "query": {
+          "query": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(system_cpu_utilization_ratio{cluster=\"$cluster\"}, k8s_node_name)"
+      },
+      {
+        "name": "process_pid",
+        "label": "Process (CPU)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/process_pid=\"([0-9]+)\"/",
+        "query": {
+          "query": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))",
+          "refId": "process_pid"
+        },
+        "definition": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))"
+      },
+      {
+        "name": "read_process_pid",
+        "label": "Process (reads)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/process_pid=\"([0-9]+)\"/",
+        "query": {
+          "query": "query_result(topk(1, sum by (process_pid) (rate(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"read\"}[$__range]))))",
+          "refId": "read_process_pid"
+        },
+        "definition": "query_result(topk(1, sum by (process_pid) (rate(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"read\"}[$__range]))))"
+      },
+      {
+        "name": "write_process_pid",
+        "label": "Process (writes)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/process_pid=\"([0-9]+)\"/",
+        "query": {
+          "query": "query_result(topk(1, sum by (process_pid) (rate(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"write\"}[$__range]))))",
+          "refId": "write_process_pid"
+        },
+        "definition": "query_result(topk(1, sum by (process_pid) (rate(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",direction=\"write\"}[$__range]))))"
+      },
+      {
+        "name": "fd_process_pid",
+        "label": "Process (file descriptors)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/process_pid=\"([0-9]+)\"/",
+        "query": {
+          "query": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))",
+          "refId": "fd_process_pid"
+        },
+        "definition": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))"
+      },
+      {
+        "name": "threads_process_pid",
+        "label": "Process (threads)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/process_pid=\"([0-9]+)\"/",
+        "query": {
+          "query": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))",
+          "refId": "threads_process_pid"
+        },
+        "definition": "query_result(topk(1, avg by (process_pid) (avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__range]))))"
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "New Relic comparison",
+      "type": "dashboards",
+      "tags": [
+        "newrelic-comparison"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Process CPU %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'user') + filter(latest(process.cpu.utilization)*100, WHERE state = 'system') as 'cpu' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $process_pid) AS '$host - $process_pid - <process name>')\n```\n\nMetrics test `process_cpu`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=~\"user|system\"}[$__interval])) * 100",
+          "legendFormat": "Process CPU %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Process CPU user %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'user') as 'cpu' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $process_pid) AS '$host - $process_pid - <process name>')\n```\n\nMetrics test `process_cpu_user`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"user\"}[$__interval])) * 100",
+          "legendFormat": "Process CPU user %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Process CPU system %",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(latest(process.cpu.utilization)*100, WHERE state = 'system') as 'cpu' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $process_pid) AS '$host - $process_pid - <process name>')\n```\n\nMetrics test `process_cpu_system`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"system\"}[$__interval])) * 100",
+          "legendFormat": "Process CPU system %",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Process memory resident",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(process.memory.usage) as 'mem' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $process_pid) AS '$host - $process_pid - <process name>')\n```\n\nMetrics test `process_memory_resident`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(process_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__interval]))",
+          "legendFormat": "Process memory resident",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Process memory virtual",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(process.memory.virtual) as 'mem' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $process_pid) AS '$host - $process_pid - <process name>')\n```\n\nMetrics test `process_memory_virtual`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(process_memory_virtual_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__interval]))",
+          "legendFormat": "Process memory virtual",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Process I/O read bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(derivative(process.disk.io, 1 second), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $read_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $read_process_pid) AS '$host - $read_process_pid - <read_process name>')\n```\n\nMetrics test `process_i_o_read_bytes`, see the observability repository's metrics-tests.\n\nNRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$__range:1m] offset -1m))",
+          "legendFormat": "Process I/O read bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Process I/O read count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(derivative(process.disk.operations, 1 second), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $read_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $read_process_pid) AS '$host - $read_process_pid - <read_process name>')\n```\n\nMetrics test `process_i_o_read_count`, see the observability repository's metrics-tests.\n\nNRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$__range:1m] offset -1m))",
+          "legendFormat": "Process I/O read count",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Process I/O total read bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(process.disk.io), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $read_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $read_process_pid) AS '$host - $read_process_pid - <read_process name>')\n```\n\nMetrics test `process_i_o_total_read_bytes`, see the observability repository's metrics-tests.\n\nNew Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval]))",
+          "legendFormat": "Process I/O total read bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Process I/O total read count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(process.disk.operations), WHERE direction = 'read') as 'read' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $read_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $read_process_pid) AS '$host - $read_process_pid - <read_process name>')\n```\n\nMetrics test `process_i_o_total_read_count`, see the observability repository's metrics-tests.\n\nNew Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval]))",
+          "legendFormat": "Process I/O total read count",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Process I/O write bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(derivative(process.disk.io, 1 second), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $write_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $write_process_pid) AS '$host - $write_process_pid - <write_process name>')\n```\n\nMetrics test `process_i_o_write_bytes`, see the observability repository's metrics-tests.\n\nNRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$__range:1m] offset -1m))",
+          "legendFormat": "Process I/O write bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Process I/O write count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(derivative(process.disk.operations, 1 second), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $write_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $write_process_pid) AS '$host - $write_process_pid - <write_process name>')\n```\n\nMetrics test `process_i_o_write_count`, see the observability repository's metrics-tests.\n\nNRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$__range:1m] offset -1m))",
+          "legendFormat": "Process I/O write count",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Process I/O total write bytes",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(process.disk.io), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $write_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $write_process_pid) AS '$host - $write_process_pid - <write_process name>')\n```\n\nMetrics test `process_i_o_total_write_bytes`, see the observability repository's metrics-tests.\n\nNew Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval]))",
+          "legendFormat": "Process I/O total write bytes",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Process I/O total write count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT filter(average(process.disk.operations), WHERE direction = 'write') as 'write' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $write_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $write_process_pid) AS '$host - $write_process_pid - <write_process name>')\n```\n\nMetrics test `process_i_o_total_write_count`, see the observability repository's metrics-tests.\n\nNew Relic stores the process' cumulative counter as a delta for each collection interval, a minute, so the NRQL's average is the average increase per interval: the increase over the window divided by the number of samples",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval]))",
+          "legendFormat": "Process I/O total write count",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Process I/O File descriptor count",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(process.open_file_descriptors) AS 'open' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $fd_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $fd_process_pid) AS '$host - $fd_process_pid - <fd_process name>')\n```\n\nMetrics test `process_i_o_file_descriptor_count`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$fd_process_pid\"}[$__interval]))",
+          "legendFormat": "Process I/O File descriptor count",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Process threads",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(process.threads) AS 'threads' FROM Metric WHERE (entity.guid IN ('<entity.guid>') AND process.pid = $threads_process_pid) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>' AND process.pid = $threads_process_pid) AS '$host - $threads_process_pid - <threads_process name>')\n```\n\nMetrics test `process_threads`, see the observability repository's metrics-tests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "avg(avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$threads_process_pid\"}[$__interval]))",
+          "legendFormat": "Process threads",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-collector-extension
+  namespace: {{ .Values.otelNamespace }}
+spec:
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: health-check
+    port: 13133
+    protocol: TCP
+    targetPort: 13133
+  selector:
+    app: gateway-collector
+  sessionAffinity: None
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: gateway-collector
+  name: gateway-collector-monitoring
+  namespace: {{ .Values.otelNamespace }}
+spec:
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: monitoring
+    port: 8888
+    protocol: TCP
+    targetPort: 8888
+  selector:
+    app: gateway-collector
+  sessionAffinity: None
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: gateway-collector
+  name: gateway-collector
+  namespace: {{ .Values.otelNamespace }}
+spec:
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: otlp
+    port: 4322
+    protocol: TCP
+    targetPort: 4322
+  - name: collector-http
+    port: 4323
+    protocol: TCP
+    targetPort: 4323
+  - name: clf-http
+    port: 4324
+    protocol: TCP
+    targetPort: 4324
+  {{- if .Values.auditLogging }}
+  - name: clf-audit-http
+    port: 4328
+    protocol: TCP
+    targetPort: 4328
+  {{- end }}
+  - name: cluster-metrics
+    port: 4325
+    protocol: TCP
+    targetPort: 4325
+  - name: newrelic-logs
+    port: 4326
+    protocol: TCP
+    targetPort: 4326
+  - name: ksm-metrics
+    port: 4327
+    protocol: TCP
+    targetPort: 4327
+  {{- if .Values.targets.victoriametrics.enabled }}
+  - name: vm-metrics
+    port: 4329
+    protocol: TCP
+    targetPort: 4329
+  {{- end }}
+  selector:
+    app: gateway-collector
+  sessionAffinity: None
+  type: ClusterIP

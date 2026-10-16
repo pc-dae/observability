@@ -1,0 +1,134 @@
+image:
+  repository: splunk/splunk
+  tag: 10.2.2 # The splunk/splunk image is published for linux/amd64 only, see README for Apple Silicon Kind clusters
+  pullPolicy: IfNotPresent
+
+clusterType: kind # kind or eks, selects storage class and ingress defaults when not set explicitly
+clusterName: ""
+splunkNamespace: splunk
+
+# Set to true to accept the Splunk General Terms and licence, the chart fails to render until this is set.
+# https://www.splunk.com/en_us/legal/splunk-general-terms.html
+acceptLicense: false
+
+# Secret containing the admin password and HEC token, keys are set below.
+# Created by an ExternalSecret from Vault when deployed using pc-dae-gitops, set create: true to create it from values instead (testing only).
+secret:
+  name: splunk-secrets
+  create: false
+  passwordKey: password
+  hecTokenKey: hecToken
+  password: "" # Only used when create: true, minimum 8 characters
+  hecToken: "" # Only used when create: true, a GUID e.g. output of uuidgen
+
+# Optional Secret containing an Enterprise licence file, without it Splunk runs a 60 day trial then reverts to the Free licence.
+license:
+  secretName: ""
+  key: enterprise.lic
+
+hec:
+  enabled: true
+  ssl: false # HEC over plain http inside the cluster, TLS is terminated at the ingress. Set true to use Splunk's self-signed certificate.
+
+web:
+  enabled: true
+  ssl: false # TLS is terminated at the ingress
+
+# Indexes created at startup. datatype is event or metric.
+# Add the index configured in the otel-gateway splunk_hec exporter.
+indexes:
+  - name: otel_logs
+    datatype: event
+    maxTotalDataSizeMB: 10240
+    frozenTimePeriodInSecs: 604800 # 7 days
+  - name: otel_metrics
+    datatype: metric
+    maxTotalDataSizeMB: 5120
+    frozenTimePeriodInSecs: 604800
+
+# Set OPTIMISTIC_ABOUT_FILE_LOCKING=1 in splunk-launch.conf, so Splunk uses volumes on filesystems it doesn't recognise.
+# Needed on pc-dae-gitops Kind clusters, where the hostpath volumes are on a Docker Desktop host mount (fakeowner) and
+# Splunk otherwise fails to start with "homePath ... on unusable filesystem".
+optimisticFileLocking: false
+
+# Additional splunk-ansible default.yml content, merged under the splunk: key.
+# See https://splunk.github.io/splunk-ansible/ADVANCED.html
+extraDefaults: {}
+
+storage:
+  storageClassName: "" # Empty selects hostpath on kind and gp3 on eks, see storageClassDefaults
+  etc:
+    size: 1Gi
+  var:
+    size: 20Gi
+
+storageClassDefaults:
+  kind: hostpath
+  eks: gp3
+
+service:
+  type: ClusterIP
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: "" # Empty selects nginx on kind and alb on eks
+  annotations: {}
+  tls: true
+  web:
+    host: "" # e.g. splunk.<dnsSuffix>
+    tlsSecretName: splunk-web-tls
+  hec:
+    host: "" # e.g. splunk-hec.<dnsSuffix>
+    tlsSecretName: splunk-hec-tls
+
+podSecurityContext:
+  runAsUser: 41812
+  runAsGroup: 41812
+  fsGroup: 41812
+  supplementalGroups:
+    - 999 # ansible group, splunk-ansible writes container state files owned by this group
+  fsGroupChangePolicy: OnRootMismatch
+  runAsNonRoot: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+terminationGracePeriodSeconds: 300 # Allow splunkd to flush and stop cleanly
+
+# Splunk startup runs splunk-ansible and can take several minutes, especially under amd64 emulation.
+startupProbe:
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 90
+
+livenessProbe:
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 5
+
+readinessProbe:
+  periodSeconds: 10
+  timeoutSeconds: 5
+  successThreshold: 1
+  failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+extraEnv: []
+
+# Corporate environment settings, shared with any subcharts. pc-dae-gitops clusters set them from the cluster-config
+# ConfigMap, see lib/obs-lib and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to use the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY for outbound connections
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt for outbound connections

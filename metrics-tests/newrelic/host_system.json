@@ -1,0 +1,184 @@
+[
+  {
+    "id": "cpu",
+    "title": "CPU %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average((1-system.cpu.utilization)*100), WHERE state='idle') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "load_average_1m",
+    "title": "Load average 1m",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average(`system.cpu.load_average.1m`) FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "load_average_5m",
+    "title": "Load average 5m",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average(`system.cpu.load_average.5m`) FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "load_average_15m",
+    "title": "Load average 15m",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average(`system.cpu.load_average.15m`) FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "memory_used",
+    "title": "Memory used %",
+    "check": "number_gte_zero",
+    "args": [
+      "used"
+    ],
+    "nrql": "SELECT filter(average(system.memory.usage)*100, WHERE state = 'used') / (filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') ) AS 'used' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "cpu_user",
+    "title": "CPU user %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.cpu.utilization*100), WHERE state = 'user') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "cpu_system",
+    "title": "CPU system %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.cpu.utilization*100), WHERE state = 'system') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "cpu_wait",
+    "title": "CPU wait %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.cpu.utilization*100), WHERE state = 'wait') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "cpu_steal",
+    "title": "CPU steal %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.cpu.utilization*100), WHERE state = 'steal') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "cpu_idle",
+    "title": "CPU idle %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.cpu.utilization*100), WHERE state = 'idle') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_free_bytes",
+    "title": "Disk free bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.filesystem.usage), WHERE state = 'free') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_free",
+    "title": "Disk free %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average((1 - system.filesystem.utilization)*100) FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_total_bytes",
+    "title": "Disk total bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "bytes"
+    ],
+    "nrql": "SELECT filter(average(system.filesystem.usage),WHERE state='used') + filter(average(system.filesystem.usage),WHERE state='free') AS 'bytes' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_used_bytes",
+    "title": "Disk used bytes",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT filter(average(system.filesystem.usage), WHERE state = 'used') FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_used",
+    "title": "Disk used %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average(system.filesystem.utilization*100) FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "disk_utilization",
+    "title": "Disk utilization %",
+    "check": "number_gte_zero",
+    "args": [],
+    "nrql": "SELECT average(system.disk.io_time / ((endTimestamp-timestamp)/1000))*100 FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "memory_free",
+    "title": "Memory free %",
+    "check": "number_gte_zero",
+    "args": [
+      "free"
+    ],
+    "nrql": "SELECT filter(average(system.memory.usage)*100, WHERE state = 'used') / (filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') ) as 'free' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "memory_bytes_free",
+    "title": "Memory bytes free",
+    "check": "number_gte_zero",
+    "args": [
+      "free"
+    ],
+    "nrql": "SELECT filter(average(system.memory.usage), WHERE state = 'free') as 'free' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "memory_bytes_used",
+    "title": "Memory bytes used",
+    "check": "number_gte_zero",
+    "args": [
+      "used"
+    ],
+    "nrql": "SELECT filter(average(system.memory.usage), WHERE state = 'used') as 'used' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "memory_bytes_total",
+    "title": "Memory bytes total",
+    "check": "number_gte_zero",
+    "args": [
+      "total"
+    ],
+    "nrql": "SELECT filter(average(system.memory.usage), WHERE state = 'used')+filter(average(system.memory.usage), WHERE state = 'cached')+filter(average(system.memory.usage), WHERE state = 'free')+filter(average(system.memory.usage), WHERE state = 'buffered')+filter(average(system.memory.usage), WHERE state = 'slab_reclaimable') as 'total' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')"
+  },
+  {
+    "id": "swap_free_bytes",
+    "title": "Swap free bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "free"
+    ],
+    "nrql": "SELECT filter(average(system.paging.usage),WHERE state='free') as 'free' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')",
+    "optional": "Hosts without swap have no swap metrics"
+  },
+  {
+    "id": "swap_used_bytes",
+    "title": "Swap used bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "used"
+    ],
+    "nrql": "SELECT filter(average(system.paging.usage),WHERE state='used') as 'used' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')",
+    "optional": "Hosts without swap have no swap metrics"
+  },
+  {
+    "id": "swap_total_bytes",
+    "title": "Swap total bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "total"
+    ],
+    "nrql": "SELECT filter(average(system.paging.usage),WHERE state='used') + filter(average(system.paging.usage),WHERE state='free') as 'total' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}') AS '{label}')",
+    "optional": "Hosts without swap have no swap metrics"
+  }
+]

@@ -1,0 +1,34 @@
+{
+  "pod_readiness": {
+    "value": "pod.ready",
+    "tolerance": 0,
+    "note": "The minimum in the window, so it fails if the pod started in the window"
+  },
+  "cpu_usage_in_milli_cores": {
+    "value": "kubelet.container.cpu_cores * 1000",
+    "tolerance": 80,
+    "note": "The maximum in 10 minutes against the current usage"
+  },
+  "memory_usage": {
+    "value": "kubelet.container.memory_working_set_bytes",
+    "tolerance": 15,
+    "note": "The maximum in 10 minutes against the current working set"
+  },
+  "memory_utilizatnon": {
+    "value": "kubelet.container.memory_working_set_bytes / container.limits.memory",
+    "tolerance": 15
+  },
+  "filesystem_usage": {
+    "value": "kubelet.container.rootfs_capacity_bytes - kubelet.container.rootfs_available_bytes",
+    "tolerance": 5,
+    "note": "otel-node sends New Relic container.filesystem.usage as capacity - available"
+  },
+  "filesystem_utilization": {
+    "value": "(kubelet.container.rootfs_capacity_bytes - kubelet.container.rootfs_available_bytes) / kubelet.container.rootfs_capacity_bytes",
+    "tolerance": 5
+  },
+  "restart_count": {
+    "value": "container.restarts",
+    "tolerance": 0
+  }
+}

@@ -1,0 +1,177 @@
+{{- if not .Values.acceptLicense }}
+{{- fail "acceptLicense must be set to true to accept the Splunk General Terms, see https://www.splunk.com/en_us/legal/splunk-general-terms.html" }}
+{{- end }}
+{{- $storageClassName := include "splunk.storageClassName" . }}
+{{- $probe := dict "tcpSocket" (dict "port" 8089) }}
+{{- if .Values.hec.enabled }}
+{{- $probe = dict "httpGet" (dict "path" "/services/collector/health" "port" 8088 "scheme" (include "splunk.scheme" .Values.hec.ssl | upper)) }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  labels:
+    app: splunk
+  name: splunk
+  namespace: {{ .Values.splunkNamespace }}
+spec:
+  replicas: 1
+  serviceName: splunk-headless
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: splunk
+
+  template:
+    metadata:
+      labels:
+        app: splunk
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config-map.yaml") . | sha256sum }}
+
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with include "corp.imagePullSecrets" . }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      volumes:
+        - name: splunk-defaults
+          configMap:
+            name: splunk-defaults
+        {{- if .Values.license.secretName }}
+        - name: splunk-license
+          secret:
+            secretName: {{ .Values.license.secretName }}
+        {{- end }}
+
+      containers:
+        - name: splunk
+          image: {{ include "corp.image" (list . (printf "%s:%s" .Values.image.repository (toString .Values.image.tag))) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_BIND_SERVICE
+          env:
+            - name: SPLUNK_ROLE
+              value: splunk_standalone
+            - name: SPLUNK_START_ARGS
+              value: --accept-license
+            - name: SPLUNK_GENERAL_TERMS
+              value: --accept-sgt-current-at-splunk-com
+            - name: SPLUNK_HOME_OWNERSHIP_ENFORCEMENT
+              value: "false"
+            - name: SPLUNK_DEFAULTS_URL
+              value: /mnt/splunk-defaults/default.yml
+            - name: SPLUNK_HTTP_ENABLESSL
+              value: {{ .Values.web.ssl | quote }}
+            - name: SPLUNK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret.name }}
+                  key: {{ .Values.secret.passwordKey }}
+            {{- if .Values.hec.enabled }}
+            - name: SPLUNK_HEC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret.name }}
+                  key: {{ .Values.secret.hecTokenKey }}
+            - name: SPLUNK_HEC_SSL
+              value: {{ .Values.hec.ssl | quote }}
+            {{- end }}
+            {{- if .Values.license.secretName }}
+            - name: SPLUNK_LICENSE_URI
+              value: /mnt/splunk-license/{{ .Values.license.key }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            {{- if .Values.web.enabled }}
+            - name: web
+              containerPort: 8000
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.hec.enabled }}
+            - name: hec
+              containerPort: 8088
+              protocol: TCP
+            {{- end }}
+            - name: mgmt
+              containerPort: 8089
+              protocol: TCP
+          startupProbe:
+            {{- toYaml $probe | nindent 12 }}
+            {{- toYaml .Values.startupProbe | nindent 12 }}
+          livenessProbe:
+            tcpSocket:
+              port: 8089
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml $probe | nindent 12 }}
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: splunk-defaults
+              mountPath: /mnt/splunk-defaults
+              readOnly: true
+            {{- if .Values.license.secretName }}
+            - name: splunk-license
+              mountPath: /mnt/splunk-license
+              readOnly: true
+            {{- end }}
+            - name: pvc-etc
+              mountPath: /opt/splunk/etc
+            - name: pvc-var
+              mountPath: /opt/splunk/var
+
+  volumeClaimTemplates:
+    - metadata:
+        name: pvc-etc
+        labels:
+          app: splunk
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if $storageClassName }}
+        storageClassName: {{ $storageClassName }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.etc.size }}
+    - metadata:
+        name: pvc-var
+        labels:
+          app: splunk
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if $storageClassName }}
+        storageClassName: {{ $storageClassName }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.var.size }}

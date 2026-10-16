@@ -1,0 +1,47 @@
+[
+  {
+    "id": "cpu_usage",
+    "title": "CPU usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "SELECT average(newrelic.goldenmetrics.infra.host.cpuUsage) AS 'usage' FROM Metric WHERE entity.guid in ('{guid}') LIMIT MAX"
+  },
+  {
+    "id": "memory_usage",
+    "title": "Memory usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT average(newrelic.goldenmetrics.infra.host.memoryUsage) AS 'usage' WHERE entity.guid = '{guid}' LIMIT MAX"
+  },
+  {
+    "id": "storage_usage",
+    "title": "Storage usage",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT average(newrelic.goldenmetrics.infra.host.storageUsage) AS 'usage' WHERE entity.guid = '{guid}' LIMIT MAX"
+  },
+  {
+    "id": "network_transmit",
+    "title": "Network Transmit",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT average(newrelic.goldenmetrics.infra.host.networkTrafficTx) AS 'usage' WHERE entity.guid = '{guid}' LIMIT MAX"
+  },
+  {
+    "id": "network_receive",
+    "title": "Network Receive",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "FROM Metric SELECT average(newrelic.goldenmetrics.infra.host.networkTrafficRx) AS 'usage' WHERE entity.guid = '{guid}' LIMIT MAX"
+  }
+]

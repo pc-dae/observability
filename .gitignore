@@ -1,0 +1,26 @@
+.DS_Store
+config/**/secrets/*
+**/SharedVM/*
+images/*
+.idea
+.terraform
+tf/dashboards/.terraform.lock.hcl
+tf/dashboards/.terraform/
+tf/dashboards/rendered.json
+tf/dashboards/terraform.tfstate
+tf/dashboards/terraform.tfstate.backup
+tf/dashboards/terraform.tfvars
+tf/alerts/.terraform.lock.hcl
+tf/alerts/.terraform/
+tf/alerts/terraform.tfstate
+tf/alerts/terraform.tfstate.backup
+tf/alerts/terraform.tfvars
+tests/newrelic/.envrc
+data
+observability.code-workspace
+work
+# Dependencies are built by helm dependency build, and by Flux when it builds a chart
+*/*/charts/
+*/*/*/charts/
+*/*/Chart.lock
+*/*/*/Chart.lock

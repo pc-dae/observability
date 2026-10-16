@@ -1,0 +1,111 @@
+# crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
+clusterType: osc
+
+# The upstream victoria-metrics-k8s-stack chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm
+# release is called <release name>-upstream unless releaseName is set. Its CRDs are installed and updated by the
+# HelmRelease.
+upstream:
+  victoria-metrics-k8s-stack:
+    chart: victoria-metrics-k8s-stack
+    version: 0.95.0
+    repository: https://victoriametrics.github.io/helm-charts/
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 5m
+
+# Values for the upstream victoria-metrics-k8s-stack chart, see
+# https://github.com/VictoriaMetrics/helm-charts/tree/master/charts/victoria-metrics-k8s-stack
+# The corporate environment settings in global.corp are added to them, see templates/release.yaml
+# Grafana, dashboards and alerting are not deployed by this chart, the grafana chart in this repository provides them.
+victoria-metrics-k8s-stack:
+  fullnameOverride: vm # VMSingle service is vmsingle-vm:8428
+
+  victoria-metrics-operator:
+    enabled: true # CRDs are installed from the operator chart's crds directory
+    serviceMonitor:
+      enabled: false # Only scraped when vmagent is enabled
+
+  vmsingle:
+    enabled: true
+    spec:
+      retentionPeriod: "14d"
+      extraArgs:
+        # VictoriaMetrics' own metrics are scraped by the otel-cluster collector, see backends in its values.
+        # 0s disables self-scraping, set it to e.g. 30s to store them without otel.
+        selfScrapeInterval: 0s
+      storage:
+        # storageClassName: gp3 # Uses the cluster default storage class when not set
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+
+  # Metrics collection is disabled by default, VictoriaMetrics is a target for the otel gateway.
+  # Enable vmagent, the scrape targets, prometheus-node-exporter and kube-state-metrics to collect metrics without otel.
+  vmagent:
+    enabled: false
+    spec:
+      scrapeInterval: 30s
+      externalLabels: {} # Set cluster: <cluster name> in the HelmRelease values
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+
+  # Scrape targets, only used when vmagent is enabled.
+  # Control plane components other than the API server are not reachable on Kind or EKS.
+  kubelet:
+    enabled: false
+  kubeApiServer:
+    enabled: false
+  coreDns:
+    enabled: false
+  kubeControllerManager:
+    enabled: false
+  kubeScheduler:
+    enabled: false
+  kubeEtcd:
+    enabled: false
+  kubeProxy:
+    enabled: false
+
+  prometheus-node-exporter:
+    enabled: false
+  kube-state-metrics:
+    enabled: false # pc-dae-gitops Kind clusters deploy kube-state-metrics in kube-system
+
+  # Provided by the grafana chart in this repository
+  grafana:
+    enabled: false
+  defaultDashboards:
+    enabled: false
+
+  # Alerting is not deployed, enable vmalert, alertmanager and defaultRules to add it.
+  # defaultRules and the syncJob fetch rules from GitHub at deploy time.
+  vmalert:
+    enabled: false
+  alertmanager:
+    enabled: false
+  defaultRules:
+    enabled: false
+  syncJob:
+    enabled: false
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md. VictoriaMetrics doesn't access the internet with these values, so only the mirror and image pull
+# secret are used. The syncJob, if enabled, downloads rules and dashboards from GitHub without the proxy.
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false
+    certs: false

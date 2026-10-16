@@ -1,0 +1,1 @@
+FROM Metric SELECT uniqueCount(k8s.pod.name) AS 'Pending Pods' WHERE k8s.cluster.name = '${clusterName}' AND kube_pod_status_phase['latest'] = 1 AND phase = 'Pending' and createdKind != 'Job' SINCE 5 minutes ago UNTIL now

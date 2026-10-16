@@ -1,0 +1,49 @@
+[
+  {
+    "id": "disk_used",
+    "title": "Disk used %",
+    "check": "number_gte_zero",
+    "args": [
+      "util"
+    ],
+    "nrql": "SELECT average(system.filesystem.utilization*100) AS 'util' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND mountpoint = '{mount_point}') AS '{label} - {mount_point}')"
+  },
+  {
+    "id": "disk_bytes_used",
+    "title": "Disk bytes used",
+    "check": "number_gte_zero",
+    "args": [
+      "usage"
+    ],
+    "nrql": "SELECT filter(average(system.filesystem.usage), WHERE state = 'used') AS 'usage' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND mountpoint = '{mount_point}') AS '{label} - {mount_point}')"
+  },
+  {
+    "id": "disk_bytes_free",
+    "title": "Disk bytes free",
+    "check": "number_gte_zero",
+    "args": [
+      "free"
+    ],
+    "nrql": "SELECT filter(average(system.filesystem.usage), WHERE state = 'free') AS 'free' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND mountpoint = '{mount_point}') AS '{label} - {mount_point}')"
+  },
+  {
+    "id": "read_bytes",
+    "title": "Read bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "read"
+    ],
+    "nrql": "SELECT filter(average(system.disk.io / ((endTimestamp-timestamp)/1000)), WHERE direction = 'read') AS 'read' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND mountpoint = '{disk_mount_point}') AS '{label} - {disk_mount_point}')",
+    "note": "otel-node sets system.disk.io's mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint"
+  },
+  {
+    "id": "write_bytes",
+    "title": "Write bytes",
+    "check": "number_gte_zero",
+    "args": [
+      "write"
+    ],
+    "nrql": "SELECT filter(average(system.disk.io / ((endTimestamp-timestamp)/1000)), WHERE direction = 'write') AS 'write' FROM Metric WHERE (entity.guid IN ('{guid}')) LIMIT 1 FACET CASES (WHERE (entity.guid = '{guid}' AND mountpoint = '{disk_mount_point}') AS '{label} - {disk_mount_point}')",
+    "note": "otel-node sets system.disk.io's mountpoint to /sysroot for New Relic, see attributes/system_disk_mountpoint"
+  }
+]
