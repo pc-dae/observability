@@ -28,15 +28,13 @@
     "id": "process_i_o_read_bytes",
     "metricsql": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$window:1m] offset -1m))",
     "unit": "Bps",
-    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
-    "compare": false
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per interval deltas New Relic stores for the process' cumulative counter, MetricsQL's deriv() of the per minute increase. New Relic timestamps each delta at the start of its interval, so the subquery is offset by a minute, -1m, to use the same samples"
   },
   {
     "id": "process_i_o_read_count",
     "metricsql": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$window:1m] offset -1m))",
     "unit": "short",
-    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
-    "compare": false
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per interval deltas New Relic stores for the process' cumulative counter, MetricsQL's deriv() of the per minute increase. New Relic timestamps each delta at the start of its interval, so the subquery is offset by a minute, -1m, to use the same samples"
   },
   {
     "id": "process_i_o_total_read_bytes",
@@ -54,15 +52,13 @@
     "id": "process_i_o_write_bytes",
     "metricsql": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$window:1m] offset -1m))",
     "unit": "Bps",
-    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
-    "compare": false
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per interval deltas New Relic stores for the process' cumulative counter, MetricsQL's deriv() of the per minute increase. New Relic timestamps each delta at the start of its interval, so the subquery is offset by a minute, -1m, to use the same samples"
   },
   {
     "id": "process_i_o_write_count",
     "metricsql": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$window:1m] offset -1m))",
     "unit": "short",
-    "note": "NRQL's derivative() is the linear regression slope, per second, of the per minute deltas New Relic stores for the process' counter. MetricsQL's deriv() of the per minute increase is the same measure, but its subquery's minutes are aligned to the clock, not the collector's samples, so which offset lines the deltas up changes with the window, and a slope of a few deltas can change sign with a one minute shift. The values aren't compared; the counter itself is, by --validate-host, and the Process I/O total tests compare the average delta",
-    "compare": false
+    "note": "NRQL's derivative() is the linear regression slope, per second, of the per interval deltas New Relic stores for the process' cumulative counter, MetricsQL's deriv() of the per minute increase. New Relic timestamps each delta at the start of its interval, so the subquery is offset by a minute, -1m, to use the same samples"
   },
   {
     "id": "process_i_o_total_write_bytes",

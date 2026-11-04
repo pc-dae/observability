@@ -31,7 +31,7 @@ The tests started as the New Relic regression tests' NRQL, which was captured fr
 | Path | Contents |
 | --- | --- |
 | `newrelic/<page>.json` | The page's tests: `id`, `title`, the `check`, its `args`, e.g. the field it reads and a range, and the `nrql`. `optional` marks tests that pass when neither backend has data, e.g. swap on a host without swap |
-| `victoria-metrics/<page>.json` | For each test ID, the `metricsql`, or an object of MetricsQL by NRQL alias, the Grafana `unit`, `panel` and `legend`, a `tolerance` in percent with a `note` saying why, `compare: false` for a test whose two values are checked but not compared, with the reason in its `note`, or `unsupported` with the reason |
+| `victoria-metrics/<page>.json` | For each test ID, the `metricsql`, or an object of MetricsQL by NRQL alias, the Grafana `unit`, `panel` and `legend`, a `tolerance` in percent with a `note` saying why, or `unsupported` with the reason |
 | `host/` | The host validation: the debug pod, `collect.sh` and `<page>.json`, see [host/README.md](host/README.md) |
 | `run-tests.py` | The test runner |
 
@@ -80,5 +80,4 @@ The tests' notes say where a test's MetricsQL had to do something unusual to mat
 - **A new counter,** e.g. a new pod's network interface, counts from its start in New Relic but from its first sample in VictoriaMetrics.
 - **otel-node changes some metrics for New Relic's infrastructure UI:** free memory is every state but used, the softirq CPU state is dropped, a pod's filesystem usage is capacity minus available, and `system.disk.io`'s mountpoint is `/sysroot`. The MetricsQL does the same.
 - **Minimums over the window,** e.g. readiness, are 0 when the pod or container started during the window, in both.
-- **NRQL's `derivative()`** of a counter, the Host Processes page's I/O rates, is the slope of New Relic's per minute deltas. MetricsQL's `deriv()` of the per minute increase approximates it, but its minutes are aligned to the clock rather than the samples, so the two can differ, even in sign, and aren't compared. The counters are checked against the host.
 - **Kubernetes events** are New Relic `OtlpInfrastructureEvent`s, and log records in Loki, so their tests are unsupported in VictoriaMetrics.

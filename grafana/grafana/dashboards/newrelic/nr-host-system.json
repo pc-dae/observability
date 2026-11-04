@@ -925,7 +925,7 @@
       "id": 16,
       "type": "timeseries",
       "title": "Disk utilization %",
-      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(system.disk.io_time / ((endTimestamp-timestamp)/1000))*100 FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_utilization`, see the observability repository's metrics-tests.\n\nThe average busy time of the disks, otel-node drops the loop devices for New Relic. Needs otel-node 0.1.75, before it New Relic's disk rates were wrong. The disks are busy for a few hundredths of a percent, io_time changes in steps of 10ms, so a single step changes the result by a few percent",
+      "description": "New Relic NRQL, `<entity.guid>` is the New Relic entity's GUID:\n\n```\nSELECT average(system.disk.io_time / ((endTimestamp-timestamp)/1000))*100 FROM Metric WHERE (entity.guid IN ('<entity.guid>')) LIMIT 1 FACET CASES (WHERE (entity.guid = '<entity.guid>') AS '$host')\n```\n\nMetrics test `disk_utilization`, see the observability repository's metrics-tests.\n\nThe average busy time of the disks, otel-node drops the loop devices for New Relic",
       "datasource": {
         "type": "prometheus",
         "uid": "${ds}"

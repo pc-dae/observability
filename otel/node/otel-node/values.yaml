@@ -25,13 +25,25 @@ platforms:
   openshift:
     # hostmetrics filesystem scraper mount points, all mount points are scraped when empty. The root filesystem is
     # mounted at /sysroot on RHCOS, e.g. [/sysroot]
-    filesystemMountPoints: []
+    filesystemMountPoints:
+      - /sysroot
+    # hostmetrics network interfaces and disk devices; all are scraped when empty. networkInterfaces are matched
+    # exactly, e.g. [enp1s0, eth0], diskDevices are regular expressions, e.g. [vda$].
+    networkInterfaces:
+      - enp1s0
+      - eth0
+    diskDevices:
+      - "vda$"
     nodeExporter: # Scraped for VictoriaMetrics, OpenShift monitoring runs node-exporter behind kube-rbac-proxy
       enabled: true
       scheme: https
       port: 9100
   kubernetes:
     filesystemMountPoints: [] # hostmetrics filesystem scraper mount points, all are scraped when empty, e.g. [/]
+    # hostmetrics network interfaces and disk devices; all are scraped when empty. networkInterfaces are matched
+    # exactly, e.g. [enp1s0, eth0], diskDevices are regular expressions, e.g. [vda$].
+    networkInterfaces: []
+    diskDevices: []
     nodeExporter: # Scraped for VictoriaMetrics, must be deployed with host networking, e.g. the prometheus-node-exporter chart
       enabled: true
       scheme: http
@@ -45,11 +57,6 @@ kubeletstatsCollectionInterval: 60s
 hostmetricsCollectionInterval: 60s
 cadvisorScrapeInterval: 60s
 selfScrapeInterval: 60s
-
-# Network interfaces and disk devices scraped by the hostmetrics network and disk scrapers, all are scraped when empty.
-# networkInterfaces are matched exactly, e.g. [enp1s0, eth0], diskDevices are regular expressions, e.g. [vda$].
-networkInterfaces: []
-diskDevices: []
 
 storage: # Not currently used, uses default storage class
   storageClassName: ""

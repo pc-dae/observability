@@ -138,11 +138,14 @@ def field_of(test):
 def host_values(args, values):
     """Run host/collect.sh in the debug pod on the host, see host/debug-pod.sh, it prints the host's values as JSON.
     The processes are passed in the order of collect.sh's process.pid0 to pid4."""
-    node = subprocess.run(['kubectl', 'get', 'pod', '-n', args.debug_namespace, args.debug_pod, '-o', 'jsonpath={.spec.nodeName}'],
-                          capture_output=True, text=True).stdout
+    got = subprocess.run(['kubectl', 'get', 'pod', '-n', args.debug_namespace, args.debug_pod, '-o', 'jsonpath={.spec.nodeName}'],
+                         capture_output=True, text=True)
+    node = got.stdout
     if node != args.host:
+        context = subprocess.run(['kubectl', 'config', 'current-context'], capture_output=True, text=True).stdout.strip()
         raise RuntimeError(f'the {args.debug_namespace}/{args.debug_pod} pod is on {node or "no node"}, not {args.host}, '
-                           f'deploy it with host/debug-pod.sh {args.host}')
+                           f'in kubectl context {context or "none"} ({got.stderr.strip() or "found"}), check KUBECONFIG '
+                           f'is the cluster\'s or deploy the pod with host/debug-pod.sh {args.host}')
     script = open(os.path.join(HERE, 'host', 'collect.sh')).read()
     pids = [str(values[p + 'process_pid']) for p in ('', 'read_', 'write_', 'fd_', 'threads_')]
     cmd = ['kubectl', 'exec', '-i', '-n', args.debug_namespace, args.debug_pod, '--', 'bash', '-s', '--',
@@ -314,9 +317,7 @@ def main():
                         passed, msg = check(test, vm_val, [r for r in first])
                         ok &= bool(passed)
                         line.append(f"VM {'ok' if passed else 'FAIL'} {msg}")
-                        if args.backend == 'compare' and vm_test.get('compare') is False:
-                            line.append('not compared, see its note')
-                        elif args.backend == 'compare' and numeric(nr_val) and numeric(vm_val):
+                        if args.backend == 'compare' and numeric(nr_val) and numeric(vm_val):
                             tol = vm_test.get('tolerance', args.tolerance)
                             d = diff_percent(nr_val, vm_val)
                             if d > tol:

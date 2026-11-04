@@ -22,5 +22,9 @@ work
 # Dependencies are built by helm dependency build, and by Flux when it builds a chart
 */*/charts/
 */*/*/charts/
-*/*/Chart.lock
-*/*/*/Chart.lock
+**/Chart.lock
+**/__pycache__
+.claude
+.codegraph
+.tmp
+

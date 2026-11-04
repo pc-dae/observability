@@ -172,7 +172,7 @@ data:
                 enabled: true
 
           disk:
-            {{- with .Values.diskDevices }}
+            {{- with $platform.diskDevices }}
             include:
               match_type: regexp
               devices:
@@ -197,7 +197,7 @@ data:
                 enabled: true
 
           network:
-            {{- with .Values.networkInterfaces }}
+            {{- with $platform.networkInterfaces }}
             include:
               match_type: strict
               interfaces:
@@ -1416,12 +1416,7 @@ data:
         {{- if $vmOtlp }}
         metrics/node_usage_victoriametrics:
           receivers:
-            # The forward connectors are only configured for New Relic
-            {{- if $nr }}
             - forward/kubeletstats
-            {{- else }}
-            - kubeletstats
-            {{- end }}
           processors:
             - memory_limiter
             - transform/prepare_aggregation

@@ -80,8 +80,7 @@
     "id": "disk_utilization",
     "metricsql": "avg(rate(system_disk_io_time_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\"}[$window])) * 100",
     "unit": "percent",
-    "note": "The average busy time of the disks, otel-node drops the loop devices for New Relic. Needs otel-node 0.1.75, before it New Relic's disk rates were wrong. The disks are busy for a few hundredths of a percent, io_time changes in steps of 10ms, so a single step changes the result by a few percent",
-    "tolerance": 15
+    "note": "The average busy time of the disks, otel-node drops the loop devices for New Relic"
   },
   {
     "id": "memory_free",
