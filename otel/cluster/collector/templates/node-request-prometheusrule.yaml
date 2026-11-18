@@ -1,0 +1,31 @@
+{{- if eq (include "otel.platform" .) "openshift" }}
+# This could work on other platforms but not yet implemented
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: node-request-metrics
+  namespace: openshift-monitoring
+spec:
+  groups:
+    - name: node-request-metrics
+      interval: 1m
+      rules:
+        - record: k8s_node_requested_memory_bytes
+          expr: |
+            sum by (node) (
+              kube_pod_container_resource_requests{resource="memory", unit="byte"}
+              * on (namespace, pod) group_left(node)
+              kube_pod_info
+              * on (namespace, pod) group_left()
+              (kube_pod_status_phase{phase="Running"} == 1)
+            )
+        - record: k8s_node_requested_cpu_cores
+          expr: |
+            sum by (node) (
+              kube_pod_container_resource_requests{resource="cpu", unit="core"}
+              * on (namespace, pod) group_left(node)
+              kube_pod_info
+              * on (namespace, pod) group_left()
+              (kube_pod_status_phase{phase="Running"} == 1)
+            )
+{{- end }}

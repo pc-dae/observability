@@ -69,7 +69,7 @@ python3 metrics-tests/run-tests.py --validate-host                  # Also compa
 
 Each backend's result must pass the test's check, e.g. a value of 0 or more or in a range. With both, their values must also be within the test's tolerance, 5% by default. `--verbose` prints every test, otherwise only the failures. `--fail-fast` stops at the first failure.
 
-`--validate-host` needs the debug pod on the host, deploy it with `host/debug-pod.sh <node>` and delete it afterwards with `host/debug-pod.sh --delete`, see [host/README.md](host/README.md).
+`--validate-host` needs the debug pod on the host, deploy it with `host/debug-pod.sh <node>` and delete it afterwards with `host/debug-pod.sh --delete`, see [host/README.md](host/README.md). The host's disk counters are summed over every device unless `--disk-device`, `DISK_DEVICE`, is set to a regular expression matching the otel-node chart's `diskDevices`, e.g. `vda$`.
 
 ## Why New Relic and VictoriaMetrics can differ
 

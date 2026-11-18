@@ -1,6 +1,24 @@
 # crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
 clusterType: osc
 
+# Local VMSingle capacity settings, mapped to vmsingle.spec.resources, vmsingle.spec.storage.resources.requests.storage
+# and vmsingle.spec.retentionPeriod by templates/release.yaml. If one of those paths is also set under
+# victoria-metrics-k8s-stack:, the upstream value wins.
+resources:
+  requests:
+    cpu: 100m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+
+# VMSingle is vertically scaled only: increase resources above and/or this storage capacity. It has no replicas.
+scaling:
+  storage: 10Gi
+
+# VictoriaMetrics duration, for example 14d, 30d or 12h.
+retention:
+  period: "14d"
+
 # The upstream victoria-metrics-k8s-stack chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm
 # release is called <release name>-upstream unless releaseName is set. Its CRDs are installed and updated by the
 # HelmRelease.
@@ -27,25 +45,18 @@ victoria-metrics-k8s-stack:
 
   vmsingle:
     enabled: true
-    spec:
-      retentionPeriod: "14d"
+    spec: # retentionPeriod, resources and storage.resources.requests.storage are set from retention, resources and scaling
       extraArgs:
         # VictoriaMetrics' own metrics are scraped by the otel-cluster collector, see backends in its values.
         # 0s disables self-scraping, set it to e.g. 30s to store them without otel.
         selfScrapeInterval: 0s
+        # Fewer concurrent queries so each gets more of the memory limit, avoiding OOM on expensive
+        # queries; raise with more memory, lower if queries still OOM. VictoriaMetrics' default is based on CPU.
+        search.maxConcurrentRequests: "4"
       storage:
         # storageClassName: gp3 # Uses the cluster default storage class when not set
         accessModes:
           - ReadWriteOnce
-        resources:
-          requests:
-            storage: 10Gi
-      resources:
-        requests:
-          cpu: 100m
-          memory: 256Mi
-        limits:
-          memory: 1Gi
 
   # Metrics collection is disabled by default, VictoriaMetrics is a target for the otel gateway.
   # Enable vmagent, the scrape targets, prometheus-node-exporter and kube-state-metrics to collect metrics without otel.

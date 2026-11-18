@@ -21,6 +21,24 @@ The Loki chart now lives in the grafana-community repository; the copy in the `g
 
 The memcached caches, gateway, canary and the read/write/backend components are off.
 
+## Local configuration
+
+The wrapper exposes stable local values for the common single-binary settings. They are mapped into the upstream Loki chart while all other upstream options under `loki:` continue to work.
+
+| Local value | Default | Upstream value |
+| --- | --- | --- |
+| `resources.requests.cpu` | `100m` | `loki.singleBinary.resources.requests.cpu` |
+| `resources.requests.memory` | `256Mi` | `loki.singleBinary.resources.requests.memory` |
+| `resources.limits.memory` | `1Gi` | `loki.singleBinary.resources.limits.memory` |
+| `scaling.replicas` | `1` | `loki.singleBinary.replicas` |
+| `retention.period` | `168h` | `loki.loki.limits_config.retention_period` |
+
+`retention.period` accepts a Go-duration string, for example `168h` for seven days or `720h` for 30 days. Retention remains enabled in Loki's compactor (`loki.loki.compactor.retention_enabled` is always `true`).
+
+Existing overrides of the upstream values still work: if one of the upstream values in the table is also set under `loki:`, it wins over the local value.
+
+> **Caveat:** `scaling.replicas > 1` is unsafe with the current filesystem storage. Monolithic Loki with multiple replicas needs a shared object store; this knob is exposed but defaults to `1`, and values greater than `1` require shared object storage.
+
 ## Endpoint for the otel gateway
 
 The otel-gateway chart sends container logs and Kubernetes events here when `targets.loki` is enabled; see the [otel README](../otel/README.md). It uses the `otlp_http` exporter with the endpoint `http://loki.<namespace>.svc:3100/otlp`, and the exporter adds `/v1/logs`. Kubernetes events have `service_name="kubernetes-events"`.

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: cluster-config
+version: 0.2.12
+dependencies:
+  - name: obs-lib
+    version: 0.1.3
+    repository: file://../../../lib/obs-lib

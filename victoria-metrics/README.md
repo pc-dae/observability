@@ -48,6 +48,46 @@ victoria-metrics-k8s-stack:
         storageClassName: gp3
 ```
 
+## Local capacity and retention settings
+
+Use these stable wrapper values for VMSingle's normal capacity and retention settings:
+
+```yaml
+resources:
+  requests:
+    cpu: 100m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+retention:
+  period: 14d
+scaling:
+  storage: 10Gi
+```
+
+`resources` is passed to `vmsingle.spec.resources`, `retention.period` to
+`vmsingle.spec.retentionPeriod`, and `scaling.storage` to
+`vmsingle.spec.storage.resources.requests.storage` in the upstream chart values.
+`retention.period` accepts VictoriaMetrics duration strings such as `14d`, `30d`,
+or `12h`. Existing overrides of the upstream values still work: if one of these
+upstream paths is also set under `victoria-metrics-k8s-stack:`, it wins over the
+local value.
+
+VMSingle does not horizontally scale — there is no replica knob; scaling VMSingle
+means increasing `resources` (vertical) and/or storage capacity. Cluster mode
+(`vmselect`/`vminsert`/`vmstorage`) is explicitly out of scope.
+
+Other upstream settings remain available under `victoria-metrics-k8s-stack:`. For
+example, set a storage class with:
+
+```yaml
+victoria-metrics-k8s-stack:
+  vmsingle:
+    spec:
+      storage:
+        storageClassName: gp3
+```
+
 ## Chart dependencies
 
 The chart doesn't list the upstream victoria-metrics-k8s-stack chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `victoria-metrics-k8s-stack:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). The HelmRelease installs and updates the CRDs. Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.victoria-metrics-k8s-stack`.

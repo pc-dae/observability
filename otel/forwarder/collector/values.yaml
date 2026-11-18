@@ -1,0 +1,175 @@
+mceDnsSuffix: ""
+imageVersion: 0.153.0
+replicas: 3
+logLevel: info
+clusterType: osc # crc for OpenShift Local, osc for OpenShift, eks for AWS EKS, k8s for any other Kubernetes cluster
+
+otelNamespace: otel
+
+# Destinations for telemetry received from gateways in mode: forward. The VictoriaMetrics and Loki targets receive the
+# data the gateways send to the forwarder-victoriametrics and forwarder-loki Routes.
+targets:
+  newrelic:
+    enabled: true
+    endpoint: https://otlp.nr-data.net
+  splunk:
+    enabled: true
+    endpoint: https://splunk-hec-tpc.global.dae.org
+    index: 151_tksocp_test
+  # The VictoriaMetrics and Loki endpoints default to the services on this cluster, set them to the URLs of the
+  # services on the other cluster when they are deployed there.
+  # auth and tls are optional, for endpoints on another cluster. The secrets and ConfigMaps must exist in otelNamespace.
+  #   auth.type: none, basic (secret keys username and password) or bearer (secret key token), read from auth.secretName
+  #   tls.caConfigMap: ConfigMap with key ca.crt holding the CA of the endpoint. Defaults to the custom-ca ConfigMap
+  #     when customCA.enabled is true and the endpoint uses https, otherwise the image's public roots
+  #   tls.caKey: the caConfigMap's key holding the CA, if it isn't ca.crt, e.g. CA.cer in the local-ca ConfigMap
+  #   tls.clientCertSecret: kubernetes.io/tls secret (keys tls.crt and tls.key) for mutual TLS
+  #   tls.serverName: overrides the server name used to verify the endpoint's certificate
+  #   tls.insecureSkipVerify: true to skip verifying the endpoint's certificate, for testing only
+  victoriametrics:
+    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using Prometheus remote write
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write
+    auth:
+      type: none
+      secretName: victoriametrics-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  loki:
+    enabled: false # Container logs and Kubernetes events, sent using OTLP
+    endpoint: http://loki.loki.svc:3100/otlp
+    auth:
+      type: none
+      secretName: loki-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+
+# Platform specific settings, openshift is used for crc and osc clusters, kubernetes for eks and k8s clusters.
+platforms:
+  openshift:
+    podSecurityContext: {} # The SCC assigns the user and group
+  kubernetes:
+    podSecurityContext: # Needed for runAsNonRoot, the busybox init container image runs as root by default
+      runAsUser: 10001
+      runAsGroup: 10001
+      fsGroup: 10001
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 250Mi
+  limits:
+    cpu: 500m
+    memory: 500Mi
+
+storage:
+  storageClassName: ""
+
+draining:
+  terminationGracePeriodSeconds: 120
+  preStop:
+    timeoutSeconds: 90
+    pollIntervalSeconds: 5
+
+startupProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  successThreshold: 1
+  failureThreshold: 3
+
+logs:
+  queueSize: 200000
+  consumers: 12
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 1000
+    sendBatchMaxSize: 2000
+    timeout: 2s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+metrics:
+  queueSize: 200000
+  consumers: 12
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 2000
+    sendBatchMaxSize: 5000
+    timeout: 1s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+# Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for
+# outbound TLS exporters. Only needed where endpoints are signed by a private CA
+# or TLS is intercepted (e.g. a corporate proxy); otherwise the image's public
+# roots are used. The custom-ca ConfigMap must exist in the namespace when enabled.
+customCA:
+  enabled: false
+
+debug:
+  enabled: false
+  storage:
+    size: 5Gi
+  fileExporter:
+    path: /var/lib/otelcol/debug
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 2
+
+test:
+  receive_fail: false
+  splunk_fail: false
+  newrelic_fail: false
+
+
+# Corporate environment settings, shared with any subcharts. pc-dae-gitops clusters set them from the cluster-config
+# ConfigMap, see lib/obs-lib and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to use the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY for outbound connections
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt for outbound connections

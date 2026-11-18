@@ -7,6 +7,13 @@ each one's spec.
 */}}
 {{- $corp := include "corp.settings" . | fromYaml }}
 {{- $values := deepCopy (index .Values "victoria-metrics-k8s-stack") }}
+{{- /* Map the stable local settings onto their vmsingle.spec paths. merge keeps values already set under
+victoria-metrics-k8s-stack:, so existing overrides of the upstream paths keep working and win over the local settings;
+the local settings fill in the rest. The local defaults are not repeated in the upstream values in values.yaml, so
+changing a local setting takes effect. */}}
+{{- $storage := dict "resources" (dict "requests" (dict "storage" .Values.scaling.storage)) }}
+{{- $spec := dict "resources" (deepCopy .Values.resources) "retentionPeriod" .Values.retention.period "storage" $storage }}
+{{- $values = merge $values (dict "vmsingle" (dict "spec" $spec)) }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "image" "registry") "value" .) }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}

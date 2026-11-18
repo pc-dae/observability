@@ -4,6 +4,20 @@ The upstream loki and alloy charts, with the global.corp mirror and image pull s
 */}}
 {{- $corp := include "corp.settings" . | fromYaml }}
 {{- $loki := deepCopy .Values.loki }}
+{{- /* Map the stable local settings onto their upstream paths. merge keeps values already set under loki:, so
+existing overrides of the upstream paths keep working and win over the local settings; the local settings fill in
+the rest. The local defaults are not repeated under loki: in values.yaml, so changing a local setting takes effect. */}}
+{{- $localLoki := dict
+      "singleBinary" (dict "resources" (deepCopy .Values.resources))
+      "loki" (dict "limits_config" (dict "retention_period" .Values.retention.period))
+}}
+{{- $loki = merge $loki $localLoki }}
+{{- /* merge would replace an explicit loki.singleBinary.replicas: 0, so check the key is absent instead */}}
+{{- if not (hasKey $loki.singleBinary "replicas") }}
+{{- include "obs.set" (dict "values" $loki "path" (list "singleBinary" "replicas") "value" .Values.scaling.replicas) }}
+{{- end }}
+{{- /* Retention needs the compactor's retention enabled */}}
+{{- include "obs.set" (dict "values" $loki "path" (list "loki" "compactor" "retention_enabled") "value" true) }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $loki "path" (list "global" "imageRegistry") "value" .) }}
 {{- end }}

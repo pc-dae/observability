@@ -5,11 +5,13 @@
 
 | Chart | Runs as | Collects |
 | --- | --- | --- |
-| `node/otel-node` | DaemonSet | Container logs, host metrics, kubelet stats and cAdvisor on each node |
-| `cluster/otel-cluster` | StatefulSet | kube-state-metrics, the control plane, Kubernetes cluster metrics and events |
-| `gateway/otel-gateway` | StatefulSet | Receives from the node and cluster collectors, and exports to the targets |
-| `forwarder/otel-forwarder` | Deployment | Forwards from gateways in `mode: forward` to New Relic and Splunk |
-| `host/otel-collector` | Virtual machines | Host metrics and logs outside Kubernetes |
+| `node/collector`, `otel-node` | DaemonSet | Container logs, host metrics, kubelet stats and cAdvisor on each node |
+| `cluster/collector`, `otel-cluster` | StatefulSet | kube-state-metrics, the control plane, Kubernetes cluster metrics and events |
+| `gateway/collector`, `otel-gateway` | StatefulSet | Receives from the node and cluster collectors, and exports to the targets |
+| `forwarder/collector`, `otel-forwarder` | StatefulSet | Forwards from gateways in `mode: forward` to New Relic and Splunk, and receives Loki and VictoriaMetrics data on ports 4322 and 4323 before sending it to those targets |
+| `host/config`, `host-config` | Virtual machines | Host metrics and logs outside Kubernetes, sent to the forwarder (`mode: forward`), to the targets (`mode: direct`) or both |
+
+Each Kubernetes collector chart, in `collector`, deploys the collector and depends on a chart in `config`, e.g. `node/config` (`node-config`), which defines the collector's configuration, `collector.yaml`, as a named template. The helpers the configurations share are in [obs-lib](../lib/obs-lib/README.md). `bin/lib.sh` renders `host/config` into the virtual machine's `config.yaml`.
 
 The rest of this README covers the node, cluster and gateway charts.
 
@@ -33,7 +35,7 @@ Set `clusterType` and `clusterRole` in each chart. Rendering fails if either val
 
 The roles describe OpenShift clusters, but may be used for other cluster types in the future. The gateway adds the role to the data it sends to New Relic as the `cluster.role` resource attribute. Nothing else depends on it yet.
 
-Settings that differ between OpenShift and Kubernetes are under `platforms.openshift` and `platforms.kubernetes` in each chart's `values.yaml`, rather than in the templates. The `otel.platform` helper selects the set to use. `crc`-only behaviour, such as the ClusterLogForwarder receivers and unique host names on a MacBook, still checks `clusterType` directly.
+Settings that differ between OpenShift and Kubernetes are under `platforms.openshift` and `platforms.kubernetes` in each chart's `values.yaml`, rather than in the templates. The `otel.platform` helper selects the set to use. `crc`-only behaviour, such as the ClusterLogForwarder the gateway creates and unique host names on a MacBook, still checks `clusterType` directly. The gateway's ClusterLogForwarder receivers, on ports 4324 and 4328, are enabled on all OpenShift clusters, for a ClusterLogForwarder created by the cluster's own logging configuration. otel-node only excludes the system namespaces' container logs, `openshift*`, `kube*`, `default*`, `platform*` and `logging*`, on OpenShift.
 
 | Setting | OpenShift | Kubernetes |
 | --- | --- | --- |
@@ -164,7 +166,7 @@ Every collector scrapes its own metrics at `127.0.0.1:8888`, so a `pod` label ke
 
 Set `global.corp` to use a mirror registry, an image pull secret, a proxy and additional root CAs, see [obs-lib](../lib/obs-lib/README.md). All the charts pull their images from the mirror with the image pull secret. The gateway and forwarder collectors also use the proxy and trust the root CAs when they send to the targets, instead of the OpenShift (`osc`) proxy settings. `customCA` is unchanged. pc-dae-gitops sets them from the `cluster-config` ConfigMap.
 
-The charts depend on the `obs-lib` library chart, so run `helm dependency build` before rendering them locally, e.g. `helm dependency build otel/gateway/otel-gateway`.
+The charts depend on the `obs-lib` library chart, so run `helm dependency build` before rendering them locally, e.g. `helm dependency build otel/gateway/config` then `helm dependency build otel/gateway/collector`.
 
 ## Kind example
 
@@ -186,6 +188,8 @@ targets:
 
 To send to New Relic as well, leave `targets.newrelic` enabled and provide the `newrelic-key` secret.
 
+In `mode: forward`, the gateway sends Loki and VictoriaMetrics data to the forwarder over OTLP/HTTP at `<otelNamespace>-forwarder-loki.<mceDnsSuffix>` and `<otelNamespace>-forwarder-victoriametrics.<mceDnsSuffix>`. The forwarder sends it on to the Loki and VictoriaMetrics endpoints in its own `targets`, with the same `auth` and `tls` settings as the gateway's. Set `mceDnsSuffix` in forward mode, the gateway and forwarder charts fail to render without it.
+
 ## Checking changes
 
 The New Relic and Splunk output must not change for OpenShift clusters unless intended. Before and after changing a chart, render it with `helm template` for `clusterType` `crc`, `osc` and `k8s`, with and without `hostSuffix`, and compare the output. The branch that added the targets and platforms rendered identically for `crc` and `tks` (now `osc`) with the default values.
@@ -203,4 +207,6 @@ The charts were tested on a two-node Kind v0.33.0 cluster (Kubernetes v1.37.0, a
 - **Validation:** rendered configurations pass `otelcol-contrib validate` for `crc`, `tks` and `k8s`, with the default targets and with all four targets enabled, and for a range of other target, debug and `mode: forward` combinations.
 - **Node names:** after the change to node name plus `hostSuffix` only, rendered otel-gateway configurations for `crc`, `osc` and `k8s`, with and without `hostSuffix` and with all four targets, pass `otelcol-contrib validate` 0.153.0. The otel-node configurations reference only defined processors, but `validate` can't complete them on macOS, because the hostmetrics `root_path` is Linux only and there is no service account token. The `osc` and `eks` output is unchanged. The earlier node name processors were run on sample metrics and logs, twice in a row, and set each name once. The suffix statements are the same as before.
 
-Not tested: OpenShift clusters (crc, osc), EKS, `mode: forward` with the VictoriaMetrics or Loki targets, VictoriaMetrics and Loki on another cluster, and the OpenShift node-exporter and CoreDNS scrapes. On `osc`, the gateway's `NO_PROXY` must include the VictoriaMetrics and Loki services when they're on the same cluster. When they're on another cluster, the proxy must allow access to their endpoints.
+- **Collector and config charts:** after splitting each chart into `collector` and `config` and adding the forwarder's Loki and VictoriaMetrics targets, rendered configurations for `crc`, `osc`, `k8s` and `eks`, with the default targets, with all four targets and, for the gateway, `mode: forward`, pass `otelcol-contrib validate` 0.153.0, the otel-node and host configurations in the Linux `otel/opentelemetry-collector-contrib` image. So do the forwarder configurations with the default and all targets, and the host configurations in each `mode`. The host configuration in `mode: forward` is unchanged.
+
+Not tested: OpenShift clusters (crc, osc), EKS, `mode: forward` with the VictoriaMetrics or Loki targets on a cluster, VictoriaMetrics and Loki on another cluster, and the OpenShift node-exporter and CoreDNS scrapes. On `osc`, the gateway's `NO_PROXY` must include the VictoriaMetrics and Loki services when they're on the same cluster. When they're on another cluster, the proxy must allow access to their endpoints.

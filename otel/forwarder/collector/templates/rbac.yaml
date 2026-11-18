@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forwarder
+  namespace: {{ .Values.otelNamespace }}
+{{- with include "corp.imagePullSecrets" . }}
+imagePullSecrets:
+  {{- . | nindent 2 }}
+{{- end }}
+---
+{{- if eq .Values.clusterType "crc" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forwarder-scc-user
+  namespace: {{ .Values.otelNamespace }}
+
+rules:
+- apiGroups: ["security.openshift.io"]
+  resourceNames:
+    - restricted-v2
+  resources: ["securitycontextconstraints"]
+  verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forwarder-scc
+  namespace: {{ .Values.otelNamespace }}
+subjects:
+  - kind: ServiceAccount
+    name: forwarder
+    namespace: {{ .Values.otelNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forwarder-scc-user
+{{- end }}

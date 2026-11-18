@@ -1,0 +1,7 @@
+apiVersion: v2
+name: forwarder-config
+version: 0.2.7
+dependencies:
+  - name: obs-lib
+    version: 0.1.3
+    repository: file://../../../lib/obs-lib

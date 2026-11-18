@@ -1,0 +1,324 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  labels:
+    app: node-collector
+  name: node-collector
+  namespace: {{ .Values.otelNamespace }}
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: node-collector
+
+  template:
+    metadata:
+      labels:
+        app: node-collector
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config-map.yaml") . | sha256sum }}
+
+    spec:
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccount: node
+      serviceAccountName: node
+      priorityClassName: {{ .Values.priorityClassName | default "system-node-critical" | quote }}
+      terminationGracePeriodSeconds: {{ default 120 .Values.draining.terminationGracePeriodSeconds }}
+      restartPolicy: Always
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+
+      tolerations:
+        - key: "node-role.kubernetes.io/master"
+          operator: "Exists"
+          effect: "NoSchedule"
+        - key: "node-role.kubernetes.io/control-plane"
+          operator: "Exists"
+          effect: "NoSchedule"
+        - operator: "Exists"
+          effect: "NoExecute"
+
+      volumes:
+        - name: otc-internal
+          configMap:
+            defaultMode: 420
+            items:
+              - key: collector.yaml
+                path: collector.yaml
+            name: node-collector
+
+        - name: varlog
+          hostPath:
+            path: /var/log
+        - name: hostfs
+          hostPath:
+            path: /
+            type: Directory
+        # Persistent exporter queues live on the node so they survive pod restarts
+        - name: otel-logs-storage
+          hostPath:
+            path: /var/lib/otelcol/logs
+            type: DirectoryOrCreate
+        - name: otel-metrics-storage
+          hostPath:
+            path: /var/lib/otelcol/metrics
+            type: DirectoryOrCreate
+        - name: node-allocatable
+          emptyDir: {}
+        {{- if .Values.debug.enabled }}
+        - name: otel-debug-storage
+          emptyDir:
+            sizeLimit: {{ default "5Gi" .Values.debug.storage.size | quote }}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
+        - name: utils-volume
+          emptyDir: {}
+
+      initContainers:
+        - name: copy-utilities
+          image: {{ include "corp.image" (list $ "docker.io/library/busybox:stable-musl") }}
+          command: ["sh", "-c", "cp /bin/busybox /utils/busybox && ln -s /utils/busybox /utils/sh && ln -s /utils/busybox /utils/wget && ln -s /utils/busybox /utils/grep && ln -s /utils/busybox /utils/awk"]
+          volumeMounts:
+          - name: utils-volume
+            mountPath: /utils
+
+        # Obtain the allocatable memory and CPU for the node
+        - name: detect-node-allocatable
+          image: {{ include "corp.image" (list $ "docker.io/alpine/k8s:1.31.13") }}  # needs kubectl plus sh/awk
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # Ensure the shared directory exists
+              mkdir -p /var/lib/otelcol/node-allocatable
+
+              echo "Fetching allocatable resources for node: $K8S_NODE_NAME"
+
+              # Query the K8s API for raw values
+              CPU_RAW=$(kubectl get node "$K8S_NODE_NAME" -o jsonpath='{.status.allocatable.cpu}')
+              MEM_RAW=$(kubectl get node "$K8S_NODE_NAME" -o jsonpath='{.status.allocatable.memory}')
+
+              COMPUTED_CPU=$(echo "$CPU_RAW" | awk '/m$/ {sub(/m/,""); printf "%.6f\n", ($1 / 1000); next} {printf "%.6f\n", $1}')
+
+              COMPUTED_MEM=$(echo "$MEM_RAW" | awk '
+                /Ki$/ {sub(/Ki/,""); printf "%.0f\n", ($1 * 1024); next}
+                /Mi$/ {sub(/Mi/,""); printf "%.0f\n", ($1 * 1024 * 1024); next}
+                /Gi$/ {sub(/Gi/,""); printf "%.0f\n", ($1 * 1024 * 1024 * 1024); next}
+                /^[0-9]+$/ {printf "%.0f\n", $1}
+              ')
+
+              echo "Computed CPU (Cores): $COMPUTED_CPU"
+              echo "Computed Memory (Bytes): $COMPUTED_MEM"
+
+              cat <<EOF > /var/lib/otelcol/node-allocatable/processor-config.yaml
+              rules:
+                - name: node.cpu.usage.percentage
+                  type: scale
+                  metric1: node.container.cpu.usage.sum
+                  operation: divide
+                  scale_by: ${COMPUTED_CPU}
+                - name: node.memory.usage.percentage
+                  type: scale
+                  metric1: node.container.memory.usage.sum
+                  operation: divide
+                  scale_by: ${COMPUTED_MEM}
+              EOF
+
+              echo "Successfully wrote processor-config.yaml"
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          volumeMounts:
+            - name: node-allocatable
+              mountPath: /var/lib/otelcol/node-allocatable
+
+      containers:
+        - name: otc-container
+          image: {{ include "corp.image" (list $ (printf "docker.io/otel/opentelemetry-collector-contrib:%s" (toString $.Values.imageVersion))) }}
+          securityContext:
+            allowPrivilegeEscalation: true
+            readOnlyRootFilesystem: false
+
+          startupProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.startupProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ default 3 .Values.startupProbe.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ default 3 .Values.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.readinessProbe.timeoutSeconds }}
+            successThreshold: {{ default 1 .Values.readinessProbe.successThreshold }}
+            failureThreshold: {{ default 3 .Values.readinessProbe.failureThreshold }}
+
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - /utils/sh
+                - -c
+                - |
+                  POLL_INTERVAL="{{ default 2 .Values.draining.preStop.pollIntervalSeconds }}"
+                  TIMEOUT_SECONDS="{{ default 90 .Values.draining.preStop.timeoutSeconds }}"
+                  ELAPSED=0
+
+                  while [ "$ELAPSED" -lt "$TIMEOUT_SECONDS" ]; do
+                    METRICS="$(/utils/wget -qO- http://127.0.0.1:8888/metrics 2>/dev/null)"
+                    QUEUE_SIZE="$(
+                      echo "$METRICS" \
+                        | /utils/awk '/^otelcol_exporter_queue_size(\{| )/ { sum += $NF } END { print sum + 0 }'
+                    )"
+
+                    if [ "$QUEUE_SIZE" -eq 0 ]; then
+                      break
+                    fi
+
+                    /utils/sh -c "sleep $POLL_INTERVAL"
+                    ELAPSED=$((ELAPSED + POLL_INTERVAL))
+                  done
+
+                  exit 0
+
+          resources:
+            requests:
+              cpu: {{ default "128m" .Values.resources.requests.cpu | quote }}
+              memory: {{ default "250Mi" .Values.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ default "500m" .Values.resources.limits.cpu | quote }}
+              memory: {{ default "1Gi" .Values.resources.limits.memory | quote }}
+
+          ports:
+            - name: otlp
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: health-check
+              containerPort: 13133
+              protocol: TCP
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+
+          args:
+            - --config=/conf/collector.yaml
+
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: K8S_NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+
+          volumeMounts:
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            - name: hostfs
+              mountPath: /hostfs
+              readOnly: true
+            - name: otel-logs-storage
+              mountPath: /var/lib/otelcol/logs
+            - name: otel-metrics-storage
+              mountPath: /var/lib/otelcol/metrics
+            - name: node-allocatable
+              mountPath: /var/lib/otelcol/node-allocatable
+            - name: utils-volume
+              mountPath: /utils
+            {{- if .Values.debug.enabled }}
+            - name: otel-debug-storage
+              mountPath: {{ default "/var/lib/otelcol/debug" .Values.debug.fileExporter.path | quote }}
+            {{- end }}
+            - mountPath: /conf
+              name: otc-internal
+
+        {{- if .Values.debug.enabled }}
+        - name: debug
+          image: {{ include "corp.image" (list $ "docker.io/paulcarltondae/debug-pod:0.1.0") }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              term_handler() {
+                exit 0
+              }
+              trap term_handler TERM INT
+              while true; do
+                sleep 3600 &
+                wait $!
+              done
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsUser: 0
+            runAsGroup: 0
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: SSL_CERT_FILE
+              value: /etc/pki/tls/certs/ca-bundle.crt
+          volumeMounts:
+            - name: otel-debug-storage
+              mountPath: {{ default "/var/lib/otelcol/debug" .Values.debug.fileExporter.path | quote }}
+            - name: otel-logs-storage
+              mountPath: /var/lib/otelcol/logs
+            - name: otel-metrics-storage
+              mountPath: /var/lib/otelcol/metrics
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}

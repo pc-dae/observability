@@ -1,0 +1,13 @@
+{{- if empty .Values.mceDnsSuffix }}
+{{- fail "mceDnsSuffix must be set for the forwarder Routes (<otelNamespace>-forwarder-*.<mceDnsSuffix>)" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forwarder-collector
+  namespace: {{ .Values.otelNamespace }}
+  labels:
+    app: forwarder-collector
+data:
+  collector.yaml: |
+    {{- include "otel.forwarder.config" . | nindent 4 -}}

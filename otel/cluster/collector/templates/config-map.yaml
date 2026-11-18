@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-collector
+  namespace: {{ .Values.otelNamespace }}
+  labels:
+    app: cluster-collector
+data:
+  collector.yaml: |
+    {{- include "otel.cluster.config" . | nindent 4 -}}

@@ -1,0 +1,294 @@
+{{- define "otel.forwarder.config" -}}
+{{ $logs := default dict .Values.logs }}
+{{ $metrics := default dict .Values.metrics }}
+{{- $nr := .Values.targets.newrelic.enabled }}
+{{- $splunk := .Values.targets.splunk.enabled }}
+{{- $vm := .Values.targets.victoriametrics.enabled }}
+{{- $loki := .Values.targets.loki.enabled }}
+{{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  {{- range $remoteTargets }}
+  {{- with include "otel.targetAuthExtension" (dict "name" . "root" $) }}{{ . | nindent 2 }}{{- end }}
+  {{- end }}
+  file_storage/logs:
+    directory: /var/lib/otelcol/logs
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $logs.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/logs/compaction
+        on_start: {{ default false $logs.compaction.on_start }}
+        cleanup_on_start: {{ default true $logs.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $logs.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $logs.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $logs.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $logs.compaction.check_interval }}
+    {{- end }}
+  file_storage/metrics:
+    directory: /var/lib/otelcol/metrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/metrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'otelcol-gateway-self'
+          scrape_interval: 60s
+          metrics_path: /metrics
+          scheme: http
+          static_configs:
+            - targets: ['127.0.0.1:8888']
+              labels:
+                otelcol_component: forwarder
+                pod: ${K8S_POD_NAME}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+              action: keep
+
+  {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
+  otlp/forward_logs:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+
+  otlp/forward_metrics:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4320
+
+  otlp/newrelic_logs:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4321
+
+  otlp/loki:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4322
+
+  otlp/victoriametrics:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4323
+  {{- end }}
+
+processors:
+
+  batch/metrics:
+    timeout: {{ default "2s" $metrics.batch.timeout }}
+    send_batch_size: {{ default 2000 $metrics.batch.sendBatchSize }}
+    send_batch_max_size: {{ default 5000 $metrics.batch.sendBatchMaxSize }}
+
+  batch/logs:
+    timeout: {{ default "2s" $logs.batch.timeout }}
+    send_batch_size: {{ default 1000 $logs.batch.sendBatchSize }}
+    send_batch_max_size: {{ default 2000 $logs.batch.sendBatchMaxSize }}
+
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 15
+
+exporters:
+  nop: {}
+  {{- if $splunk }}
+  splunk_hec:
+    token: "${env:SPLUNK_HEC_TOKEN}"
+    {{- if (default false .Values.test.splunk_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/not-there"
+    {{- else }}
+    endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/services/collector/event"
+    {{- end }}
+    tls:
+      insecure_skip_verify: true
+    source: "otel"
+    sourcetype: "otel:logs"
+    index: "{{ default "main" .Values.targets.splunk.index }}"
+    log_data_enabled: true
+    profiling_data_enabled: false
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 200000 $logs.queueSize }}
+      num_consumers: {{ default 8 $logs.consumers }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+  {{- end }}
+  {{- if $nr }}
+  otlp_http/newrelic:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 200000 $metrics.queueSize }}
+      num_consumers: {{ default 12 $metrics.consumers }}
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- end }}
+
+  {{- if $loki }}
+  otlp_http/loki:
+    endpoint: {{ .Values.targets.loki.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "loki" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 200000 $logs.queueSize }}
+      num_consumers: {{ default 8 $logs.consumers }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+  {{- end }}
+
+  {{- if $vm }}
+  prometheusremotewrite/victoriametrics:
+    endpoint: {{ .Values.targets.victoriametrics.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    max_batch_request_parallelism: {{ default 12 $metrics.consumers }}
+    remote_write_queue:
+      enabled: true
+      queue_size: {{ default 200000 $metrics.queueSize }}
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- end }}
+
+  otlp_http/metrics:
+    endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4322"
+    tls:
+      insecure: true
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      num_consumers: {{ default 12 $metrics.consumers }}
+      queue_size: {{ default 200000 $metrics.queueSize }}
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+
+service:
+  telemetry:
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+    logs:
+      level: '{{ default "info" .Values.logLevel }}'
+  extensions:
+    - file_storage/logs
+    - file_storage/metrics
+    - health_check
+    {{- range $remoteTargets }}
+    {{- with include "otel.targetAuthenticator" (dict "name" . "root" $) }}
+    - {{ . }}
+    {{- end }}
+    {{- end }}
+    
+  pipelines:
+    metrics/self:
+      receivers:
+        - prometheus
+      processors:
+        - memory_limiter
+        - batch/metrics
+      exporters:
+        - otlp_http/metrics
+
+    {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
+    metrics/forwarder:
+      receivers:
+        - otlp/forward_metrics
+      processors:
+        - memory_limiter
+        - batch/metrics
+      exporters:
+        - otlp_http/newrelic
+
+    logs/forwarder:
+      receivers:
+        - otlp/forward_logs
+      processors:
+        - memory_limiter
+        - batch/logs
+      exporters:
+        - splunk_hec
+
+    logs/newrelic:
+      receivers:
+        - otlp/newrelic_logs
+      processors:
+        - memory_limiter
+        - batch/logs
+      exporters:
+        - otlp_http/newrelic
+
+    {{- if $loki }}
+    logs/loki:
+      receivers:
+        - otlp/loki
+      processors:
+        - memory_limiter
+        - batch/logs
+      exporters:
+        - otlp_http/loki
+    {{- end }}
+
+    {{- if $vm }}
+    metrics/victoriametrics:
+      receivers:
+        - otlp/victoriametrics
+      processors:
+        - memory_limiter
+        - batch/metrics
+      exporters:
+        - prometheusremotewrite/victoriametrics
+    {{- end }}
+    {{- end }}
+{{- end }}
