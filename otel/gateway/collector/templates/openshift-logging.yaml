@@ -1,0 +1,203 @@
+{{- /* Only forward the logs the gateway has pipelines for, the logs/clf_logs and logs/clf_audit_logs pipelines */}}
+{{- $logs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled }}
+{{- $audit := and .Values.auditLogging (or .Values.targets.splunk.enabled .Values.targets.loki.enabled) }}
+{{- if and (eq .Values.clusterType "crc") $logs }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector
+  namespace: openshift-logging
+---
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: logging
+  namespace: openshift-logging
+  annotations:
+    observability.openshift.io/tech-preview-otlp-output: "enabled"
+spec:
+  serviceAccount:
+    name: collector
+  collector:
+    resources:
+      limits:
+        memory: 512Mi
+        cpu: 200m
+  outputs:
+    - name: otel-gateway
+      type: otlp
+      otlp:
+        url: http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4324/v1/logs
+    {{- if $audit }}
+    - name: otel-gateway-audit
+      type: otlp
+      otlp:
+        url: http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4328/v1/logs
+    {{- end }}
+
+  pipelines:
+    - name: forward-logs
+      inputRefs:
+        - infrastructure
+      outputRefs:
+        - otel-gateway
+    {{- if $audit }}
+    - name: forward-audit-logs
+      inputRefs:
+        - audit
+      outputRefs:
+        - otel-gateway-audit
+    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-logging-collector
+  labels:
+    logging.openshift.io/collector-role: "true"
+rules:
+  - apiGroups: ["observability.openshift.io"]
+    resources: ["clusterlogforwarders"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames:
+      - openshift-logging-logging
+    verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-logging-collector-binding
+  annotations:
+    openshift.io/cluster-logging-namespace: openshift-logging
+  labels:
+    logging.openshift.io/collector-role: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-logging-collector
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collect-audit-logs
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames:
+      - openshift-logging-logging
+    verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collect-audit-logs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-audit-logs
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collect-infrastructure-logs
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames:
+      - openshift-logging-logging
+    verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collect-infrastructure-logs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-infrastructure-logs
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: metadata-reader-openshift-logging-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: metadata-reader
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collect-audit-logs-content
+rules:
+  - apiGroups: ["observability.openshift.io"]
+    resources: ["logs"]
+    resourceNames: ["audit"]
+    verbs: ["collect"]
+  - apiGroups: ["logging.openshift.io"]
+    resources: ["logs"]
+    resourceNames: ["audit"]
+    verbs: ["collect"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collect-audit-logs-content
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-audit-logs-content
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: collect-infrastructure-logs-content
+rules:
+  - apiGroups: ["observability.openshift.io"]
+    resources: ["logs"]
+    resourceNames: ["infrastructure"]
+    verbs: ["collect"]
+  - apiGroups: ["logging.openshift.io"]
+    resources: ["logs"]
+    resourceNames: ["infrastructure"]
+    verbs: ["collect"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: collect-infrastructure-logs-content
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-infrastructure-logs-content
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: openshift-logging
+{{- end }}

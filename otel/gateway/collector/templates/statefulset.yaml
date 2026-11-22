@@ -1,0 +1,435 @@
+{{- $logs := default dict .Values.logs -}}
+{{- $metrics := default dict .Values.metrics -}}
+{{- $victoriametrics := default dict .Values.victoriametrics -}}
+{{- $loki := default dict .Values.loki -}}
+{{- $logsQueueBytes := default 67108864 $logs.queueSizeBytes -}}
+{{- $metricsQueueBytes := default 134217728 $metrics.queueSizeBytes -}}
+{{- $victoriametricsQueueBytes := default 134217728 $victoriametrics.queueSizeBytes -}}
+{{- $lokiQueueBytes := default 67108864 $loki.queueSizeBytes -}}
+{{- $vmValues := default dict .Values.targets.victoriametrics -}}
+{{- $vmWal := default dict $vmValues.wal -}}
+{{- $vmProtocol := default "prometheusremotewrite" $vmValues.protocol -}}
+{{- $vmWALEnabled := dig "enabled" true $vmWal -}}
+{{- $vmUsesPersistentStorage := and $vmValues.enabled (or (eq .Values.mode "forward") (and (eq .Values.mode "direct") (or (eq $vmProtocol "otlp") $vmWALEnabled))) -}}
+{{- $logsStoreQueueBytes := 0 -}}
+{{- if .Values.targets.splunk.enabled -}}
+{{- if eq .Values.mode "forward" -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (dig "forward_logs" "queueSizeBytes" $logsQueueBytes $logs) -}}
+{{- else -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (dig "splunk_hec" "queueSizeBytes" $logsQueueBytes $logs) -}}
+{{- end -}}
+{{- end -}}
+{{- $metricsStoreQueueBytes := 0 -}}
+{{- if .Values.targets.newrelic.enabled -}}
+{{- if eq .Values.mode "forward" -}}
+{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (dig "forward_metrics" "queueSizeBytes" $metricsQueueBytes $metrics) (dig "newrelic_logs" "queueSizeBytes" $metricsQueueBytes $metrics) -}}
+{{- else -}}
+{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (dig "newrelic" "queueSizeBytes" $metricsQueueBytes $metrics) -}}
+{{- end -}}
+{{- end -}}
+{{- $victoriametricsStoreQueueBytes := 0 -}}
+{{- if $vmUsesPersistentStorage -}}
+{{- if eq .Values.mode "forward" -}}
+{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (dig "forward_victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics) -}}
+{{- else -}}
+{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (dig "victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics) -}}
+{{- end -}}
+{{- end -}}
+{{- $lokiStoreQueueBytes := 0 -}}
+{{- if .Values.targets.loki.enabled -}}
+{{- if eq .Values.mode "forward" -}}
+{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (dig "forward_loki" "queueSizeBytes" $lokiQueueBytes $loki) -}}
+{{- else -}}
+{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (dig "loki" "queueSizeBytes" $lokiQueueBytes $loki) -}}
+{{- end -}}
+{{- end -}}
+{{- $queueBytes := add $logsStoreQueueBytes $metricsStoreQueueBytes $victoriametricsStoreQueueBytes $lokiStoreQueueBytes -}}
+{{- $prwBytes := 0 -}}
+{{- if and $vmValues.enabled (not $vmUsesPersistentStorage) -}}
+{{- $prwBytes = mul (int (default 20000 $metrics.queueSize)) 1024 -}}
+{{- end -}}
+{{- $logsFloorSize := default "5Gi" $logs.storage.size | toString -}}
+{{- $metricsFloorSize := default "5Gi" $metrics.storage.size | toString -}}
+{{- $victoriametricsFloorSize := default "5Gi" $victoriametrics.storage.size | toString -}}
+{{- $lokiFloorSize := default "5Gi" $loki.storage.size | toString -}}
+{{- $logsFloorGi := 5 -}}
+{{- $metricsFloorGi := 5 -}}
+{{- $victoriametricsFloorGi := 5 -}}
+{{- $lokiFloorGi := 5 -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $logsFloorSize }}{{- $logsFloorGi = int (trimSuffix "Gi" $logsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $metricsFloorSize }}{{- $metricsFloorGi = int (trimSuffix "Gi" $metricsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize }}{{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $lokiFloorSize }}{{- $lokiFloorGi = int (trimSuffix "Gi" $lokiFloorSize) }}{{- end -}}
+{{- $scaledGiBytes := mul 4 1073741824 -}}
+{{- $logsSizeGi := max $logsFloorGi (int (div (add (mul $logsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $metricsSizeGi := max $metricsFloorGi (int (div (add (mul $metricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $victoriametricsSizeGi := max $victoriametricsFloorGi (int (div (add (mul $victoriametricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $lokiSizeGi := max $lokiFloorGi (int (div (add (mul $lokiStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  labels:
+    app: gateway-collector
+  name: gateway-collector
+  namespace: {{ .Values.otelNamespace }}
+spec:
+  serviceName: gateway
+  volumeClaimTemplates:
+    - metadata:
+        name: otel-logs-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $logsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    - metadata:
+        name: otel-metrics-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $metricsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- if $vmUsesPersistentStorage }}
+    - metadata:
+        name: otel-victoriametrics-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $victoriametricsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.targets.loki.enabled }}
+    - metadata:
+        name: otel-loki-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $lokiSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
+  replicas: {{ .Values.replicas | default 2 }}
+  selector:
+    matchLabels:
+      app: gateway-collector
+
+  template:
+    metadata:
+      labels:
+        app: gateway-collector
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config-map.yaml") . | sha256sum }}
+
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        {{- with (include "otel.platformValues" . | fromYaml).podSecurityContext }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccount: gateway
+      serviceAccountName: gateway
+      shareProcessNamespace: false
+      priorityClassName: {{ .Values.priorityClassName | default "system-node-critical" | quote }}
+      terminationGracePeriodSeconds: {{ default 120 .Values.draining.terminationGracePeriodSeconds }}
+      restartPolicy: Always
+      dnsPolicy: ClusterFirst
+      volumes:
+        - name: otc-internal
+          configMap:
+            defaultMode: 420
+            items:
+              - key: collector.yaml
+                path: collector.yaml
+            name: gateway-collector
+
+        {{- if .Values.customCA.enabled }}
+        - name: custom-ca
+          configMap:
+            name: {{ .Values.customCA.configMapName | default "custom-ca" }}
+        {{- end }}
+        {{- with include "corp.caVolumes" . }}{{ . | nindent 8 }}{{- end }}
+        {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+        {{- with include "otel.targetTLSVolumes" (dict "name" . "root" $) }}{{ . | nindent 8 }}{{- end }}
+        {{- end }}
+
+        {{- if .Values.debug.enabled }}
+        - name: otel-debug-storage
+          emptyDir:
+            sizeLimit: {{ default "5Gi" .Values.debug.storage.size | quote }}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
+
+        - name: utils-volume
+          emptyDir: {}
+
+      initContainers:
+        - name: copy-utilities
+          image: {{ include "corp.image" (list $ "docker.io/library/busybox:stable-musl") }}
+          command: ["sh", "-c", "cp /bin/busybox /utils/busybox && ln -s /utils/busybox /utils/sh && ln -s /utils/busybox /utils/wget && ln -s /utils/busybox /utils/grep && ln -s /utils/busybox /utils/awk"]
+          volumeMounts:
+          - name: utils-volume
+            mountPath: /utils
+
+      containers:
+        - name: otc-container
+          image: {{ include "corp.image" (list $ (printf "docker.io/otel/opentelemetry-collector-contrib:%s" (toString $.Values.imageVersion))) }}
+
+          startupProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.startupProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ default 3 .Values.startupProbe.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ default 3 .Values.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+              scheme: HTTP
+            initialDelaySeconds: {{ default 30 .Values.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ default 10 .Values.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ default 3 .Values.readinessProbe.timeoutSeconds }}
+            successThreshold: {{ default 1 .Values.readinessProbe.successThreshold }}
+            failureThreshold: {{ default 3 .Values.readinessProbe.failureThreshold }}
+
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - /utils/sh
+                - -c
+                - |
+                  POLL_INTERVAL="{{ default 2 .Values.draining.preStop.pollIntervalSeconds }}"
+                  TIMEOUT_SECONDS="{{ default 90 .Values.draining.preStop.timeoutSeconds }}"
+                  ELAPSED=0
+
+                  while [ "$ELAPSED" -lt "$TIMEOUT_SECONDS" ]; do
+                    METRICS="$(/utils/wget -qO- http://127.0.0.1:8888/metrics 2>/dev/null)"
+                    QUEUE_SIZE="$(
+                      echo "$METRICS" \
+                        | /utils/awk '/^otelcol_exporter_queue_size(\{| )/ { sum += $NF } END { print sum + 0 }'
+                    )"
+
+                    if [ "$QUEUE_SIZE" -eq 0 ]; then
+                      break
+                    fi
+
+                    /utils/sh -c "sleep $POLL_INTERVAL"
+                    ELAPSED=$((ELAPSED + POLL_INTERVAL))
+                  done
+
+                  exit 0
+
+          resources:
+            {{- include "otel.collectorResources" (dict "Q" $queueBytes "prwBytes" $prwBytes "reqFloorBytes" 536870912 "limitFloorBytes" 3221225472 "cpuRequestMillicores" 250 "override" (default dict .Values.resources)) | nindent 12 }}
+
+          ports:
+            - name: otlp
+              containerPort: 4322
+              protocol: TCP
+            - name: collector-http
+              containerPort: 4323
+              protocol: TCP
+            {{- if eq .Values.clusterType "crc" }}
+            - name: clf-http
+              containerPort: 4324
+              protocol: TCP
+            {{- if .Values.auditLogging }}
+            - name: clf-audit-http
+              containerPort: 4328
+              protocol: TCP
+            {{- end }}
+            {{- end }}
+            - name: cluster-metrics
+              containerPort: 4325
+              protocol: TCP
+            - name: newrelic-logs
+              containerPort: 4326
+              protocol: TCP
+            - name: ksm-metrics
+              containerPort: 4327
+              protocol: TCP
+            {{- if .Values.targets.victoriametrics.enabled }}
+            - name: vm-metrics
+              containerPort: 4329
+              protocol: TCP
+            {{- end }}
+            - name: health-check
+              containerPort: 13133
+              protocol: TCP
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+
+          args:
+            - --config=/conf/collector.yaml
+
+          env:
+            {{- if eq .Values.mode "direct" }}
+            {{- if .Values.targets.splunk.enabled }}
+            - name: SPLUNK_HEC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: splunk-hec-token
+                  key: hecToken
+            {{- end }}
+            {{- if .Values.targets.newrelic.enabled }}
+            - name: NEW_RELIC_LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: newrelic-key
+                  key: licenseKey
+            {{- end }}
+            {{- end }}
+            {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+            {{- with include "otel.targetAuthEnv" (dict "name" . "root" $) }}{{ . | nindent 12 }}{{- end }}
+            {{- end }}
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if include "corp.proxyEnabled" . }}
+            {{- include "corp.proxyEnv" . | nindent 12 }}
+            {{- else if eq .Values.clusterType "osc" }} # Don't need proxy for CRC cluster on MacBook
+            - name: HTTP_PROXY
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: HTTP_PROXY
+            - name: HTTPS_PROXY
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: HTTPS_PROXY
+            - name: NO_PROXY
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: NO_PROXY
+            - name: http_proxy
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: http_proxy
+            - name: https_proxy
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: https_proxy
+            - name: no_proxy
+              valueFrom:
+                configMapKeyRef:
+                  name: proxy-config
+                  key: no_proxy
+            {{- end }}
+
+          volumeMounts:
+            {{- if .Values.customCA.enabled }}
+            - name: custom-ca
+              mountPath: /etc/pki/tls/certs/ca-bundle.crt
+              subPath: ca-bundle.crt
+              readOnly: true
+            {{- end }}
+            {{- with include "corp.caVolumeMounts" . }}{{ . | nindent 12 }}{{- end }}
+            {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+            {{- with include "otel.targetTLSVolumeMounts" (dict "name" . "root" $) }}{{ . | nindent 12 }}{{- end }}
+            {{- end }}
+            - name: otel-logs-storage
+              mountPath: /var/lib/otelcol/logs
+            - name: otel-metrics-storage
+              mountPath: /var/lib/otelcol/metrics
+            {{- if $vmUsesPersistentStorage }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
+            {{- if .Values.targets.loki.enabled }}
+            - name: otel-loki-storage
+              mountPath: /var/lib/otelcol/loki
+            {{- end }}
+            - name: utils-volume
+              mountPath: /utils
+            {{- if .Values.debug.enabled }}
+            - name: otel-debug-storage
+              mountPath: {{ default "/var/lib/otelcol/debug" .Values.debug.fileExporter.path | quote }}
+            {{- end }}
+            - mountPath: /conf
+              name: otc-internal
+
+        {{- if .Values.debug.enabled }}
+        - name: debug
+          image: {{ include "corp.image" (list $ "docker.io/paulcarltondae/debug-pod:0.1.0") }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              term_handler() {
+                exit 0
+              }
+              trap term_handler TERM INT
+              while true; do
+                sleep 3600 &
+                wait $!
+              done
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: SSL_CERT_FILE
+              value: /etc/pki/tls/certs/ca-bundle.crt
+          volumeMounts:
+            - name: otel-debug-storage
+              mountPath: {{ default "/var/lib/otelcol/debug" .Values.debug.fileExporter.path | quote }}
+            - name: otel-logs-storage
+              mountPath: /var/lib/otelcol/logs
+            - name: otel-metrics-storage
+              mountPath: /var/lib/otelcol/metrics
+            {{- if $vmUsesPersistentStorage }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
+            {{- if .Values.targets.loki.enabled }}
+            - name: otel-loki-storage
+              mountPath: /var/lib/otelcol/loki
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}

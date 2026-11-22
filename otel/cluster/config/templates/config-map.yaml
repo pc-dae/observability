@@ -1,0 +1,1228 @@
+{{- define "otel.cluster.config" -}}
+{{- include "otel.validateCluster" . }}
+{{ $metrics := default dict .Values.metrics }}
+{{- $queueBytes := default 134217728 $metrics.queueSizeBytes }}
+{{- $platform := include "otel.platformValues" . | fromYaml }}
+{{- $nr := .Values.targets.newrelic.enabled }}
+{{- $vm := .Values.targets.victoriametrics.enabled }}
+{{- $vmOtlp := and $vm .Values.targets.victoriametrics.includeResourceMetrics }}
+{{- $events := or .Values.targets.newrelic.enabled .Values.targets.loki.enabled }}
+{{- /* Only scrape backends whose target is enabled and deployed on this cluster */}}
+{{- $backends := dict }}
+{{- range $job, $backend := .Values.backends }}
+{{- $target := index $.Values.targets (required (printf "backends.%s.target must be set" $job) $backend.target) | default dict }}
+{{- if and $backend.enabled $target.enabled $target.inCluster }}
+{{- $_ := set $backends $job $backend }}
+{{- end }}
+{{- end }}
+{{- $vmScrapes := and $vm (or $platform.coreDNS.enabled (gt (len $backends) 0)) }}
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  file_storage/metrics:
+    directory: /var/lib/otelcol/metrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/metrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default false $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- if $vm }}
+  file_storage/victoriametrics:
+    directory: /var/lib/otelcol/victoriametrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+      directory: /var/lib/otelcol/victoriametrics/compaction
+      on_start: {{ default false $metrics.compaction.on_start }}
+      cleanup_on_start: {{ default false $metrics.compaction.cleanup_on_start }}
+      on_rebound: {{ default true $metrics.compaction.on_rebound }}
+      rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+      rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+      check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
+
+receivers:
+  k8s_events:
+    auth_type: serviceAccount
+
+  k8s_cluster:
+    collection_interval: {{ default "60s" .Values.k8sclusterCollectionInterval }}
+    auth_type: serviceAccount
+
+  prometheus/self:
+    config:
+      scrape_configs:
+        - job_name: 'otelcol-agent-self'
+          scrape_interval: {{ default "60s" .Values.selfScrapeInterval }}
+          metrics_path: /metrics
+          scheme: http
+          static_configs:
+            - targets: ['127.0.0.1:8888']
+              labels:
+                otelcol_component: cluster
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+              action: keep
+
+  prometheus/kubernetes_controller:
+    config:
+      scrape_configs:
+        - job_name: 'kubernetes-apiserver'
+          scrape_interval: {{ default "60s" .Values.controlplaneScrapeInterval }}
+          kubernetes_sd_configs:
+            - role: endpoints
+              namespaces:
+                names:
+                  - default
+          scheme: https
+          tls_config:
+            ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - action: keep
+              regex: default;kubernetes;https
+              source_labels:
+                - __meta_kubernetes_namespace
+                - __meta_kubernetes_service_name
+                - __meta_kubernetes_endpoint_port_name
+            - action: replace
+              source_labels:
+                - __meta_kubernetes_namespace
+              target_label: namespace
+            - action: replace
+              source_labels:
+                - __meta_kubernetes_service_name
+              target_label: service
+            - action: replace
+              target_label: job_label
+              replacement: apiserver
+          {{- with (and (not $vm) .Values.drop_metrics.kubernetes_controller) }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+
+        {{- if eq (include "otel.platform" .) "openshift" }}
+        - job_name: controller-manager
+          scrape_interval: {{ default "60s" .Values.controlplaneScrapeInterval }}
+          metrics_path: /metrics
+          kubernetes_sd_configs:
+            - role: endpoints
+              namespaces:
+                names:
+                  - openshift-kube-controller-manager
+          scheme: https
+          tls_config:
+            ca_file: {{ $platform.serviceCAFile }}
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - action: keep
+              regex: openshift-kube-controller-manager;kube-controller-manager;https
+              source_labels:
+                - __meta_kubernetes_namespace
+                - __meta_kubernetes_service_name
+                - __meta_kubernetes_endpoint_port_name
+            - action: replace
+              source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - action: replace
+              source_labels: [__meta_kubernetes_service_name]
+              target_label: service
+            - action: replace
+              target_label: job_label
+              replacement: controller-manager
+          {{- with (and (not $vm) .Values.drop_metrics.controller_manager) }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+
+        - job_name: scheduler
+          scrape_interval: {{ default "60s" .Values.controlplaneScrapeInterval }}
+          metrics_path: /metrics
+          kubernetes_sd_configs:
+            - role: endpoints
+              namespaces:
+                names:
+                  - openshift-kube-scheduler
+          scheme: https
+          tls_config:
+            ca_file: {{ $platform.serviceCAFile }}
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - action: keep
+              regex: openshift-kube-scheduler;(openshift-kube-scheduler|scheduler);https
+              source_labels:
+                - __meta_kubernetes_namespace
+                - __meta_kubernetes_service_name
+                - __meta_kubernetes_endpoint_port_name
+            - action: replace
+              source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - action: replace
+              source_labels: [__meta_kubernetes_service_name]
+              target_label: service
+            - action: replace
+              target_label: job_label
+              replacement: scheduler
+          {{- with (and (not $vm) .Values.drop_metrics.scheduler) }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+        {{- else if $platform.controlPlaneComponents }}
+        {{- range $component := list "kube-controller-manager:10257:controller-manager" "kube-scheduler:10259:scheduler" }}
+        {{- $parts := splitList ":" $component }}
+        - job_name: {{ index $parts 2 }}
+          scrape_interval: {{ default "60s" $.Values.controlplaneScrapeInterval }}
+          metrics_path: /metrics
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names:
+                  - kube-system
+          scheme: https
+          tls_config:
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - action: keep
+              regex: {{ index $parts 0 }}
+              source_labels: [__meta_kubernetes_pod_label_component]
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_ip]
+              target_label: __address__
+              replacement: $$1:{{ index $parts 1 }}
+            - action: replace
+              source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - action: replace
+              target_label: job_label
+              replacement: {{ index $parts 2 }}
+          {{- with (and (not $vm) (index $.Values.drop_metrics (index $parts 2 | replace "-" "_"))) }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+        {{- end }} # End range controller
+        {{- end }} # End else controlplanecomponents
+
+  {{- if $platform.federate }}
+  prometheus/openshift_metrics:
+    config:
+      scrape_configs:
+        - job_name: node-request-metrics-federate
+          honor_labels: true
+          metrics_path: /federate
+          scrape_interval: {{ default "60s" .Values.openshiftScrapeInterval }}
+          scrape_timeout: 30s
+          scheme: https
+          authorization:
+            type: Bearer
+            credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          tls_config:
+            ca_file: {{ $platform.serviceCAFile }}
+            insecure_skip_verify: true
+          params:
+            match[]:
+              - '{__name__="k8s_node_requested_memory_bytes"}'
+              - '{__name__="k8s_node_requested_cpu_cores"}'
+              {{- range $match := default (list) .Values.openshift_metrics }}
+              - '{__name__={{ $match | quote }} }'
+              {{- end }}
+
+          static_configs:
+            - targets:
+                - prometheus-k8s.openshift-monitoring.svc:9091
+          {{- with .Values.drop_metrics.openshift_metrics }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+  {{- end }}
+
+  prometheus/ksm:
+    config:
+      scrape_configs:
+        - job_name: kube-state-metrics
+          scrape_interval: {{ default "60s" .Values.ksmScrapeInterval }}
+          scheme: {{ $platform.kubeStateMetrics.scheme }}
+          {{- if eq $platform.kubeStateMetrics.scheme "https" }}
+          tls_config:
+            ca_file: {{ $platform.serviceCAFile }}
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          {{- end }}
+          kubernetes_sd_configs:
+            - role: endpoints
+              namespaces:
+                names:
+                  - {{ $platform.kubeStateMetrics.namespace }}
+          relabel_configs:
+            - action: keep
+              source_labels:
+                - __meta_kubernetes_service_name
+              regex: kube-state-metrics
+            - action: keep
+              source_labels:
+                - __meta_kubernetes_endpoint_port_name
+              regex: {{ $platform.kubeStateMetrics.portNames }}
+            - action: replace
+              target_label: job_label
+              replacement: kube-state-metrics
+          {{- with (and (not $vm) .Values.drop_metrics.ksm) }}
+          metric_relabel_configs:
+            {{- range $metric := . }}
+            - source_labels: [__name__]
+              regex: {{ $metric | quote }}
+              action: drop
+            {{- end }}
+          {{- end }}
+
+  {{- if $vmScrapes }}
+
+  prometheus/victoriametrics:
+    config:
+      scrape_configs:
+        {{- if $platform.coreDNS.enabled }}
+        - job_name: coredns
+          scrape_interval: {{ default "60s" .Values.controlplaneScrapeInterval }}
+          scheme: {{ $platform.coreDNS.scheme }}
+          {{- if eq $platform.coreDNS.scheme "https" }}
+          tls_config:
+            ca_file: {{ $platform.serviceCAFile }}
+            insecure_skip_verify: true
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          {{- end }}
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names:
+                  - {{ $platform.coreDNS.namespace }}
+          relabel_configs:
+            - action: keep
+              source_labels: [{{ printf "__meta_kubernetes_pod_label_%s" (regexReplaceAll "[^a-zA-Z0-9_]" $platform.coreDNS.podLabel "_") }}]
+              regex: {{ $platform.coreDNS.podLabelValue }}
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_ip]
+              target_label: __address__
+              replacement: $$1:{{ $platform.coreDNS.port }}
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+        {{- end }}
+        {{- range $job, $backend := $backends }}
+        - job_name: {{ $job }}
+          scrape_interval: {{ default "30s" $.Values.backendScrapeInterval }}
+          scheme: http
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names:
+                  - {{ $backend.namespace }}
+          relabel_configs:
+            - action: keep
+              source_labels: [{{ printf "__meta_kubernetes_pod_label_%s" (regexReplaceAll "[^a-zA-Z0-9_]" $backend.podLabel "_") }}]
+              regex: {{ $backend.podLabelValue }}
+            - action: keep
+              source_labels: [__meta_kubernetes_pod_container_port_number]
+              regex: "{{ $backend.port }}"
+            - action: replace
+              source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+        {{- end }}
+  {{- end }}
+
+processors:
+
+  {{- if $nr }}
+
+  # processors used in metrics/ksm pipeline
+  filter/exclude_zero_value_kube_node_status_condition:
+    metrics:
+      datapoint:
+        - metric.name == "kube_node_status_condition" and value_double == 0.0
+
+  filter/exclude_zero_value_kube_persistentvolumeclaim_status_phase:
+    metrics:
+      datapoint:
+        - metric.name == "kube_persistentvolumeclaim_status_phase" and value_double == 0.0
+
+  filter/nr_exclude_zero_value_kube_pod_container_deployment_statuses:
+    metrics:
+      datapoint:
+        - metric.name == "kube_pod_status_phase" and value_double == 0.0
+        - metric.name == "kube_pod_status_ready" and value_double == 0.0
+        - metric.name == "kube_pod_status_scheduled" and value_double == 0.0
+        - metric.name == "kube_pod_container_status_phase" and value_double == 0.0
+        - metric.name == "kube_deployment_status_condition" and value_double == 0.0
+
+  filter/nr_exclude_zero_value_kube_jobs:
+    metrics:
+      datapoint:
+        - metric.name == "kube_job_complete" and value_double == 0.0
+
+  transform/convert_timestamp:
+    metric_statements:
+      - context: datapoint
+        conditions:
+          - IsMatch(metric.name, "kube_pod_container_status_last_terminated_timestamp")
+        statements:
+          - set(datapoint.attributes["kube_pod_container_status_last_terminated_timestamp_formatted"], FormatTime(Unix(Int(datapoint.value_double)), "%Y-%m-%dT%H:%M:%SZ"))
+
+  metricstransform/ldm:
+    transforms:
+      - include: .*
+        match_type: regexp
+        action: update
+        operations:
+          - action: add_label
+            new_label: low.data.mode
+            new_value: "false"
+
+  metricstransform/k8s_cluster_info_ldm:
+    transforms:
+      - include: k8s.cluster.info
+        action: update
+        operations:
+          - action: update_label
+            label: low.data.mode
+            value_actions:
+              - value: "false"
+                new_value: "true"
+
+  metricstransform/ksm:
+    transforms:
+      - include: kube_cronjob_(created|spec_suspend|status_(active|last_schedule_time))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_daemonset_(created|status_(current_number_scheduled|desired_number_scheduled|updated_number_scheduled)|status_number_(available|misscheduled|ready|unavailable))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_deployment_(created|metadata_generation|spec_(replicas|strategy_rollingupdate_max_surge)|status_(condition|observed_generation|replicas)|status_replicas_(available|ready|unavailable|updated)|labels|annotations)
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_horizontalpodautoscaler_(spec_(max_replicas|min_replicas)|status_(condition|current_replicas|desired_replicas))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_job_(owner|complete|created|failed|spec_(active_deadline_seconds|completions|parallelism)|status_(active|completion_time|failed|start_time|succeeded))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_node_status_(allocatable|capacity|condition)
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: ^kube_namespace_(labels|annotations|status_phase|created)$
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_persistentvolume_(capacity_bytes|created|info|status_phase)
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_persistentvolumeclaim_(created|info|resource_requests_storage_bytes|status_phase|access_mode)
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_pod_container_(info|resource_(limits|requests)|status_(phase|ready|restarts_total|waiting_reason|last_terminated_timestamp|last_terminated_exitcode|last_terminated_reason))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: ^kube_pod_(owner|created|info|status_(phase|ready|scheduled)|start_time|deletion_timestamp|labels|annotations)$
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_pod_start_time
+        match_type: strict
+        action: insert
+        new_name: kube_pod_created
+      - include: ^kube_service_(annotations|created|info|labels|spec_type|status_load_balancer_ingress)$
+        action: update
+        match_type: regexp
+        operations:
+          - action: update_label
+            label: low.data.mode
+            value_actions:
+              - value: 'false'
+                new_value: 'true'
+      - include: kube_statefulset_(created|persistentvolumeclaim_retention_policy|replicas|status_(current_revision|replicas)|status_replicas_(available|current|ready|updated))
+        action: update
+        match_type: regexp
+        operations:
+        - action: update_label
+          label: low.data.mode
+          value_actions:
+          - value: 'false'
+            new_value: 'true'
+      - include: kube_replicaset_(owner|created)
+        action: update
+        match_type: regexp
+        operations:
+          - action: update_label
+            label: low.data.mode
+            value_actions:
+              - value: 'false'
+                new_value: 'true'
+
+  filter/exclude_metrics_low_data_mode:
+    metrics:
+      metric:
+        - 'HasAttrOnDatapoint("low.data.mode", "false")'
+
+  transform/low_data_mode_inator:
+    metric_statements:
+      - context: metric
+        statements:
+          - set(metric.description, "")
+          - set(metric.unit, "")
+
+  resource/low_data_mode_inator:
+    attributes:
+      - key: http.scheme
+        action: delete
+      - key: net.host.name
+        action: delete
+      - key: net.host.port
+        action: delete
+      - key: url.scheme
+        action: delete
+      - key: server.address
+        action: delete
+
+  transform/ksm_owner_refs:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["k8s.replicaset.name"], attributes["owner_name"]) where attributes["owner_kind"] == "ReplicaSet"
+          - set(attributes["k8s.daemonset.name"], attributes["owner_name"]) where attributes["owner_kind"] == "DaemonSet"
+          - set(attributes["k8s.statefulset.name"], attributes["owner_name"]) where attributes["owner_kind"] == "StatefulSet"
+          - set(attributes["k8s.job.name"], attributes["owner_name"]) where attributes["owner_kind"] == "Job"
+
+  groupbyattrs:
+    keys:
+      - pod
+      - uid
+      - container
+      - daemonset
+      - replicaset
+      - statefulset
+      - deployment
+      - cronjob
+      - configmap
+      - job
+      - job_name
+      - horizontalpodautoscaler
+      - persistentvolume
+      - persistentvolumeclaim
+      - endpoint
+      - mutatingwebhookconfiguration
+      - validatingwebhookconfiguration
+      - lease
+      - storageclass
+      - secret
+      - service
+      - resourcequota
+      - node
+      - namespace
+
+  groupbyattrs/ksm:
+    keys:
+      - k8s.cluster.name
+      - k8s.namespace.name
+      - k8s.pod.name
+      - k8s.deployment.name
+      - k8s.replicaset.name
+      - k8s.daemonset.name
+      - k8s.statefulset.name
+      - k8s.job.name
+      - k8s.node.name
+
+  transform/ksm:
+    metric_statements:
+      - context: resource
+        statements:
+          - delete_key(resource.attributes, "k8s.node.name")
+          - delete_key(resource.attributes, "k8s.namespace.name")
+          - delete_key(resource.attributes, "k8s.pod.uid")
+          - delete_key(resource.attributes, "k8s.pod.name")
+          - delete_key(resource.attributes, "k8s.container.name")
+          - delete_key(resource.attributes, "k8s.replicaset.name")
+          - delete_key(resource.attributes, "k8s.deployment.name")
+          - delete_key(resource.attributes, "k8s.statefulset.name")
+          - delete_key(resource.attributes, "k8s.daemonset.name")
+          - delete_key(resource.attributes, "k8s.job.name")
+          - delete_key(resource.attributes, "k8s.cronjob.name")
+          - delete_key(resource.attributes, "k8s.replicationcontroller.name")
+          - delete_key(resource.attributes, "k8s.hpa.name")
+          - delete_key(resource.attributes, "k8s.resourcequota.name")
+          - delete_key(resource.attributes, "k8s.volume.name")
+          - set(resource.attributes["k8s.pod.uid"], resource.attributes["uid"])
+          - set(resource.attributes["k8s.node.name"], resource.attributes["node"])
+          - set(resource.attributes["k8s.namespace.name"], resource.attributes["namespace"])
+          - set(resource.attributes["k8s.pod.name"], resource.attributes["pod"])
+          - set(resource.attributes["k8s.container.name"], resource.attributes["container"])
+          - set(resource.attributes["k8s.replicaset.name"], resource.attributes["replicaset"])
+          - set(resource.attributes["k8s.deployment.name"], resource.attributes["deployment"])
+          - set(resource.attributes["k8s.statefulset.name"], resource.attributes["statefulset"])
+          - set(resource.attributes["k8s.daemonset.name"], resource.attributes["daemonset"])
+          - set(resource.attributes["k8s.job.name"], resource.attributes["job_name"])
+          - set(resource.attributes["k8s.cronjob.name"], resource.attributes["cronjob"])
+          - set(resource.attributes["k8s.replicationcontroller.name"], resource.attributes["replicationcontroller"])
+          - set(resource.attributes["k8s.hpa.name"], resource.attributes["horizontalpodautoscaler"])
+          - set(resource.attributes["k8s.resourcequota.name"], resource.attributes["resourcequota"])
+          - set(resource.attributes["k8s.volume.name"], resource.attributes["csi_volume_handle"]) where resource.attributes["csi_volume_handle"] != nil
+          - set(resource.attributes["k8s.volume.name"], resource.attributes["persistentvolume"]) where resource.attributes["csi_volume_handle"] == nil and resource.attributes["persistentvolume"] != nil
+          - set(resource.attributes["k8s.pvc.name"], resource.attributes["persistentvolumeclaim"])
+          - delete_key(resource.attributes, "uid")
+          - delete_key(resource.attributes, "node")
+          - delete_key(resource.attributes, "namespace")
+          - delete_key(resource.attributes, "pod")
+          - delete_key(resource.attributes, "container")
+          - delete_key(resource.attributes, "replicaset")
+          - delete_key(resource.attributes, "deployment")
+          - delete_key(resource.attributes, "statefulset")
+          - delete_key(resource.attributes, "daemonset")
+          - delete_key(resource.attributes, "job_name")
+          - delete_key(resource.attributes, "cronjob")
+          - delete_key(resource.attributes, "replicationcontroller")
+          - delete_key(resource.attributes, "horizontalpodautoscaler")
+          - delete_key(resource.attributes, "resourcequota")
+          - delete_key(resource.attributes, "volumename")
+          - delete_key(resource.attributes, "persistentvolume")
+          - delete_key(resource.attributes, "persistentvolumeclaim")
+
+  transform/ksm_datapoints:
+    metric_statements:
+      - context: datapoint
+        statements:
+          # The CSI volume handle, or the volume name for volumes without a CSI driver, e.g. Kind's local-path volumes
+          - set(resource.attributes["k8s.volume.name"], datapoint.attributes["csi_volume_handle"]) where datapoint.attributes["csi_volume_handle"] != nil
+          - set(resource.attributes["k8s.volume.name"], datapoint.attributes["volumename"]) where datapoint.attributes["csi_volume_handle"] == nil and datapoint.attributes["volumename"] != nil
+          - delete_key(datapoint.attributes, "csi_volume_handle")
+          - delete_key(datapoint.attributes, "volumename")
+
+  k8sattributes/ksm:
+    passthrough: false
+    pod_association:
+    - sources:
+      - from: resource_attribute
+        name: k8s.pod.name
+      - from: resource_attribute
+        name: k8s.namespace.name
+    extract:
+      metadata:
+        - "k8s.namespace.name"
+        - "k8s.deployment.name"
+        - "k8s.statefulset.name"
+        - "k8s.daemonset.name"
+        - "k8s.cronjob.name"
+        - "k8s.job.name"
+        - "k8s.node.name"
+        - "k8s.pod.name"
+        - "k8s.pod.uid"
+        - "k8s.replicaset.name"
+
+  cumulativetodelta:
+    exclude:
+      metrics:
+        - 'kube_pod_container_status_restarts_total'
+      match_type: strict
+
+  # Used in multiple pipelines
+
+  resource/chart:
+    attributes:
+      - key: cluster.chart.version
+        value: "{{ (split "+" .Chart.Version)._0 }}"
+        action: upsert
+
+  k8sattributes:
+    passthrough: false
+    pod_association:
+    - sources:
+      - from: resource_attribute
+        name: k8s.pod.ip
+    - sources:
+      - from: resource_attribute
+        name: k8s.pod.uid
+      - from: resource_attribute
+        name: k8s.pod.name
+      - from: resource_attribute
+        name: k8s.namespace.name
+    - sources:
+      - from: connection
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
+        - k8s.cronjob.name
+        - k8s.job.name
+        - k8s.node.name
+        - k8s.pod.name
+        - k8s.pod.uid
+        - k8s.pod.start_time
+
+  # Metrics used in metrics/k8s_cluster pipeline
+
+  filter/k8s_cluster_dedup: # Also used in collector pipeline
+    metrics:
+      metric:
+        # hpa → kube_horizontalpodautoscaler_* (NR uses kube_* form for HPA)
+        - 'IsMatch(metric.name, "^k8s\\.hpa\\..*") == true'
+        # namespace phase → kube_namespace_status_phase
+        - 'metric.name == "k8s.namespace.phase"'
+        # resource quota → kube_resourcequota (NR uses kube_* form)
+        - 'IsMatch(metric.name, "^k8s\\.resource_quota\\..*") == true'
+        # job / cronjob → kube_job_* / kube_cronjob_* (NR uses kube_* form)
+        - 'IsMatch(metric.name, "^k8s\\.job\\..*") == true'
+        - 'IsMatch(metric.name, "^k8s\\.cronjob\\..*") == true'
+
+  metricstransform/k8s_cluster_info:
+    transforms:
+      - include: kubernetes_build_info
+        action: update
+        new_name: k8s.cluster.info
+
+  metricstransform/kube_pod_status_phase: # Also used in collector pipeline
+    transforms:
+      - include: 'kube_pod_container_status_waiting'
+        match_type: strict 
+        action: update
+        new_name: 'kube_pod_container_status_phase'
+        operations:
+          - action: add_label
+            new_label: container_phase
+            new_value: waiting 
+      - include: 'kube_pod_container_status_running'
+        match_type: strict
+        action: update
+        new_name: 'kube_pod_container_status_phase'
+        operations:
+          - action: add_label
+            new_label: container_phase
+            new_value: running 
+      - include: 'kube_pod_container_status_terminated'
+        match_type: strict
+        action: update
+        new_name: 'kube_pod_container_status_phase'
+        operations:
+          - action: add_label
+            new_label: container_phase
+            new_value: terminated
+
+  # used by openshift_metrics pipeline
+
+  metricstransform/node_requests:
+    transforms:
+      - include: k8s_node_requested_memory_bytes
+        action: update
+        new_name: k8s.node.memory_requested_bytes
+      - include: k8s_node_requested_cpu_cores
+        action: update
+        new_name: k8s.node.cpu_requested_cores
+
+  {{- end }} # End nr
+
+  {{- if .Values.debug.enabled }}
+  {{- range $name, $config := .Values.pipelines }}
+  transform/add_pipeline_{{ $name }}:
+    error_mode: ignore
+    {{- if eq $name "k8s_events_newrelic" }}
+    log_statements:
+      - context: resource
+        statements:
+          - set(resource.attributes["pipelines"], {{ printf "cluster_%s" $name | quote }}) where resource.attributes["pipelines"] == nil
+          - set(resource.attributes["pipelines"], Concat([resource.attributes["pipelines"], {{ printf ",cluster_%s" $name | quote }}], "")) where resource.attributes["pipelines"] != nil and IsMatch(resource.attributes["pipelines"], {{ printf "(^|,)cluster_%s(,|$)" $name | quote }}) == false
+    {{- else }}
+    metric_statements:
+      - context: resource
+        statements:
+          - set(resource.attributes["pipelines"], {{ printf "cluster_%s" $name | quote }}) where resource.attributes["pipelines"] == nil
+          - set(resource.attributes["pipelines"], Concat([resource.attributes["pipelines"], {{ printf ",cluster_%s" $name | quote }}], "")) where resource.attributes["pipelines"] != nil and IsMatch(resource.attributes["pipelines"], {{ printf "(^|,)cluster_%s(,|$)" $name | quote }}) == false
+    {{- end }}
+  {{- end }}
+  {{- end }}
+
+  {{- if $vm }}
+  # Used by the victoriametrics pipeline
+  {{- with .Values.drop_metrics.ksm }}
+  filter/ksm_newrelic: # drop_metrics.ksm, applied to New Relic only when the scrape is shared with VictoriaMetrics
+    {{- include "otel.dropMetricsFilter" . | nindent 8 }}
+  {{- end }}
+  {{- if or .Values.drop_metrics.kubernetes_controller .Values.drop_metrics.controller_manager .Values.drop_metrics.scheduler }}
+  filter/kubernetes_controller_newrelic: # drop_metrics for the control plane jobs, applied to New Relic only
+    metrics:
+      metric:
+        {{- include "otel.dropMetricsConditions" (dict "metrics" .Values.drop_metrics.kubernetes_controller "job" "kubernetes-apiserver") | nindent 12 }}
+        {{- include "otel.dropMetricsConditions" (dict "metrics" .Values.drop_metrics.controller_manager "job" "controller-manager") | nindent 12 }}
+        {{- include "otel.dropMetricsConditions" (dict "metrics" .Values.drop_metrics.scheduler "job" "scheduler") | nindent 12 }}
+  {{- end }}
+  {{- with .Values.drop_metrics.victoriametrics }}
+  filter/victoriametrics:
+    {{- include "otel.dropMetricsFilter" . | nindent 8 }}
+  {{- end }}
+  transform/victoriametrics: # Every collector scrapes itself at 127.0.0.1:8888, the pod label keeps their series apart
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        conditions:
+          - resource.attributes["service.name"] == "otelcol-agent-self"
+        statements:
+          - set(datapoint.attributes["pod"], "${env:K8S_POD_NAME}")
+  {{- if $vmOtlp }}
+  # Promote Kubernetes resource attributes to datapoint attributes so prometheusremotewrite keeps them
+  # as labels (PRW drops resource attributes). container.id is intentionally omitted to limit churn.
+  transform/victoriametrics_resource:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["k8s.namespace.name"], resource.attributes["k8s.namespace.name"]) where resource.attributes["k8s.namespace.name"] != nil
+          - set(datapoint.attributes["k8s.pod.name"], resource.attributes["k8s.pod.name"]) where resource.attributes["k8s.pod.name"] != nil
+          # Without them containers in the same pod, e.g. k8s.container.restarts, and pods with the same name have the
+          # same labels, as in otel-node
+          - set(datapoint.attributes["k8s.pod.uid"], resource.attributes["k8s.pod.uid"]) where resource.attributes["k8s.pod.uid"] != nil
+          - set(datapoint.attributes["k8s.container.name"], resource.attributes["k8s.container.name"]) where resource.attributes["k8s.container.name"] != nil
+          - set(datapoint.attributes["k8s.deployment.name"], resource.attributes["k8s.deployment.name"]) where resource.attributes["k8s.deployment.name"] != nil
+          - set(datapoint.attributes["k8s.statefulset.name"], resource.attributes["k8s.statefulset.name"]) where resource.attributes["k8s.statefulset.name"] != nil
+          - set(datapoint.attributes["k8s.daemonset.name"], resource.attributes["k8s.daemonset.name"]) where resource.attributes["k8s.daemonset.name"] != nil
+      # kube-state-metrics' series are about other objects, their resource attributes are the kube-state-metrics
+      # pod's, so the k8s labels are set from the object's pod, uid, container, namespace and workload labels
+      - context: datapoint
+        conditions:
+          - resource.attributes["service.name"] == "kube-state-metrics"
+        statements:
+          - delete_key(datapoint.attributes, "k8s.namespace.name")
+          - delete_key(datapoint.attributes, "k8s.pod.name")
+          - delete_key(datapoint.attributes, "k8s.pod.uid")
+          - delete_key(datapoint.attributes, "k8s.container.name")
+          - delete_key(datapoint.attributes, "k8s.deployment.name")
+          - delete_key(datapoint.attributes, "k8s.statefulset.name")
+          - delete_key(datapoint.attributes, "k8s.daemonset.name")
+          - set(datapoint.attributes["k8s.namespace.name"], datapoint.attributes["namespace"]) where datapoint.attributes["namespace"] != nil
+          - set(datapoint.attributes["k8s.pod.name"], datapoint.attributes["pod"]) where datapoint.attributes["pod"] != nil
+          - set(datapoint.attributes["k8s.pod.uid"], datapoint.attributes["uid"]) where datapoint.attributes["pod"] != nil and datapoint.attributes["uid"] != nil
+          - set(datapoint.attributes["k8s.container.name"], datapoint.attributes["container"]) where datapoint.attributes["container"] != nil
+          - set(datapoint.attributes["k8s.deployment.name"], datapoint.attributes["deployment"]) where datapoint.attributes["deployment"] != nil
+          - set(datapoint.attributes["k8s.statefulset.name"], datapoint.attributes["statefulset"]) where datapoint.attributes["statefulset"] != nil
+          - set(datapoint.attributes["k8s.daemonset.name"], datapoint.attributes["daemonset"]) where datapoint.attributes["daemonset"] != nil
+  transform/victoriametrics_node_label:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["k8s_node_name"], resource.attributes["k8s.node.name"]) where resource.attributes["k8s.node.name"] != nil
+      # The node a kube-state-metrics series is about, from its node label, none rather than kube-state-metrics' node
+      - context: datapoint
+        conditions:
+          - resource.attributes["service.name"] == "kube-state-metrics"
+        statements:
+          - delete_key(datapoint.attributes, "k8s_node_name")
+          - set(datapoint.attributes["k8s_node_name"], datapoint.attributes["node"]) where datapoint.attributes["node"] != nil
+  {{- end }} # end vmOtlp
+  {{- end }} # end vm
+
+  batch/metrics:
+    timeout: {{ default "2s" $metrics.batch.timeout }}
+    send_batch_size: {{ default 2000 $metrics.batch.sendBatchSize }}
+    send_batch_max_size: {{ default 5000 $metrics.batch.sendBatchMaxSize }}
+
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 15
+
+exporters:
+  {{- if .Values.debug.enabled }}
+  {{- range $name, $config := .Values.pipelines }}
+  {{- if $config.debug }}
+  file/{{ $name }}:
+    path: {{ printf "%s/%s.json" (default "/var/lib/otelcol/debug" $.Values.debug.fileExporter.path) $name | quote }}
+    rotation:
+      max_megabytes: {{ default 100 $.Values.debug.fileExporter.rotation.maxMegabytes }}
+      max_days: {{ default 1 $.Values.debug.fileExporter.rotation.maxDays }}
+      max_backups: {{ default 1 $.Values.debug.fileExporter.rotation.maxBackups }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+
+  otlp_http/metrics:
+    endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4325"
+    disable_keep_alives: {{ .Values.keepAliveDisabled }}
+    tls:
+      insecure: true
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      num_consumers: {{ default 8 $metrics.consumers }}
+      queue_size: {{ $queueBytes | int }}
+      sizer: bytes
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+
+  otlp_http/ksm_metrics:
+    endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4327"
+    disable_keep_alives: {{ .Values.keepAliveDisabled }}
+    tls:
+      insecure: true
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      num_consumers: {{ default 8 $metrics.consumers }}
+      queue_size: {{ dig "ksm_metrics" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+
+  otlp_http/newrelic_logs:
+    endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4326"
+    disable_keep_alives: {{ .Values.keepAliveDisabled }}
+    tls:
+      insecure: true
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      num_consumers: {{ default 8 $metrics.consumers }}
+      queue_size: {{ dig "newrelic_logs" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+
+  {{- if $vm }}
+  otlp_http/victoriametrics:
+    endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4329"
+    disable_keep_alives: {{ .Values.keepAliveDisabled }}
+    tls:
+      insecure: true
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      num_consumers: {{ default 8 $metrics.consumers }}
+      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
+      storage: file_storage/victoriametrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- end }}
+
+connectors:
+  {{- if $nr }}
+  forward/nr: {}
+  {{- end }}
+
+service:
+  telemetry:
+    metrics:
+      level: {{ dig "telemetry" "metricsLevel" "detailed" $metrics }}
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+    logs:
+      level: '{{ default "info" .Values.logLevel }}'
+  extensions:
+    - file_storage/metrics
+    {{- if $vm }}
+    - file_storage/victoriametrics
+    {{- end }}
+    - health_check
+
+  pipelines:
+
+    {{- if $nr }}
+
+    metrics/self:
+      receivers:
+        - prometheus/self
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_self
+        {{- end }}
+      exporters: 
+        - forward/nr
+        {{- if .Values.pipelines.self.debug }}
+        - file/self
+        {{- end }}
+
+    metrics/k8s_cluster:
+      receivers:
+        - k8s_cluster
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_k8s_cluster
+        {{- end }}
+        - filter/k8s_cluster_dedup
+        - k8sattributes
+        - metricstransform/k8s_cluster_info
+        - metricstransform/kube_pod_status_phase
+
+      exporters:
+        - forward/nr
+        {{- if .Values.pipelines.k8s_cluster.debug }}
+        - file/k8s_cluster
+        {{- end }}
+
+    metrics/kubernetes_controllers:
+      receivers:
+        - prometheus/kubernetes_controller
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_kubernetes_controllers
+        {{- end }}
+        {{- if and $vm (or .Values.drop_metrics.kubernetes_controller .Values.drop_metrics.controller_manager .Values.drop_metrics.scheduler) }}
+        - filter/kubernetes_controller_newrelic
+        {{- end }}
+        - metricstransform/k8s_cluster_info
+      exporters:
+        - forward/nr
+        {{- if .Values.pipelines.kubernetes_controllers.debug }}
+        - file/kubernetes_controllers
+        {{- end }}
+
+    {{- if $platform.federate }}
+    metrics/openshift_metrics:
+      receivers:
+        - prometheus/openshift_metrics
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_openshift_metrics
+        {{- end }}
+        - metricstransform/node_requests
+        - k8sattributes
+      exporters:
+        - forward/nr
+        {{- if .Values.pipelines.openshift_metrics.debug }}
+        - file/openshift_metrics
+        {{- end }}
+    {{- end }}
+
+    metrics/ksm:
+      receivers:
+        - prometheus/ksm
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_ksm
+        {{- end }}
+        - filter/exclude_zero_value_kube_node_status_condition
+        # - filter/exclude_zero_value_kube_persistentvolumeclaim_status_phase
+        {{- if and $vm .Values.drop_metrics.ksm }}
+        - filter/ksm_newrelic
+        {{- end }}
+        - filter/nr_exclude_zero_value_kube_pod_container_deployment_statuses
+        - filter/nr_exclude_zero_value_kube_jobs
+        - transform/convert_timestamp
+        - metricstransform/ldm
+        - metricstransform/k8s_cluster_info_ldm
+        - metricstransform/ksm
+        - filter/exclude_metrics_low_data_mode
+        - transform/low_data_mode_inator
+        - resource/low_data_mode_inator
+        - transform/ksm_owner_refs
+        - groupbyattrs
+        - groupbyattrs/ksm
+        - transform/ksm
+        - transform/ksm_datapoints
+        - k8sattributes/ksm
+        - cumulativetodelta
+        - resource/chart
+        - batch/metrics
+      exporters:
+        - otlp_http/ksm_metrics
+        {{- if .Values.pipelines.ksm.debug }}
+        - file/ksm
+        {{- end }}
+
+    metrics/nr:
+      receivers:
+        - forward/nr
+      processors:
+        - memory_limiter
+        - resource/chart
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_nr
+        {{- end }}
+        - batch/metrics
+      exporters: 
+        - otlp_http/metrics
+        {{- if .Values.pipelines.nr.debug }}
+        - file/nr
+        {{- end }}
+
+    {{- end }} # End nr
+
+    {{- if $vm }}
+
+    metrics/victoriametrics:
+      receivers:
+        - prometheus/ksm
+        - prometheus/kubernetes_controller
+        {{- if $vmScrapes }}
+        - prometheus/victoriametrics
+        {{- end }}
+        - prometheus/self
+        {{- if $vmOtlp }}
+        - k8s_cluster
+        {{- end }}
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_victoriametrics
+        {{- end }}
+        {{- if .Values.drop_metrics.victoriametrics }}
+        - filter/victoriametrics
+        {{- end }}
+        {{- if $vmOtlp }}
+        - transform/victoriametrics_resource
+        - transform/victoriametrics_node_label
+        {{- end }}
+        - transform/victoriametrics
+        - batch/metrics
+      exporters:
+        - otlp_http/victoriametrics
+        {{- if .Values.pipelines.victoriametrics.debug }}
+        - file/victoriametrics
+        {{- end }}
+
+    {{- end }} # End vm
+
+    {{- if $events }}
+
+    logs/k8s_events_newrelic:
+      receivers:
+        - k8s_events
+      processors:
+        - memory_limiter
+        - resource/chart
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_k8s_events_newrelic
+        {{- end }}
+        - batch/metrics # Because they are not real logs, they are K8s events going to NewRelic not logs going to Splunk 
+      exporters:
+        - otlp_http/newrelic_logs
+        {{- if .Values.pipelines.k8s_events_newrelic.debug }}
+        - file/k8s_events_newrelic
+        {{- end }}
+    {{- end }}
+{{- end }}

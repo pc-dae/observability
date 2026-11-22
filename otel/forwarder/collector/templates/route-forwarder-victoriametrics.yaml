@@ -1,0 +1,21 @@
+{{- if .Values.targets.victoriametrics.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: forwarder-victoriametrics
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    haproxy.router.openshift.io/balance: roundrobin
+    haproxy.router.openshift.io/disable_cookies: "true"
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  host: {{ printf "%s-forwarder-victoriametrics.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+  path: /
+  to:
+    kind: Service
+    name: forwarder-collector
+  port:
+    targetPort: 4323
+  tls:
+    termination: edge
+{{- end }}

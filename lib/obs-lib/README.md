@@ -82,7 +82,7 @@ pc-dae-gitops (`mac-k8s`) sets the corporate settings from `.envrc` in the clust
 
 ## Local use
 
-The charts depend on `obs-lib` with a `file://` repository. Flux builds the dependency when it builds a chart from the GitRepository. To render a chart locally, run `helm dependency build <chart>` first, e.g. `helm dependency build otel/gateway/otel-gateway`. `charts/` and `Chart.lock` are excluded by `.gitignore`.
+The charts depend on `obs-lib` with a `file://` repository. Flux builds the dependency when it builds a chart from the GitRepository. To render a chart locally, run `helm dependency build <chart>` first, e.g. `helm dependency build otel/gateway/collector`. The otel collector charts also depend on their `config` chart, e.g. `otel/gateway/config`, so build that chart's dependencies first. `charts/` and `Chart.lock` are excluded by `.gitignore`.
 
 ## Helpers
 
@@ -93,3 +93,5 @@ The charts depend on `obs-lib` with a `file://` repository. Flux builds the depe
 | `corp.settings` | All of the above as values for an upstream chart |
 | `obs.upstreamRelease` | The HelmRepository and HelmRelease for an upstream chart |
 | `obs.set`, `obs.append` | Set a value, or append to a list, at a path in a values dict |
+| `otel.validateCluster`, `otel.platform`, `otel.platformValues`, `otel.dropMetricsFilter`, `otel.nodeNameStatements` | Cluster type and platform settings and processor settings shared by the otel charts, in `_otel-helpers.tpl` |
+| `otel.remoteTargets`, `otel.targetAuthExtension`, `otel.targetExporterSecurity`, `otel.targetAuthEnv`, `otel.targetTLSVolumes`, `otel.targetTLSVolumeMounts` | Authentication and TLS settings of the otel victoriametrics and loki targets, in `_targets.tpl` |

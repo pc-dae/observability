@@ -1,9 +1,9 @@
 apiVersion: v2
 name: loki
 description: Grafana Loki in monolithic mode for otel collectors on Kind and AWS EKS clusters, with an optional Grafana Alloy log collector, the upstream charts are deployed by Flux HelmReleases
-version: 0.2.0
+version: 0.2.2
 appVersion: "3.7.8"
 dependencies:
   - name: obs-lib
-    version: 0.1.0
+    version: 0.1.4
     repository: file://../../lib/obs-lib

@@ -249,7 +249,8 @@ function setup_vm_otel() {
   cp "${top_level}/resources/vm-apply-otel-config.sh" "$PWD/SharedVM/vm-apply-otel-config.sh"
   chmod +x "$PWD/SharedVM/vm-apply-otel-config.sh"
 
-  helm template --debug otel-vm ${top_level}/otel/host/otel-collector \
+  helm dependency build ${top_level}/otel/host/config >/dev/null
+  helm template --debug otel-vm ${top_level}/otel/host/config \
   --set mceDnsSuffix="${MCE_DNS_SUFFIX:-}" \
   --set otelNamespace="otel-host" > "$PWD/SharedVM/config.yaml"
 

@@ -29,16 +29,56 @@ All the endpoints are on `http://vmsingle-vm.<namespace>.svc:8428`:
 | OTLP over HTTP | `/opentelemetry/v1/metrics` | `otlphttp`, with `metrics_endpoint` set to the full URL |
 | Prometheus remote write | `/api/v1/write` | `prometheusremotewrite` |
 
-The otel-gateway chart writes to the Prometheus remote write endpoint when `targets.victoriametrics` is enabled; see the [otel README](../otel/README.md). The node and cluster collectors send only Prometheus format metrics for VictoriaMetrics, i.e. kube-state-metrics, cAdvisor, kubelet, node-exporter, API server, CoreDNS, VictoriaMetrics, the VictoriaMetrics operator, Loki and the collectors' own metrics. Their labels are datapoint attributes, so they arrive with the names and labels the dashboards expect. The gateway adds a `cluster` label.
+The otel gateway and forwarder default to the dashboard-safe, restart-safe Prometheus remote write path when `targets.victoriametrics` is enabled; see the [otel README](../otel/README.md). The `prometheusremotewrite` exporter's WAL is enabled on the VM PVC, persisting unsent writes so metrics survive collector restarts during a VM outage, with no change to metric names or labels. The `endpoint` is the remote-write URL. OTLP/HTTP is an opt-in alternative (`targets.victoriametrics.protocol: otlp`): it uses `otlp_http/victoriametrics` with a PVC-backed, byte-bounded persistent queue, so it is restart-safe, but it changes metric labels through resource-attribute promotion, missing `job`/`instance`, and churning `scope.*` labels. Before using OTLP in production, complete the required VM flag work (for example, `promoteAllResourceAttributes=false`, `promoteScopeMetadata=false`, `usePromCompatibleNaming=true`, and a transform to set `job`/`instance`) and validate the dashboards on a Kind cluster first. The node and cluster collectors send only Prometheus format metrics for VictoriaMetrics, i.e. kube-state-metrics, cAdvisor, kubelet, node-exporter, API server, CoreDNS, VictoriaMetrics, the VictoriaMetrics operator, Loki and the collectors' own metrics. Their labels are datapoint attributes, so they arrive with the names and labels the dashboards expect. The gateway adds a `cluster` label.
 
 Two findings from the Kind tests explain this design:
 
 - **Resource attribute conversion is left off.** With `resource_to_telemetry_conversion` enabled, every series got extra labels such as `k8s_pod_name`, `server_address` and `url_scheme`. Without it, metrics from OpenTelemetry receivers such as kubeletstats lose their pod labels, which is why those receivers only feed New Relic.
-- **OTLP isn't used.** Sent over OTLP with `opentelemetry.usePrometheusNaming`, some counter names got a doubled suffix, e.g. `go_gc_cycles_gc_cycles_total_total`.
+- **OTLP metric names are pinned.** VMSingle explicitly sets `-opentelemetry.usePrometheusNaming=false` for the opt-in OTLP path, so metric names stay in Prometheus form and counters do not get doubled suffixes such as `go_gc_cycles_gc_cycles_total_total`. This fixes names only; label behaviour still needs the validation above.
 
 ## Storage
 
 VMSingle uses the cluster's default storage class. To choose one, e.g. on EKS, set:
+
+```yaml
+victoria-metrics-k8s-stack:
+  vmsingle:
+    spec:
+      storage:
+        storageClassName: gp3
+```
+
+## Local capacity and retention settings
+
+Use these stable wrapper values for VMSingle's normal capacity and retention settings:
+
+```yaml
+resources:
+  requests:
+    cpu: 100m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+retention:
+  period: 14d
+scaling:
+  storage: 10Gi
+```
+
+`resources` is passed to `vmsingle.spec.resources`, `retention.period` to
+`vmsingle.spec.retentionPeriod`, and `scaling.storage` to
+`vmsingle.spec.storage.resources.requests.storage` in the upstream chart values.
+`retention.period` accepts VictoriaMetrics duration strings such as `14d`, `30d`,
+or `12h`. Existing overrides of the upstream values still work: if one of these
+upstream paths is also set under `victoria-metrics-k8s-stack:`, it wins over the
+local value.
+
+VMSingle does not horizontally scale — there is no replica knob; scaling VMSingle
+means increasing `resources` (vertical) and/or storage capacity. Cluster mode
+(`vmselect`/`vminsert`/`vmstorage`) is explicitly out of scope.
+
+Other upstream settings remain available under `victoria-metrics-k8s-stack:`. For
+example, set a storage class with:
 
 ```yaml
 victoria-metrics-k8s-stack:

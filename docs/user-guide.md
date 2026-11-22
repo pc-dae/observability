@@ -30,28 +30,27 @@ sudo mv envsubst /usr/local/bin
 
 ## Development Environment
 
-This repository contains scripts and configuration files to support a number of different development environments. 
+This repository contains scripts and configuration files to support a number of different development environments.
 
-We support the deployment of the OTEL Collectors (and in future Grafana, Loki, Victoria Metrics) on Local Docker, Kind or OpenShift CRC Cluster running on your mac book.
+We support the deployment of the OTEL Collectors, Splunk, Grafana, Loki and Victoria Metrics on Local Docker, Kind or OpenShift CRC Cluster running on your MacBook as well as hosted OpenShift Clusters.
 
 Recommended deployment mechanism is to use [GitOps tooling](https://github.com/pc-dae-gitops/mac-k8s-template)
 
-The OTEL collectors on Kubernetes and VMs send logs to Splunk and Metrics to New Relic.
-
-> ToDo: Not yet implemented
-
-- Splunk output is disabled by default, need to get an Splunk enterprise deployment implemented.
-- The plan is to update the OTEL collectors to send logs and metrics to Loki and Victoria Metrics for used by Grafana too.
-- Support for AWS EKS deployment of OTEL and other observability tools.
-- A local test VM on your MacBook with OTEL collector.
+The OTEL collectors on Kubernetes and VMs send logs to Splunk and Metrics to New Relic by default. You can enable Victoria Metrics and Loki output instead or as well.
 
 ## Release Helm Charts
 
-> ToDo: Not yet implemented
-
-To create a new version of the OTEL helm charts edit the source under openshift folder then commit to a pull request branch. The workflow can be run manually but if you want it to be run on commit to PR branch label to PR with `helm-push`.
+To create a new version of the OTEL helm charts edit the source under otel folder then commit to a pull request branch. The workflow can be run manually but if you want it to be run on commit to PR branch label to PR with `helm-push`.
 
 You will need to edit the `Chart.yaml` file to increment the version otherwise the workflow will detect that the chart version is already present and skip the push.
+
+> Note: GitHub workflow not yet implemented due to no support for actions in personal organisations, will be implemented when we move this to a shared organisation.
+
+There is a bash script to push new chart versions, see script help message for details
+
+```bash
+push-chart.sh --help
+```
 
 ## OTEL Debugging
 
@@ -152,3 +151,58 @@ k8s.container.name::<regex>
 > ToDo: Not yet implemented
 
 Dashboards and  Alerts can be deployed using a workflow. To add a new dashboard, place the dashboard json in `resources/dashboards` and `resources/alerts`. Then commit to a pull request branch. The workflow can be run manually but if you want it to be run on commit to PR branch label to PR with `dashboard-apply` and/or `alert-apply`.
+
+## Application Deployment
+
+Apps are described in `local-cluster/apps/inputs/apps.yaml` in the cluster configuration repository, the ResourceSet in `local-cluster/resourcesets/apps.yaml` deploys them, see the comments in both. An app's `releases` deploy charts from its `source` repository, a `sourcePath` deploys manifests. `mac-k8s-template/local-cluster/apps/inputs/apps.yaml` has examples for the charts in this repository:
+
+| App | Namespace | Chart |
+| --- | --- | --- |
+| `otel` | `otel` | `otel/node/collector`, `otel/cluster/collector` and `otel/gateway/collector` |
+| `victoria-metrics` | `victoria-metrics` | `victoria-metrics/victoria-metrics`, with an ingress at `victoria-metrics.<dnsSuffix>` |
+| `loki` | `loki` | `loki/loki`, with an ingress at `loki.<dnsSuffix>`, Loki has no UI so `/` redirects to `/services` |
+| `grafana` | `grafana` | `grafana/grafana`, with an ingress at `grafana.<dnsSuffix>` |
+| `splunk` | `splunk` | `splunk/splunk-enterprise`, with ingresses at `splunk.<dnsSuffix>` and `splunk-hec.<dnsSuffix>` |
+| `nr-agent` | `newrelic` | `newrelic/nr-agent`, the New Relic Kubernetes agent |
+| `nr-otel` | `nr-otel` | `newrelic/nr-otel`, New Relic's Kubernetes OpenTelemetry collectors |
+
+Add them to `local-cluster/apps/inputs/apps.yaml` in the cluster configuration repository, then run `deploy-apps.sh`, which writes each app's `secrets` to Vault. The examples' `sourceSecret` is `observability-git-token`, so each app needs its own copy of the observability repository token template at `resources/secrets/apps/<app>/observability-git-token.json`; `secrets.sh` loads it into Vault.
+
+### corp environment
+
+The app releases get the same corp environment settings as the core addons, see `local-cluster/core/charts/lib/addon-lib`. The `local-cluster/templates/helm-release` HelmRelease passes `cluster-config`'s `mirrorRegistry`, `imagePullSecretName`, `proxy` and `certs` to every release as `global.corp` values. `deploy-apps.sh` creates the image pull secret and the `proxy-config` and `custom-ca` ConfigMaps in each app namespace, as `setup.sh` does for the core addons namespaces. The observability charts use the settings as described in the [obs-lib](../lib/obs-lib/README.md).
+
+Release values can use the cluster-config settings, e.g. `${dnsSuffix}`, `${clusterName}`, `${clusterType}` and `${ingressClassName}`, `nginx`, or `openshift-default` on OpenShift hosted or crc clusters, and the app's `config` settings. The otel app's `config` takes:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `otelNewRelic` | `"true"` | Send metrics and Kubernetes events to New Relic |
+| `otelSplunk` | `"true"` | Configure the Splunk exporter; logs are only sent when the gateway's `logging.enabled` is true |
+| `otelVictoriaMetrics` | `"false"` | Send Prometheus format metrics to the victoria-metrics app |
+| `otelLoki` | `"false"` | Send container logs and Kubernetes events to the loki app |
+| `otelControlPlaneComponents` | `"false"` | Scrape kube-controller-manager and kube-scheduler. Needs a Kind cluster created with the `metrics` extra, which `kind-cluster.sh` includes by default |
+
+The otel app's ExternalSecrets still reads the New Relic and Splunk secrets from Vault deployed on the target cluster when those targets are disabled, so keep them in `apps.yaml`; any value will do.
+
+Grafana's admin user and password are read from Vault at `apps/grafana/grafana-admin` by the `grafana-admin` ExternalSecret. Add them to the grafana app in `apps.yaml` and set `GRAFANA_ADMIN_PASSWORD` in your bash profile, then run `deploy-apps.sh`:
+
+```yaml
+    secrets:
+      grafana-admin:
+        admin-user: admin
+        admin-password: ${GRAFANA_ADMIN_PASSWORD}
+```
+
+Grafana doesn't keep its database, so it picks up a changed password when it restarts, e.g. `kubectl -n grafana rollout restart deployment grafana`. To see the current password:
+
+```bash
+kubectl -n grafana get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+```
+
+Grafana has VictoriaMetrics and Loki datasources. The otel app's otel-cluster collector scrapes the VictoriaMetrics and Loki metrics when `otelVictoriaMetrics` is `"true"`, for the dashboards in Grafana's VictoriaMetrics and Loki folders.
+
+The victoria-metrics, loki and grafana apps haven't been tested on crc, and may need SCC changes for their fixed user IDs.
+
+The splunk app needs `SPLUNK_ADMIN_PASSWORD` (8 characters or more) and `SPLUNK_HEC_TOKEN` (a GUID, e.g. from `uuidgen`) set in your bash profile. Use the same `SPLUNK_HEC_TOKEN` for the otel app's `splunk-hec-token`, so the otel gateway can send to it. To send logs to it, set `logging.enabled: true` and `targets.splunk.endpoint: http://splunk.splunk.svc:8088` in the otel gateway's values, e.g. `local-cluster/apps/config/otel/gateway-values.yaml` in the cluster repository. The `splunk/splunk` image is amd64 only. On Apple Silicon, add `splunk` to `KIND_EXTRAS`, after `registry`, and set `splunkImageRepository: localhost:5001/splunk` in the app config. The extra relabels the image as arm64 and pushes it to the local registry, which is kept when clusters are deleted. It runs when `kind-cluster.sh` creates the cluster, and again when the cluster already exists, but only pushes the image if the registry doesn't have it. Set `KIND_SPLUNK_TAG` if you change the chart's `image.tag`.
+
+The nr-agent and nr-otel apps send to the same New Relic account as the otel app, set their `newrelic-key` secret from the same `NEWRELIC_LICENSE_KEY`. They use the cluster name without the otel `suffix`, so their data can be compared with the otel collectors'. Deploy nr-agent in the `newrelic` namespace. On crc, their `valuesFiles` add the chart's `values-crc.yaml` with the OpenShift settings.

@@ -1,0 +1,844 @@
+{{- define "otel.host.config" -}}
+{{ $logs := default dict .Values.logs }}
+{{ $metrics := default dict .Values.metrics }}
+{{- $nr := .Values.targets.newrelic.enabled }}
+{{- $splunk := .Values.targets.splunk.enabled }}
+{{- $vm := .Values.targets.victoriametrics.enabled }}
+{{- $loki := .Values.targets.loki.enabled }}
+{{- $forward := or (eq .Values.mode "both") (eq .Values.mode "forward") }}
+{{- $direct := or (eq .Values.mode "both") (eq .Values.mode "direct") }}
+{{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  file_storage/metrics:
+    directory: {{ if (default false .Values.windows) }}'C:\Program Files\OpenTelemetry Collector\storage'{{ else }}'/var/lib/otelcol-contrib/metrics'{{ end }}
+    create_directory: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol-contrib/metrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+
+  file_storage/logs:
+    directory: {{ if (default false .Values.windows) }}'C:\Program Files\OpenTelemetry Collector\storage'{{ else }}'/var/lib/otelcol-contrib/logs'{{ end }}
+    create_directory: true
+    timeout: 1s
+    {{- if $logs.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol-contrib/logs/compaction
+        on_start: {{ default false $logs.compaction.on_start }}
+        cleanup_on_start: {{ default true $logs.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $logs.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $logs.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $logs.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $logs.compaction.check_interval }}
+    {{- end }}
+
+receivers:
+  hostmetrics:
+    collection_interval: 60s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.time:
+            enabled: false
+          system.cpu.utilization:
+            enabled: true
+
+      {{- if not (default false .Values.windows) }}
+      load:
+      {{- end }}
+      memory:
+        metrics:
+          system.memory.utilization:
+            enabled: true
+      paging:
+        metrics:
+          system.paging.utilization:
+            enabled: false
+          system.paging.faults:
+            enabled: false
+      filesystem:
+        # {{- if not (default false .Values.windows) }}
+        # include_mount_points:
+        #   match_type: strict
+        #     - /
+        # {{- end }}
+        metrics:
+          system.filesystem.utilization:
+            enabled: true
+          system.filesystem.usage:
+            enabled: true
+
+      disk:
+        # {{- if not (default false .Values.windows) }}
+        # include:
+        #   match_type: regexp
+        #   devices:
+        #     {{- range .Values.diskDevices }}
+        #     - {{ . | quote }}
+        #     {{- end }}
+        # {{- end }}
+        metrics:
+          system.disk.merged:
+            enabled: false
+          system.disk.pending_operations:
+            enabled: false
+          system.disk.weighted_io_time:
+            enabled: false
+          system.disk.io:
+            enabled: true
+          system.disk.operations:
+            enabled: true
+          system.disk.operation_time:
+            enabled: true
+          system.disk.io_time:
+            enabled: true
+
+      network:
+        {{- if not (default false .Values.windows) }}
+        include:
+          match_type: strict
+          interfaces:
+            {{- range .Values.networkInterfaces }}
+            - {{ . | quote }}
+            {{- end }}
+        {{- end }}
+        metrics:
+          system.network.connections:
+            enabled: false
+          system.network.io:
+            enabled: true
+          system.network.errors:
+            enabled: true
+
+      processes:
+        metrics:
+          system.processes.created:
+            enabled: false  # high churn, low value
+          system.processes.count:
+            enabled: true   # keep — useful for alerting
+      process:
+        # INCLUDE-ONLY: prevents race conditions with short-lived processes
+        # that exit between PID scan and stat read.
+        include:
+          match_type: regexp
+          names:
+            {{- if (default false .Values.windows) }}
+            - "^otel"
+            {{- else }}
+            - "^otelcol.*$"     # OTel collector (our own agent)
+            - "^systemd$"       # System init — PID 1 health indicator
+            - "^sshd$"          # SSH daemon (main listener, not per-session child)
+            # ── Web / Proxy (add if these workloads run on this VM group) ────
+            - "^nginx$"         # nginx
+            - "^apache2$"       # Apache (Debian/Ubuntu)
+            - "^httpd$"         # Apache (RHEL)
+            # ── Application runtimes (for VMs running app workloads) ─────────
+            - "^java$"          # JVM workloads (Spring Boot, Kafka, etc.)
+            - "^node$"          # Node.js workloads
+            - "^python.*$"      # Python workloads
+            - "^ruby$"          # Ruby workloads
+            - "^dotnet$"        # .NET workloads
+            - "^gunicorn.*$"    # Python WSGI server
+            - "^bash.*$"        # bash shells
+            - "^stress.*$"      # stress testing
+            - "^iperf.*$"       # Network stress test
+            {{- end }}
+        metrics:
+          process.cpu.utilization:
+            enabled: true
+          process.cpu.time:
+            enabled: false
+          process.memory.usage:
+            enabled: true   # useful for VM process memory visibility
+          process.memory.virtual:
+            enabled: true  # virtual memory is rarely actionable
+          process.disk.io:
+            enabled: true
+          process.disk.operations:
+            enabled: true
+          process.open_file_descriptors:
+            enabled: true
+          process.threads:
+            enabled: true
+        mute_process_name_error: true
+        mute_process_exe_error: true
+        mute_process_io_error: true
+        mute_process_user_error: true
+
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        max_recv_msg_size_mib: 64
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus/self:
+    config:
+      scrape_configs:
+        - job_name: 'otelcol-vmaas-self'
+          scrape_interval: 60s
+          metrics_path: /metrics
+          scheme: http
+          static_configs:
+            - targets: ['127.0.0.1:8888']
+              labels:
+                otelcol_component: vm_collector
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points"
+              action: keep
+
+  {{- if (default false .Values.windows) }}
+  windows_event_log/application:
+    channel: Application
+    start_at: end
+
+  windows_event_log/system:
+    channel: System
+    start_at: end
+
+  windows_event_log/security:
+    channel: Security
+    start_at: end
+  {{- else }}
+  journald:
+    directory: /var/log/journal
+    # units:
+    #   - otelcol-contrib.service
+    #   - nginx.service
+    #   - ssh.service
+  {{- end }}
+
+processors:
+
+  # nr_all pipeline
+
+  resourcedetection:
+    detectors:
+    - env
+    - system
+    override: true
+    timeout: 15s
+    system:
+      hostname_sources: ["dns", "os"]
+      resource_attributes:
+        host.id:
+          enabled: true
+        host.name:
+          enabled: true
+
+  attributes/host:
+    actions:
+      - key: host.platform
+        value: "local"
+        action: upsert
+      - key: host.role
+        value: "guest-vm"
+        action: upsert
+
+  # Self pipeline
+
+  attributes/service-name:
+    actions:
+      - key: service.name
+        action: upsert
+        value: "otel-collector"
+
+  # System Memory Utilization/usage
+
+  filter/include_only_system_memory:
+    metrics:
+      include:
+        match_type: regexp
+        metric_names:
+          - ^system\.memory\..*
+
+  filter/exclude_memory_utilization:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.memory.utilization" and attributes["state"] == "slab_unreclaimable"'
+        - 'metric.name == "system.memory.utilization" and attributes["state"] == "inactive"'
+        - 'metric.name == "system.memory.utilization" and attributes["state"] == "cached"'
+        - 'metric.name == "system.memory.utilization" and attributes["state"] == "buffered"'
+        - 'metric.name == "system.memory.utilization" and attributes["state"] == "slab_reclaimable"'
+
+  filter/exclude_unused_memory_usage_states:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.memory.usage" and attributes["state"] == "slab_unreclaimable"'
+        - 'metric.name == "system.memory.usage" and attributes["state"] == "inactive"'
+
+  filter/exclude_system_memory_used:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.memory.usage" and attributes["state"] == "used"'
+
+  filter/exclude_system_memory_free:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.memory.usage" and attributes["state"] == "free"'
+
+  transform/make_all_free:
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["state"], "free") where metric.name == "system.memory.usage"
+
+  metricstransform/sum_memory:
+    transforms:
+      - include: system.memory.usage
+        match_type: strict
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set:
+              - state
+            aggregation_type: sum
+
+  # General hostmetrics pipeline
+
+  transform/windows_memory_cached_copy:
+    error_mode: ignore
+    metric_statements:
+      - context: metric
+        statements:
+          - copy_metric(name="system.memory.usage.cached") where name == "system.memory.usage"
+
+  transform/windows_memory_cached_set:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["state"], "cached") where metric.name == "system.memory.usage.cached"
+      - context: metric
+        statements:
+          - set(name, "system.memory.usage") where name == "system.memory.usage.cached"
+          
+  transform/windows_memory_slab_reclaimable_copy:
+    error_mode: ignore
+    metric_statements:
+      - context: metric
+        statements:
+          - copy_metric(name="system.memory.usage.slab_reclaimable") where name == "system.memory.usage"
+
+  transform/windows_memory_slab_reclaimable_set:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["state"], "slab_reclaimable") where metric.name == "system.memory.usage.slab_reclaimable"
+      - context: metric
+        statements:
+          - set(name, "system.memory.usage") where name == "system.memory.usage.slab_reclaimable"
+
+  transform/windows_memory_buffered_copy:
+    error_mode: ignore
+    metric_statements:
+      - context: metric
+        statements:
+          - copy_metric(name="system.memory.usage.buffered") where name == "system.memory.usage"
+
+  transform/windows_memory_buffered_set:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["state"], "buffered") where metric.name == "system.memory.usage.buffered"
+      - context: metric
+        statements:
+          - set(name, "system.memory.usage") where name == "system.memory.usage.buffered"
+
+  transform/zero_non_used_system_memory_usage:
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(value_int, 0) where metric.name == "system.memory.usage" and attributes["state"] != "used"
+          # - set(value_double, 0.0) where metric.name == "system.memory.usage" and attributes["state"] != "used"
+
+  filter/exclude_filesystem_usage:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.filesystem.usage"'
+
+  filter/exclude_filesystem_inodes_usage:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.filesystem.inodes.usage"'
+
+  filter/exclude_cpu_utilization:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.cpu.utilization" and attributes["state"] == "interrupt"'
+        - 'metric.name == "system.cpu.utilization" and attributes["state"] == "nice"'
+        - 'metric.name == "system.cpu.utilization" and attributes["state"] == "softirq"'
+
+  filter/exclude_system_disk:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.disk.operations" and IsMatch(attributes["device"], "^loop.*") == true'
+        - 'metric.name == "system.disk.merged" and IsMatch(attributes["device"], "^loop.*") == true'
+        - 'metric.name == "system.disk.io" and IsMatch(attributes["device"], "^loop.*") == true'
+        - 'metric.name == "system.disk.io_time" and IsMatch(attributes["device"], "^loop.*") == true'
+        - 'metric.name == "system.disk.operation_time" and IsMatch(attributes["device"], "^loop.*") == true'
+
+  attributes/system_disk_mountpoint:
+    include:
+      match_type: strict
+      metric_names:
+        - system.disk.io
+        - system.disk.operations
+        - system.disk.io_time
+        - system.disk.operation_time
+    actions:
+      - key: mountpoint
+        action: upsert
+        value: /dev/mapper/vg-lv_root
+
+  filter/exclude_system_paging_usage_cached:
+    metrics:
+      datapoint:
+        - 'metric.name == "system.paging.usage" and attributes["state"] == "cached"'
+        - 'metric.name == "system.paging.operations" and attributes["type"] == "cached"'
+
+  attributes/exclude_system_paging_operations:
+    include:
+      match_type: strict
+      metric_names:
+        - system.paging.operations
+    actions:
+      - key: type
+        action: delete
+
+  # Disk usage
+
+  # Convert disk metrics from cumulative to delta BEFORE endTimestamp is stamped.
+  # New Relic's Storage UI query: system.disk.io / ((endTimestamp-timestamp)/1000)
+  # requires the metric VALUE to be the bytes/ops in the interval.
+  # For cumulativeCount metrics NR computes the delta itself by diffing consecutive
+  # datapoints with the same attribute set. Adding endTimestamp (which changes every
+  # scrape) makes every datapoint look like a brand-new series → count:0 → zeroes.
+  # Converting to delta (Sum/delta temporality) first means NR uses the value as-is,
+  # so endTimestamp is harmless and the Storage UI works correctly.
+  cumulativetodelta/disk:
+    include:
+      metrics:
+        - system.disk.io
+      match_type: strict
+
+  transform/system_disk_end_timestamp:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["endTimestamp"], Int(time_unix_nano / 1000000) + 60000) where metric.name == "system.disk.io"
+          - set(attributes["endTimestamp"], Int(time_unix_nano / 1000000) + 60000) where metric.name == "system.disk.operations"
+          - set(attributes["endTimestamp"], Int(time_unix_nano / 1000000) + 60000) where metric.name == "system.disk.io_time"
+
+  filter/exclude_network:
+    metrics:
+      datapoint:
+        - 'IsMatch(metric.name, "^system.network.*") == true and attributes["device"] == "lo"'
+
+  # logs pipeline
+
+  resource:
+    attributes:
+      - key: service.name
+        value: otel-collector
+        action: insert
+
+{{ $logs := default dict .Values.logs }}
+{{ $metrics := default dict .Values.metrics }}
+  batch/metrics:
+    timeout: {{ default "2s" $metrics.batch.timeout }}
+    send_batch_size: {{ default 100 $metrics.batch.sendBatchSize }}
+    send_batch_max_size: {{ default 200 $metrics.batch.sendBatchMaxSize }}
+
+  batch/logs:
+    timeout: {{ default "2s" $logs.batch.timeout }}
+    send_batch_size: {{ default 100 $logs.batch.sendBatchSize }}
+    send_batch_max_size: {{ default 200 $logs.batch.sendBatchMaxSize }}
+
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 15
+ 
+exporters:
+  {{- if and .Values.debug.enabled (not (default false .Values.windows)) }}
+  {{- range $name, $config := .Values.pipelines }}
+  {{- if $config.debug }}
+  file/{{ $name }}:
+    path: {{ printf "%s/%s.json" (default "/var/lib/otelcol/debug" $.Values.debug.fileExporter.path) $name | quote }}
+    rotation:
+      max_megabytes: {{ default 100 $.Values.debug.fileExporter.rotation.maxMegabytes }}
+      max_days: {{ default 1 $.Values.debug.fileExporter.rotation.maxDays }}
+      max_backups: {{ default 5 $.Values.debug.fileExporter.rotation.maxBackups }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+
+  {{- if $forward }}
+  otlp_http/forward_logs:
+    endpoint: {{ printf "https://%s-forwarder-logs.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+    tls:
+      ca_file: {{ if (default false .Values.windows) }}'C:\Program Files\OpenTelemetry Collector\ca.crt'{{ else }}'/etc/otelcol-contrib/ca.crt'{{ end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 2000 $logs.queueSize }}
+      num_consumers: {{ default 4 $logs.consumers }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "1m" $logs.maxInterval }}
+      max_elapsed_time: {{ default "10m" $logs.maxElapsed }}
+
+  otlp_http/forward_metrics:
+    endpoint: {{ printf "https://%s-forwarder-metrics.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+    tls:
+      ca_file: {{ if (default false .Values.windows) }}'C:\Program Files\OpenTelemetry Collector\ca.crt'{{ else }}'/etc/otelcol-contrib/ca.crt'{{ end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 2000 $metrics.queueSize }}
+      num_consumers: {{ default 8 $metrics.consumers }}
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "1m" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "10m" $metrics.maxElapsed }}
+  {{- end }} # end forward
+
+  {{- if $direct }}
+
+  {{- if $splunk }}
+  splunk_hec:
+    token: "${env:SPLUNK_HEC_TOKEN}"
+    {{- if (default false .Values.test.splunk_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/not-there"
+    {{- else }}
+    endpoint: "{{ default "https://splunk-hec.kuberenetes.local.internal" .Values.targets.splunk.endpoint }}/services/collector/event"
+    {{- end }}
+    tls:
+      insecure_skip_verify: true
+    source: "otel"
+    sourcetype: "otel:logs"
+    index: "{{ default "main" .Values.targets.splunk.index }}"
+    log_data_enabled: true
+    profiling_data_enabled: false
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 2000 $logs.queueSize }}
+      num_consumers: {{ default "8" $logs.consumers | int }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ default "300s" $logs.maxElapsed }}
+  {{- end }}
+
+  {{- if $nr }}
+  otlp_http/newrelic:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "3s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 2000 $metrics.queueSize }}
+      num_consumers: {{ default "8" $metrics.consumers | int }}
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- end }}
+
+  {{- if $vm }}
+  prometheusremotewrite/victoriametrics:
+    endpoint: {{ .Values.targets.victoriametrics.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    max_batch_request_parallelism: {{ default "8" $metrics.consumers | int }}
+    remote_write_queue:
+      enabled: true
+      queue_size: {{ default 2000 $metrics.queueSize }}
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- end }}
+
+  {{- if $loki }}
+  otlp_http/loki:
+    endpoint: {{ .Values.targets.loki.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "loki" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 20000 $logs.queueSize }}
+      num_consumers: {{ default "8" $logs.consumers | int }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+  {{- end }}
+
+  {{- end }} # End direct
+
+connectors:
+  forward/hostmetrics: {}
+  forward/nr_all: {}
+  forward/nr: {}
+
+service:
+  telemetry:
+    logs:
+      level: {{ default "info" .Values.logLevel | quote }}
+    metrics:
+      level: detailed 
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+
+  extensions:
+    - file_storage/logs
+    - file_storage/metrics
+    - health_check
+
+  pipelines:
+    metrics/self:
+      receivers:
+        - prometheus/self
+        - otlp
+
+      processors:
+        - memory_limiter
+        - attributes/service-name
+      exporters:
+        - forward/nr_all
+        {{- if .Values.pipelines.self.debug }}
+        - file/self
+        {{- end }}
+
+    metrics/hostmetrics:
+      receivers:
+        - hostmetrics
+      processors:
+        - memory_limiter
+      exporters: 
+        - forward/hostmetrics
+        {{- if .Values.pipelines.hostmetrics.debug }}
+        - file/hostmetrics
+        {{- end }}
+
+    metrics/hostmetrics_general:
+      receivers:
+        - forward/hostmetrics
+      processors:
+        - memory_limiter
+
+        - filter/exclude_cpu_utilization
+        - filter/exclude_memory_utilization
+
+        - filter/exclude_system_memory_free
+        - filter/exclude_unused_memory_usage_states
+        {{- if (default false .Values.windows) }}
+        - transform/windows_memory_cached_copy
+        - transform/windows_memory_cached_set
+        - transform/windows_memory_buffered_copy
+        - transform/windows_memory_buffered_set
+        - transform/windows_memory_slab_reclaimable_copy
+        - transform/windows_memory_slab_reclaimable_set
+        {{- end }}
+
+        - transform/zero_non_used_system_memory_usage
+        # - filter/exclude_filesystem_usage
+        # - filter/exclude_filesystem_inodes_usage
+
+        - filter/exclude_system_disk
+        - attributes/system_disk_mountpoint
+
+        - cumulativetodelta/disk
+        - transform/system_disk_end_timestamp
+
+        - filter/exclude_network
+
+        # - filter/exclude_system_paging_usage_cached
+        # - attributes/exclude_system_paging_operations
+
+      exporters:
+        - forward/nr_all
+        {{- if .Values.pipelines.hostmetrics_general.debug }}
+        - file/hostmetrics_general
+        {{- end }}
+
+    metrics/hostmetrics_free_memory:
+      receivers:
+        - forward/hostmetrics
+      processors:
+        - memory_limiter
+        - filter/include_only_system_memory
+        - filter/exclude_unused_memory_usage_states
+        - filter/exclude_system_memory_used
+        - transform/make_all_free
+        - metricstransform/sum_memory
+      exporters:
+        - forward/nr_all
+        {{- if .Values.pipelines.hostmetrics_free_memory.debug }}
+        - file/hostmetrics_free_memory
+        {{- end }}
+
+    {{- if $nr }}
+    
+    metrics/nr_all:
+      receivers:
+        - forward/nr_all
+      processors:
+        - memory_limiter
+        - resourcedetection
+        - attributes/host
+      exporters: 
+        - forward/nr
+        {{- if .Values.pipelines.nr_all.debug }}
+        - file/nr_all
+        {{- end }}
+
+    metrics/nr:
+      receivers:
+        - forward/nr
+      processors:
+        - memory_limiter
+        - batch/metrics
+      exporters:
+        {{- if $forward }}
+        - otlp_http/forward_metrics
+        {{- end }}
+        {{- if $direct }}
+        - otlp_http/newrelic
+        {{- end }}
+        {{- if .Values.pipelines.nr.debug }}
+        - file/nr
+        {{- end }}
+    {{- end }}
+
+    {{- if (default false .Values.windows) }}
+    logs/application:
+      receivers:
+        - windows_event_log/application
+      processors:
+        - memory_limiter
+        - resourcedetection
+        - resource
+        - batch/logs
+      exporters:
+        {{- if $forward }}
+        - otlp_http/forward_logs
+        {{- end }}
+        {{- if $direct }}
+        {{- if $splunk }}
+        - splunk_hec
+        {{- end }}
+        {{- if $loki }}
+        - otlp_http/loki
+        {{- end }}
+        {{- end }}
+
+    logs/system:
+      receivers:
+        - windows_event_log/system
+      processors:
+        - memory_limiter
+        - resourcedetection
+        - resource
+        - batch/logs
+      exporters:
+        {{- if $forward }}
+        - otlp_http/forward_logs
+        {{- end }}
+        {{- if $direct }}
+        {{- if $splunk }}
+        - splunk_hec
+        {{- end }}
+        {{- if $loki }}
+        - otlp_http/loki
+        {{- end }}
+        {{- end }}
+
+    logs/security:
+      receivers:
+        - windows_event_log/security
+      processors:
+        - memory_limiter
+        - resourcedetection
+        - resource
+        - batch/logs
+      exporters:
+        {{- if $forward }}
+        - otlp_http/forward_logs
+        {{- end }}
+        {{- if $direct }}
+        {{- if $splunk }}
+        - splunk_hec
+        {{- end }}
+        {{- if $loki }}
+        - otlp_http/loki
+        {{- end }}
+        {{- end }}
+    {{- else }}
+    logs:
+      receivers:
+        - journald
+      processors:
+        - memory_limiter
+        - resourcedetection
+        - resource
+        - attributes/host
+        - batch/logs
+      exporters:
+        {{- if $forward }}
+        - otlp_http/forward_logs
+        {{- end }}
+        {{- if $direct }}
+        {{- if $splunk }}
+        - splunk_hec
+        {{- end }}
+        {{- if $loki }}
+        - otlp_http/loki
+        {{- end }}
+        {{- end }}
+        {{- if .Values.pipelines.logs.debug }}
+        - file/logs
+        {{- end }}
+    {{- end }}
+{{- end }}

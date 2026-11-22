@@ -2,15 +2,15 @@
 
 # Measure a node, its processes and a pod on it, run in the host-debug pod, see debug-pod.sh, by run-tests.py
 # --validate-host: kubectl exec -i -n host-debug host-debug -- bash -s -- <args> < collect.sh
-# Usage: collect.sh <pod> <container> <namespace> <network interface> <mount point> <pid>...
+# Usage: collect.sh <pod> <container> <namespace> <network interface> <mount point> <disk device> <pid>...
 # Prints one JSON object of values, the keys are used by host/<page>.json. Rates are measured over SAMPLE_SECONDS,
 # default 30. The host's /proc is the pod's, as it has the host's PID namespace, and the host's root is at /host
 
 set -euo pipefail
 
-export POD="${1:?usage: collect.sh <pod> <container> <namespace> <net_if> <mount_point> <pid>...}"
-export CONTAINER="${2:?}" NAMESPACE="${3:?}" NET_IF="${4:?}" MOUNT_POINT="${5:?}"
-shift 5
+export POD="${1:?usage: collect.sh <pod> <container> <namespace> <net_if> <mount_point> <disk_device> <pid>...}"
+export CONTAINER="${2:?}" NAMESPACE="${3:?}" NET_IF="${4:?}" MOUNT_POINT="${5:?}" DISK_DEVICE="${6-}"
+shift 6
 export PIDS="$*"
 export SAMPLE_SECONDS="${SAMPLE_SECONDS:-30}"
 
@@ -46,10 +46,14 @@ def cpu_times():
 
 
 def diskstats():
+    disk_device = os.environ.get('DISK_DEVICE', '')
+    disk_re = re.compile(disk_device) if disk_device else None
     out = {}
     for line in read(f'{PROC}/diskstats').splitlines():
         f = line.split()
         if f[2].startswith(('loop', 'ram')):
+            continue
+        if disk_re and not disk_re.search(f[2]):
             continue
         # reads completed, sectors read, writes completed, sectors written, ms doing I/O
         out[f[2]] = {'read_ops': int(f[3]), 'read_bytes': int(f[5]) * 512, 'write_ops': int(f[7]),
@@ -121,7 +125,7 @@ fs_used, fs_avail, fs_reserved = (st.f_blocks - st.f_bfree) * st.f_frsize, st.f_
 facts.update({'fs.total_bytes': st.f_blocks * st.f_frsize, 'fs.used_bytes': fs_used, 'fs.free_bytes': fs_avail,
               'fs.reserved_bytes': fs_reserved, 'fs.utilization_percent': fs_used / (fs_used + fs_avail) * 100})
 
-# Disks, all the devices and partitions, as hostmetrics sums them
+# Disks, the devices matching --disk-device (or all when empty), as hostmetrics sums the configured devices
 for key in ('read_ops', 'write_ops', 'read_bytes', 'write_bytes'):
     facts[f'disk.{key}_per_s'] = sum(disk1[n][key] - disk0[n][key] for n in disk1 if n in disk0) / elapsed
     facts[f'disk.{key}_total'] = sum(disk1[n][key] for n in disk1)

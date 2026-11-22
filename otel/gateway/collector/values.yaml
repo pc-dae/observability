@@ -1,0 +1,396 @@
+mode: direct
+mceDnsSuffix: ""
+imageVersion: 0.162.0
+replicas: 2
+clusterType: osc # crc for OpenShift Local, osc for OpenShift, eks for AWS EKS, k8s for any other Kubernetes cluster
+clusterRole: hst # hst hosted, acm ACM hub, mvm management cluster for VMs, mks management cluster for hosted Kubernetes clusters
+logLevel: info
+otelNamespace: otel # Our test clusters use otel-test namespace
+
+# Destinations for telemetry, the gateway exports to them, the node and cluster collectors only send data needed by enabled targets.
+# VictoriaMetrics and Loki are deployed by the victoria-metrics and loki charts in this repository.
+targets:
+  newrelic:
+    enabled: true
+    endpoint: https://otlp.eu01.nr-data.net
+  splunk:
+    enabled: true # Splunk exporter, logs are only sent to it when logging.enabled is also true
+    endpoint: https://splunk-hec.kuberenetes.local.internal
+    index: main
+  # The VictoriaMetrics and Loki endpoints default to the services on this cluster, set them to the URLs of the
+  # services on the other cluster when they are deployed there.
+  # auth and tls are optional, for endpoints on another cluster. The secrets and ConfigMaps must exist in otelNamespace.
+  #   auth.type: none, basic (secret keys username and password) or bearer (secret key token), read from auth.secretName
+  #   tls.caConfigMap: ConfigMap with key ca.crt holding the CA of the endpoint. Defaults to the custom-ca ConfigMap
+  #     when customCA.enabled is true and the endpoint uses https, otherwise the image's public roots
+  #   tls.caKey: the caConfigMap's key holding the CA, if it isn't ca.crt, e.g. CA.cer in the local-ca ConfigMap
+  #   tls.clientCertSecret: kubernetes.io/tls secret (keys tls.crt and tls.key) for mutual TLS
+  #   tls.serverName: overrides the server name used to verify the endpoint's certificate
+  #   tls.insecureSkipVerify: true to skip verifying the endpoint's certificate, for testing only
+  victoriametrics:
+    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using `protocol` below
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write # Used only when protocol is prometheusremotewrite
+    # VM export protocol: prometheusremotewrite (default) | otlp
+    # prometheusremotewrite with its WAL is the dashboard-safe, restart-safe default; endpoint is the remote-write URL.
+    # Opt in to otlp to use the otlp_http/victoriametrics exporter with a PVC-backed, byte-bounded persistent queue
+    # sending to otlpEndpoint.
+    # CAVEAT: OTLP is not dashboard-ready. -opentelemetry.usePrometheusNaming=false fixes metric names, but VM
+    # still promotes resource attributes to labels, omits job/instance, and adds scope.* labels that churn on
+    # collector image bumps. Before production, validate/adjust promoteAllResourceAttributes=false,
+    # promoteScopeMetadata=false, usePromCompatibleNaming=true, and a transform to set job/instance; test
+    # dashboards on a Kind cluster first.
+    protocol: prometheusremotewrite # prometheusremotewrite | otlp
+    otlpEndpoint: http://vmsingle-vm.victoria-metrics.svc:8428/opentelemetry/v1/metrics
+    # Write-ahead log for the prometheusremotewrite VM exporter: persists unsent writes to the VM PVC
+    # so VM metrics survive collector restarts during a VM outage (dashboard-safe; no OTLP label changes).
+    wal:
+      enabled: true
+      directory: /var/lib/otelcol/victoriametrics/wal
+      bufferSize: 300 # elements read from the WAL before truncating
+      truncateFrequency: "1m"
+    auth:
+      type: none
+      secretName: victoriametrics-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  loki:
+    enabled: false # Container logs and Kubernetes events, sent using OTLP
+    endpoint: http://loki.loki.svc:3100/otlp
+    auth:
+      type: none
+      secretName: loki-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+
+# Platform specific settings, openshift is used for crc and osc clusters, kubernetes for eks and k8s clusters.
+platforms:
+  openshift:
+    podSecurityContext: {} # The SCC assigns the user and group
+  kubernetes:
+    podSecurityContext: # Needed for runAsNonRoot, the busybox init container image runs as root by default
+      runAsUser: 10001
+      runAsGroup: 10001
+      fsGroup: 10001
+# Added to node and host names, so the data sent by these collectors can be told apart from that sent by other
+# collectors on the cluster, e.g. the New Relic agent, to compare them. Use the same value in otel-node.
+hostSuffix: ""
+configVersion: v0.0.0 # Used to track configuration changes, defaults to this to prevent errors if not set.
+auditLogging: true # Set to true on management clusters or CRC to process auditlogs 
+selfScrapeInterval: 60s
+storage: # Not currently used, uses default storage class
+  storageClassName: ""
+
+draining:
+  terminationGracePeriodSeconds: 120
+  preStop:
+    timeoutSeconds: 90
+    pollIntervalSeconds: 5
+
+startupProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  successThreshold: 1
+  failureThreshold: 3
+
+# Collector resources are computed by obs-lib's otel.collectorResources helper.
+# Set individual resources.requests/limits fields here or with --set to override computed values.
+
+auditLogs:
+  # Set to false to completely drop all audit logs from ingestion.
+  enabled: true
+
+  # Available OTLP attribute paths for CLF audit events:
+  #   attributes["k8s.audit.event.request.verb"]        — verb (get/update/watch/list...)
+  #   attributes["k8s.audit.event.object_ref.resource"] — resource name
+  #   attributes["k8s.audit.event.object_ref.namespace"]— object namespace
+  #   attributes["k8s.user.username"]                   — requesting user
+  #   attributes["k8s.user.groups"]                     — user groups (string)
+  # ── Drop predicates ───────────────────────────────────────────────────────────
+  # FORMAT: Full boolean OTTL expressions using structured OTLP attributes.
+  # These are set by the CLF audit log receiver — no ParseJSON needed.
+  #
+  # NOTE: These rules are logically identical to the collector dropPredicates but
+  # use OTLP attribute paths instead of ParseJSON(body). Both files must be kept
+  # in sync. See openshift/collector/otel-collector/values.yaml for the collector
+  # equivalent.
+  #
+  # Available OTLP attribute paths for CLF audit events:
+  #   attributes["k8s.audit.event.request.verb"]        — verb (get/update/watch/list...)
+  #   attributes["k8s.audit.event.object_ref.resource"] — resource name
+  #   attributes["objectRef.namespace"]                 — object namespace
+  #   attributes["k8s.user.username"]                   — requesting user
+  #   attributes["k8s.user.groups"]                     — user groups (string)
+  dropPredicates:
+
+    # ── any verb ───────────────────────────────────────────────────────────────
+    # Noise resources regardless of verb — RBAC self-checks, token validation
+    - 'IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(leases|selfsubjectrulesreviews|selfsubjectaccessreviews|subjectaccessreviews|tokenreviews)$")'
+    # clusterclaims by system only — ACM hub registration heartbeat
+    - 'attributes["k8s.audit.event.object_ref.resource"] == "clusterclaims" and IsMatch(attributes["k8s.user.username"], "^system:")'
+
+    # ── get (any user) ─────────────────────────────────────────────────────────
+    # System operator read polling — ACM, OLM, RBAC, monitoring, OPA
+    - 'attributes["k8s.audit.event.request.verb"] == "get" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(configurationpolicies|clusterclaims|klusterlets|machineconfignodes|olmconfigs|serviceaccounts|customresourcedefinitions|infrastructures|clusterrolebindings|rolebindings|roles|persistentvolumes|servicemonitors|prometheusrules|validatingadmissionpolicybindings|validatingadmissionpolicies|mutatingwebhookconfigurations|oauthclients|kubedeschedulers)$")'
+    # system: get — ACM/MCE reconciliation + namespace discovery + token validation
+    - 'IsMatch(attributes["k8s.user.username"], "^system:") and attributes["k8s.audit.event.request.verb"] == "get" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(clusterroles|deployments|apiservices|managedclusters|apiservers|namespaces)$")'
+    # system:apiserver or system:SA get oauthaccesstokens — token validation
+    - 'IsMatch(attributes["k8s.user.username"], "^(system:apiserver|system:serviceaccount:)") and attributes["k8s.audit.event.request.verb"] == "get" and attributes["k8s.audit.event.object_ref.resource"] == "oauthaccesstokens"'
+    # system:SA get — SCC validation + route state polling
+    - 'IsMatch(attributes["k8s.user.username"], "^system:serviceaccount:") and attributes["k8s.audit.event.request.verb"] == "get" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(securitycontextconstraints|routes)$")'
+
+    # ── list ───────────────────────────────────────────────────────────────────
+    # Bulk controller polling — ACM, OLM webhook, cluster set management
+    - 'attributes["k8s.audit.event.request.verb"] == "list" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(configurationpolicies|certificatepolicies|operatorpolicies|validatingwebhookconfigurations|mutatingwebhookconfigurations|managedclustersets|managedclusters)$") and IsMatch(attributes["k8s.user.username"], "^system:")'
+    # system: list nodes — kubelet peer discovery
+    - 'attributes["k8s.audit.event.request.verb"] == "list" and attributes["k8s.audit.event.object_ref.resource"] == "nodes" and IsMatch(attributes["k8s.user.username"], "^system:")'
+
+    # ── watch ──────────────────────────────────────────────────────────────────
+    # Informer cache maintenance — bare-metal, network, SA token rotation
+    - 'attributes["k8s.audit.event.request.verb"] == "watch" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(metal3remediations|metal3remediationtemplates|endpoints|serviceaccounts)$")'
+    # system: watch secrets — SA token rotation controllers
+    - 'IsMatch(attributes["k8s.user.username"], "^system:") and attributes["k8s.audit.event.request.verb"] == "watch" and attributes["k8s.audit.event.object_ref.resource"] == "secrets"'
+
+    # ── update ─────────────────────────────────────────────────────────────────
+    # Controller reconciliation writes — ACM policy, SA, vault, CLF, CNV
+    - 'attributes["k8s.audit.event.request.verb"] == "update" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(serviceaccounts|vaultstaticsecrets|policies|configurationpolicies)$")'
+    # gatekeeper OPA status writes — scoped to gatekeeper SA only
+    - 'attributes["k8s.audit.event.request.verb"] == "update" and attributes["k8s.audit.event.object_ref.resource"] == "constraintpodstatuses" and IsMatch(attributes["k8s.user.username"], "^system:serviceaccount:openshift-gatekeeper-system")'
+    # system:SA update — operator workload + RBAC + CLF monitoring reconciliation
+    - 'IsMatch(attributes["k8s.user.username"], "^system:serviceaccount:") and attributes["k8s.audit.event.request.verb"] == "update" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(daemonsets|deployments|roles|services|servicemonitors)$")'
+
+    # ── patch ──────────────────────────────────────────────────────────────────
+    # system:SA patch — infra + CLF self-reconciliation (human patches kept)
+    - 'IsMatch(attributes["k8s.user.username"], "^system:serviceaccount:") and attributes["k8s.audit.event.request.verb"] == "patch" and IsMatch(attributes["k8s.audit.event.object_ref.resource"], "^(hostedcontrolplanes|services|clusterlogforwarders)$")'
+    # patch K8s Event objects — controller metadata writes, not security events
+    - 'attributes["k8s.audit.event.request.verb"] == "patch" and attributes["k8s.audit.event.object_ref.resource"] == "events"'
+
+    # ── delete ─────────────────────────────────────────────────────────────────
+    # CLF operator delete/recreate deployment lifecycle — scoped to one SA
+    - 'attributes["k8s.user.username"] == "system:serviceaccount:openshift-logging:cluster-logging-operator" and attributes["k8s.audit.event.request.verb"] == "delete" and attributes["k8s.audit.event.object_ref.resource"] == "deployments"'
+
+    # ── create ─────────────────────────────────────────────────────────────────
+    # ACM hub heartbeat status + policy controller K8s Event writes
+    - 'attributes["k8s.audit.event.request.verb"] == "create" and attributes["k8s.audit.event.object_ref.resource"] == "clusterstatuses"'
+    - 'IsMatch(attributes["k8s.user.username"], "^system:serviceaccount:") and attributes["k8s.audit.event.request.verb"] == "create" and attributes["k8s.audit.event.object_ref.resource"] == "events"'
+
+
+  # ── Keep predicates ───────────────────────────────────────────────────────────
+  # OTTL predicates — events matching ANY of these are NEVER dropped,
+  # even if they also match a dropPredicate above.
+  # Use to protect human users, specific accounts, or critical operations.
+  #
+  # BEFORE POPULATING: confirm which OTLP attribute names the CLF sets for
+  # verb and resource on your clusters (k8s.audit.event.request.verb vs verb).
+  # Use the same format confirmed working for dropPredicates on your clusters.
+  # k8s.user.username is confirmed safe to use on all clusters.
+  #
+  # Example once attribute names are confirmed:
+  #   - '<verb_attr> != "get" and IsMatch(<resource_attr>, "^secrets$")'
+  keepPredicates:
+    # Protect all non-system (human) user activity from being dropped.
+    # Even if a human triggers a normally-dropped operation (e.g. get clusterrolebindings),
+    # their event is always retained in Splunk for security visibility.
+    - 'not IsMatch(attributes["k8s.user.username"], "^system:")'
+
+# ── Log body drop-list ────────────────────────────────────────────────────────
+# Applied to CLF-sourced logs (otel:logs pipeline) before forwarding to Splunk.
+# FORMAT: Each entry is a bare REGEX string matched against the raw log body text.
+#   - The template wraps each entry automatically as: IsMatch(body, "<entry>")
+#   - Do NOT add full OTTL expressions here — the template does not eval them as OTTL.
+#   - Anchors (^ $), alternation (|), and standard RE2 syntax are supported.
+# Example:
+#   - '^my-noisy-log-prefix'
+drop_logs:
+  # OVN/OVS controller noise — connection resets and flow table churn
+  # JSON-format health check responses — e.g. virt-api healthz polling every 10s
+  # {"method":"GET","url":"/apis/.../healthz","statusCode":200,...}
+  # Distinct from CLF-format health checks (GET /path 200) already covered below.
+  - '"url":"[^"]*/(healthz|readyz|livez|health|ping|ready)[^"]*".*"statusCode":200|"statusCode":200.*"url":"[^"]*/(healthz|readyz|livez|health|ping|ready)[^"]*"'
+  - 'resetting condition:'
+  - '^[+]+'
+  - 'ofproto_dpif_xlate.*over 4096 resubmit actions on bridge|^resubmit\\(,[0-9]+\\)$'
+  - '\\tinfo\\tcontroller\\t.*audit_id'
+  # TLS config reload info logs — not operationally useful
+  - 'level=info msg=\"Loading TLS configuration from secret'
+  # gRPC call start/finish logs from internal services (high volume, low signal)
+  - 'level=info\s*msg=\"(started call|finished call)\"\s*:authority=\"[[]'
+  - 'level=info\s*msg=\"(started call|finished call)\" grpc\\.service=grpc\\.health\\.v1\\.Health'
+  # Spurious warning from logging operator when namespace is unset
+  - 'level=warning msg=\"Failed to get logging configuration\" err=\"an empty namespace may not be set'
+  # CSI driver capability/probe call logs — routine, no security value
+  - '/csi\\.v1\\.(Node/NodeGetCapabilities|Identity/Probe) (called|returned)'
+  # Go source file paths leaking into log bodies (build artefact noise)
+  - '^(/cachi2/output/deps/gomod/|/go/src/).*\\.go:[0-9]+'
+  # controller-runtime internal controller logs — framework noise
+  - '^sigs\\.k8s\\.io/controller-runtime/pkg/internal/controller\\.'
+  # OCM governance policy framework addon controller logs
+  - '^open-cluster-management\\.io/governance-policy-framework-addon/controllers/'
+  # OPA/Gatekeeper controller-runtime function traces (openshift-gatekeeper-system/manager)
+  - '^github\\.com/open-policy-agent/gatekeeper'
+  # Gatekeeper readiness-tracker debug lines — internal startup/sync state polling
+  - '\tdebug\treadiness-tracker\t'
+  # netobserv-operator stack traces using /opt/app-root/ paths
+  # (not covered by existing /go/src/ pattern which targets other operators)
+  - '^/opt/app-root/(vendor|internal)/.*\\.go:[0-9]+'
+  # netobserv-operator internal controller function traces
+  - '^github\\.com/netobserv/'
+  # KubeVirt virt-operator heartbeat messages — repeated every minute, no operational value
+  # "All KubeVirt components ready", "All KubeVirt resources created", "Handling KubeVirt resource"
+  - '\{\"component\":\"virt-operator\".*\"msg\":\"(All KubeVirt|Handling KubeVirt|Handling deployment|Kept old CA|validatingAdmission)'
+  # haproxy-monitor debug LB polling logs — repeated every 6 seconds at debug level
+  # "Config for LB configuration retrieved" and "For node X selected peer address"
+  # Errors still visible — only debug-level polling dropped
+  - 'level=debug msg=\"(Config for LB configuration retrieved|For node .* selected peer address)'
+  # OLM catalog-operator namespace polling — logs "No subscriptions" for every namespace
+  # on every reconcile cycle. Expected healthy state, zero operational value.
+  - 'No subscriptions were found in namespace '
+  # keepalived gratuitous ARP — VRRP heartbeat every 5 seconds, zero incident value
+  - 'Sending gratuitous ARP on '
+  # node-ca image registry cert distribution logging — repeated cert CA update notices
+  - 'image-registry\.openshift-image-registry\.svc'
+
+logging: # Log exporter setting
+  enabled: true
+
+# Persistent queue stores are sized as max(storage.size, 1.25 × enabled queue budgets), rounded up to Gi.
+# Logs, metrics, VictoriaMetrics, and Loki have separate PVC-backed stores.
+logs: # Log exporter setting
+  queueSizeBytes: 67108864 # 64Mi shared default; per-exporter overrides may be set below this block.
+  consumers: 8
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 2000
+    sendBatchMaxSize: 5000
+    timeout: 2s
+  timeout: 30s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+metrics: # Metrics exporter settings
+  queueSizeBytes: 134217728 # 128Mi shared default; per-exporter overrides may be set below this block.
+  queueSize: 20000 # In-memory prometheusremotewrite queue; it does not support persistent sending queues in v0.162.0.
+  consumers: 8
+  storage:
+    size: 5Gi
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  batch:
+    sendBatchSize: 1000
+    sendBatchMaxSize: 2000
+    timeout: 1s
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+
+victoriametrics: # Dedicated persistent queue store settings
+  queueSizeBytes: 134217728 # 128Mi
+  storage:
+    size: 5Gi
+
+loki: # Dedicated persistent queue store settings
+  queueSizeBytes: 67108864 # 64Mi
+  storage:
+    size: 5Gi
+
+pipelines:
+  nodes:
+    debug: false
+  self:
+    debug: false
+  nr_all:
+    debug: false
+  nr:
+    debug: false
+  clf_logs:
+    debug: false
+  clf_audit_logs:
+    debug: false
+  node_logs:
+    debug: false
+  cluster_logs:
+    debug: false
+  controlplane_logs:
+    debug: false
+  splunk:
+    debug: false
+  k8s_events_newrelic:
+    debug: false
+  victoriametrics:
+    debug: false
+  loki:
+    debug: false
+  loki_events:
+    debug: false
+
+# Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for
+# outbound TLS exporters. Only needed where endpoints are signed by a private CA
+# or TLS is intercepted (e.g. a corporate proxy); otherwise the image's public
+# roots are used. The custom-ca ConfigMap must exist in the namespace when enabled.
+customCA:
+  enabled: false
+  # Name of the ConfigMap (key ca-bundle.crt) mounted as the CA bundle for outbound
+  # TLS exporters when customCA.enabled is true. Defaults to custom-ca for back-compat.
+  configMapName: custom-ca
+
+debug:
+  enabled: false
+  storage:
+    size: 5Gi
+  fileExporter:
+    path: /var/lib/otelcol/debug
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 2
+
+test:
+  receive_fail: false
+  splunk_fail: false
+  newrelic_fail: false
+
+# Corporate environment settings, shared with any subcharts. pc-dae-gitops clusters set them from the cluster-config
+# ConfigMap, see lib/obs-lib and README.md
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false # true to use the proxy-config ConfigMap's HTTP_PROXY, HTTPS_PROXY and NO_PROXY for outbound connections
+    certs: false # true to trust the custom-ca ConfigMap's ca-bundle.crt for outbound connections

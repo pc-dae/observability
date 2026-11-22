@@ -1,0 +1,121 @@
+imageVersion: 0.153.0
+logLevel: info
+otelNamespace: otel # Namespace of forwarder
+mode: forward # forward to the otel forwarder, direct to the targets, or both
+
+mceDnsSuffix: "kubernetes.local.internal" # Forwarder route suffix
+windows: false
+# Default network and disk devices to monitor
+networkInterfaces:
+  - eth0
+diskDevices:
+  - ^/dev/dm-[0-9]+$
+
+logs:
+  queueSize: 2000
+  consumers: 8
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  timeout: 30s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+  batch:
+    sendBatchSize: 1000
+    sendBatchMaxSize: 2000
+
+
+metrics:
+  queueSize: 2000
+  consumers: 8
+  initialInterval: 5s
+  maxInterval: 30s
+  maxElapsed: 1h
+  timeout: 3s
+  compaction:
+    enabled: true
+    on_start: false
+    cleanup_on_start: true
+    on_rebound: true
+    rebound_needed_threshold_mib: 100
+    rebound_trigger_threshold_mib: 10
+    check_interval: 5s
+  batch:
+    sendBatchSize: 2000
+    sendBatchMaxSize: 5000
+    timeout: 1s
+
+pipelines:
+  hostmetrics:
+    debug: false
+  self:
+    debug: false
+  hostmetrics_general:
+    debug: false
+  hostmetrics_free_memory:
+    debug: false
+  nr_all:
+    debug: false
+  nr:
+    debug: false
+  logs:
+    debug: false
+
+debug:
+  enabled: false
+  storage:
+    size: 5Gi
+  fileExporter:
+    path: /var/lib/otelcol/debug
+    rotation:
+      max_megabytes: 100
+      max_days: 7
+      max_backups: 2
+
+# Destinations used in mode direct or both. In mode forward the forwarder sends to its own targets.
+targets:
+  newrelic:
+    enabled: true
+    endpoint: https://otlp.nr-data.net
+  splunk:
+    enabled: true
+    endpoint: https://splunk-hec-tpc.global.dae.org
+    index: 151_tksocp_test
+  # auth and tls are optional, see the otel-gateway chart's values.
+  victoriametrics:
+    enabled: false
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write
+    auth:
+      type: none
+      secretName: victoriametrics-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  loki:
+    enabled: false
+    endpoint: http://loki.loki.svc:3100/otlp
+    auth:
+      type: none
+      secretName: loki-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+
+customCA:
+  enabled: false
+
+test:
+  splunk_fail: false
+  newrelic_fail: false

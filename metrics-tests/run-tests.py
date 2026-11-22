@@ -149,7 +149,7 @@ def host_values(args, values):
     script = open(os.path.join(HERE, 'host', 'collect.sh')).read()
     pids = [str(values[p + 'process_pid']) for p in ('', 'read_', 'write_', 'fd_', 'threads_')]
     cmd = ['kubectl', 'exec', '-i', '-n', args.debug_namespace, args.debug_pod, '--', 'bash', '-s', '--',
-           args.pod, args.container, args.namespace, args.net_if, args.mount_point] + pids
+           args.pod, args.container, args.namespace, args.net_if, args.mount_point, args.disk_device] + pids
     out = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=180)
     if out.returncode != 0:
         raise RuntimeError(f'collect.sh failed: {out.stderr.strip()[-500:]}')
@@ -213,6 +213,8 @@ def main():
     p.add_argument('--container', default=env('CONTAINER_NAME', 'otc-container'))
     p.add_argument('--net-if', default=env('NET_IF', 'ens5'))
     p.add_argument('--mount-point', default=env('MOUNT_POINT', '/'))
+    p.add_argument('--disk-device', default=env('DISK_DEVICE', ''),
+                   help='regexp of disk devices to sum for the host counter comparison, matching the collector diskDevices, e.g. vda$; all devices when empty')
     p.add_argument('--disk-mount-point', default=env('DISK_MOUNT_POINT', '/sysroot'),
                    help='system.disk.io\'s mountpoint in New Relic, set by otel-node')
     p.add_argument('--process-pid', default=env('PROCESS_PID'),
@@ -337,10 +339,14 @@ def main():
                     # The host's counter total against VictoriaMetrics' raw counter, at the time the host was measured
                     ref, what = None, 'VM counter'
                     if use_vm:
-                        sel = vm_substitute(spec['vm_counter'], vm_values)
-                        r = metricsql(f'sum(last_over_time({sel}[2m]) + rate({sel}[5m]) * ({facts["time"]:.3f} - tlast_over_time({sel}[2m])))',
-                                      args.vm_url, facts['time'], context)
-                        ref = r[0][1] if r else None
+                        try:
+                            sel = vm_substitute(spec['vm_counter'], vm_values)
+                            r = metricsql(f'sum(last_over_time({sel}[2m]) + rate({sel}[5m]) * ({facts["time"]:.3f} - tlast_over_time({sel}[2m])))',
+                                          args.vm_url, facts['time'], context)
+                            ref = r[0][1] if r else None
+                        except Exception as e:
+                            ok = False
+                            line.append(f'VM counter ERROR {e}')
                 if hv is None or not numeric(ref):
                     line.append(f'host {hv!r}' + (' (needs VictoriaMetrics)' if spec.get('vm_counter') and not use_vm else ''))
                 else:

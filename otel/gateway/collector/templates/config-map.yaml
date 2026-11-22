@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-collector
+  namespace: {{ .Values.otelNamespace }}
+  labels:
+    app: gateway-collector
+data:
+  collector.yaml: |
+    {{- include "otel.gateway.config" . | nindent 4 -}}

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: host-config
+version: 0.2.3
+dependencies:
+  - name: obs-lib
+    version: 0.1.4
+    repository: file://../../../lib/obs-lib

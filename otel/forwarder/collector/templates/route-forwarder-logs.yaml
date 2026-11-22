@@ -1,0 +1,19 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: forwarder-logs
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    haproxy.router.openshift.io/balance: roundrobin
+    haproxy.router.openshift.io/disable_cookies: "true"
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  host: {{ printf "%s-forwarder-logs.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+  path: /
+  to:
+    kind: Service
+    name: forwarder-collector
+  port:
+    targetPort: 4319
+  tls:
+    termination: edge
