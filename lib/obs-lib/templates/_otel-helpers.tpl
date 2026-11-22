@@ -20,6 +20,52 @@ Fails rendering if clusterType or clusterRole is not one of these.
 {{- end }}
 
 {{/*
+Convert a Kubernetes memory quantity to bytes for comparing resource requests and limits.
+*/}}
+{{- define "otel.memoryBytes" -}}
+{{- $value := toString . -}}
+{{- if not (regexMatch `^[0-9]+(\.[0-9]+)?([EPTGMK]i?|k|m)?$` $value) -}}
+{{- fail (printf "memory quantity %q must use a plain, decimal-SI, or binary-SI value" $value) -}}
+{{- end -}}
+{{- $suffix := regexFind `([EPTGMK]i?|k|m)$` $value -}}
+{{- $number := trimSuffix $suffix $value | float64 -}}
+{{- $factors := dict "" 1.0 "m" 0.001 "k" 1000.0 "K" 1000.0 "M" 1000000.0 "G" 1000000000.0 "T" 1000000000000.0 "P" 1000000000000000.0 "E" 1000000000000000000.0 "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "Pi" 1125899906842624.0 "Ei" 1152921504606846976.0 -}}
+{{- mulf $number (index $factors $suffix) -}}
+{{- end }}
+
+{{/*
+Collector CPU and memory resources computed from enabled queue budgets. The caller supplies byte values,
+CPU defaults, and an optional partial resources override. Returns YAML for use with fromYaml/toYaml.
+*/}}
+{{- define "otel.collectorResources" -}}
+{{- $queueBytes := int .Q -}}
+{{- $prwBytes := int .prwBytes -}}
+{{- $reqFloorBytes := int .reqFloorBytes -}}
+{{- $limitFloorBytes := int .limitFloorBytes -}}
+{{- $chunkBytes := 268435456 -}}
+{{- $miBytes := 1048576 -}}
+{{- $memLimitRawBytes := max $limitFloorBytes (add $chunkBytes (mul $queueBytes 2) $prwBytes) -}}
+{{- $memLimitBytes := mul (int (div (add $memLimitRawBytes (sub $chunkBytes 1)) $chunkBytes)) $chunkBytes -}}
+{{- $memRequestMi := int (div $reqFloorBytes $miBytes) -}}
+{{- $cpuRequestMillicores := int .cpuRequestMillicores -}}
+{{- $cpuRequest := printf "%dm" $cpuRequestMillicores -}}
+{{- if eq (mod $cpuRequestMillicores 1000) 0 -}}
+{{- $cpuRequest = printf "%d" (div $cpuRequestMillicores 1000) -}}
+{{- end -}}
+{{- $computed := dict
+      "requests" (dict "cpu" $cpuRequest "memory" (printf "%dMi" $memRequestMi))
+      "limits" (dict "memory" (printf "%dMi" (div $memLimitBytes $miBytes))) -}}
+{{- $override := default dict .override -}}
+{{- $resources := mergeOverwrite (deepCopy $computed) $override -}}
+{{- $requestMemory := get (get $resources "requests") "memory" -}}
+{{- $limitMemory := get (get $resources "limits") "memory" -}}
+{{- if and $limitMemory (gt (include "otel.memoryBytes" $requestMemory | float64) (include "otel.memoryBytes" $limitMemory | float64)) -}}
+{{- fail (printf "resources.requests.memory (%s) must not exceed resources.limits.memory (%s)" $requestMemory $limitMemory) -}}
+{{- end -}}
+{{- $resources | toYaml -}}
+{{- end }}
+
+{{/*
 Platform the cluster runs on, openshift for crc and osc clusters, kubernetes for eks and k8s clusters.
 */}}
 {{- define "otel.platform" -}}
@@ -71,4 +117,3 @@ when hostSuffix is empty.
 {{- end }}
 {{- end }}
 {{- end }}
-

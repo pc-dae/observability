@@ -1,9 +1,17 @@
 {{- define "otel.forwarder.config" -}}
 {{ $logs := default dict .Values.logs }}
 {{ $metrics := default dict .Values.metrics }}
+{{ $victoriametrics := default dict $metrics.victoriametrics }}
+{{ $lokiStorage := default dict .Values.loki }}
+{{- $logsQueueBytes := default 671088640 $logs.queueSizeBytes }}
+{{- $metricsQueueBytes := default 1342177280 $metrics.queueSizeBytes }}
+{{- $victoriametricsQueueBytes := default 1342177280 $victoriametrics.queueSizeBytes }}
+{{- $lokiQueueBytes := default 671088640 $lokiStorage.queueSizeBytes }}
 {{- $nr := .Values.targets.newrelic.enabled }}
 {{- $splunk := .Values.targets.splunk.enabled }}
 {{- $vm := .Values.targets.victoriametrics.enabled }}
+{{- $vmProtocol := default "prometheusremotewrite" .Values.targets.victoriametrics.protocol }}
+{{- $vmUsesPersistentStorage := and $vm (eq $vmProtocol "otlp") }}
 {{- $loki := .Values.targets.loki.enabled }}
 {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
 extensions:
@@ -42,6 +50,40 @@ extensions:
         rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
         check_interval: {{ default "5s" $metrics.compaction.check_interval }}
     {{- end }}
+  {{- if $vmUsesPersistentStorage }}
+  file_storage/victoriametrics:
+    directory: /var/lib/otelcol/victoriametrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/victoriametrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
+  {{- if $loki }}
+  file_storage/loki:
+    directory: /var/lib/otelcol/loki
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $logs.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/loki/compaction
+        on_start: {{ default false $logs.compaction.on_start }}
+        cleanup_on_start: {{ default true $logs.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $logs.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $logs.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $logs.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $logs.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
 
 receivers:
   prometheus:
@@ -125,7 +167,8 @@ exporters:
     timeout: {{ default "30s" $logs.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ default 200000 $logs.queueSize }}
+      queue_size: {{ dig "splunk_hec" "queueSizeBytes" $logsQueueBytes $logs | int }}
+      sizer: bytes
       num_consumers: {{ default 8 $logs.consumers }}
       storage: file_storage/logs
     retry_on_failure:
@@ -150,7 +193,8 @@ exporters:
     timeout: {{ default "3s" $metrics.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ default 200000 $metrics.queueSize }}
+      queue_size: {{ dig "newrelic" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      sizer: bytes
       num_consumers: {{ default 12 $metrics.consumers }}
       storage: file_storage/metrics
     retry_on_failure:
@@ -167,9 +211,10 @@ exporters:
     timeout: {{ default "30s" $logs.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ default 200000 $logs.queueSize }}
+      queue_size: {{ dig "loki" "queueSizeBytes" $lokiQueueBytes $lokiStorage | int }}
+      sizer: bytes
       num_consumers: {{ default 8 $logs.consumers }}
-      storage: file_storage/logs
+      storage: file_storage/loki
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $logs.initialInterval }}
@@ -177,7 +222,23 @@ exporters:
       max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
   {{- end }}
 
-  {{- if $vm }}
+  {{- if and $vm (eq $vmProtocol "otlp") }}
+  otlp_http/victoriametrics:
+    metrics_endpoint: {{ .Values.targets.victoriametrics.otlpEndpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics | int }}
+      sizer: bytes
+      num_consumers: {{ default 12 $metrics.consumers }}
+      storage: file_storage/victoriametrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+  {{- else if $vm }}
   prometheusremotewrite/victoriametrics:
     endpoint: {{ .Values.targets.victoriametrics.endpoint | quote }}
     {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 4 }}{{- end }}
@@ -186,6 +247,12 @@ exporters:
     remote_write_queue:
       enabled: true
       queue_size: {{ default 200000 $metrics.queueSize }}
+    {{- if .Values.targets.victoriametrics.wal.enabled }}
+    wal:
+      directory: {{ .Values.targets.victoriametrics.wal.directory | default "/var/lib/otelcol/victoriametrics/wal" | quote }}
+      buffer_size: {{ .Values.targets.victoriametrics.wal.bufferSize | default 300 }}
+      truncate_frequency: {{ .Values.targets.victoriametrics.wal.truncateFrequency | default "1m" | quote }}
+    {{- end }}
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
@@ -201,7 +268,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 12 $metrics.consumers }}
-      queue_size: {{ default 200000 $metrics.queueSize }}
+      queue_size: {{ dig "metrics" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
@@ -224,6 +292,12 @@ service:
   extensions:
     - file_storage/logs
     - file_storage/metrics
+    {{- if $vmUsesPersistentStorage }}
+    - file_storage/victoriametrics
+    {{- end }}
+    {{- if $loki }}
+    - file_storage/loki
+    {{- end }}
     - health_check
     {{- range $remoteTargets }}
     {{- with include "otel.targetAuthenticator" (dict "name" . "root" $) }}
@@ -288,7 +362,11 @@ service:
         - memory_limiter
         - batch/metrics
       exporters:
+        {{- if eq $vmProtocol "otlp" }}
+        - otlp_http/victoriametrics
+        {{- else }}
         - prometheusremotewrite/victoriametrics
+        {{- end }}
     {{- end }}
     {{- end }}
 {{- end }}

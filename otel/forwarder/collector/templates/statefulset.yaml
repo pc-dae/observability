@@ -1,3 +1,51 @@
+{{- $logs := default dict .Values.logs -}}
+{{- $metrics := default dict .Values.metrics -}}
+{{- $victoriametrics := default dict $metrics.victoriametrics -}}
+{{- $loki := default dict .Values.loki -}}
+{{- $logsQueueBytes := default 671088640 $logs.queueSizeBytes -}}
+{{- $metricsQueueBytes := default 1342177280 $metrics.queueSizeBytes -}}
+{{- $victoriametricsQueueBytes := default 1342177280 $victoriametrics.queueSizeBytes -}}
+{{- $lokiQueueBytes := default 671088640 $loki.queueSizeBytes -}}
+{{- $vmProtocol := default "prometheusremotewrite" .Values.targets.victoriametrics.protocol -}}
+{{- $vmUsesPersistentStorage := and .Values.targets.victoriametrics.enabled (or (eq $vmProtocol "otlp") .Values.targets.victoriametrics.wal.enabled) -}}
+{{- $logsStoreQueueBytes := 0 -}}
+{{- if .Values.targets.splunk.enabled -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (dig "splunk_hec" "queueSizeBytes" $logsQueueBytes $logs) -}}
+{{- end -}}
+{{- $metricsStoreQueueBytes := dig "metrics" "queueSizeBytes" $metricsQueueBytes $metrics -}}
+{{- if .Values.targets.newrelic.enabled -}}
+{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (dig "newrelic" "queueSizeBytes" $metricsQueueBytes $metrics) -}}
+{{- end -}}
+{{- $victoriametricsStoreQueueBytes := 0 -}}
+{{- if $vmUsesPersistentStorage -}}
+{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (dig "victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics) -}}
+{{- end -}}
+{{- $lokiStoreQueueBytes := 0 -}}
+{{- if .Values.targets.loki.enabled -}}
+{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (dig "loki" "queueSizeBytes" $lokiQueueBytes $loki) -}}
+{{- end -}}
+{{- $queueBytes := add $logsStoreQueueBytes $metricsStoreQueueBytes $victoriametricsStoreQueueBytes $lokiStoreQueueBytes -}}
+{{- $prwBytes := 0 -}}
+{{- if and .Values.targets.victoriametrics.enabled (not $vmUsesPersistentStorage) -}}
+{{- $prwBytes = mul (int (default 200000 $metrics.queueSize)) 1024 -}}
+{{- end -}}
+{{- $logsFloorSize := default "50Gi" $logs.storage.size | toString -}}
+{{- $metricsFloorSize := default "50Gi" $metrics.storage.size | toString -}}
+{{- $victoriametricsFloorSize := default "5Gi" $victoriametrics.storage.size | toString -}}
+{{- $lokiFloorSize := default "5Gi" $loki.storage.size | toString -}}
+{{- $logsFloorGi := 50 -}}
+{{- $metricsFloorGi := 50 -}}
+{{- $victoriametricsFloorGi := 5 -}}
+{{- $lokiFloorGi := 5 -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $logsFloorSize }}{{- $logsFloorGi = int (trimSuffix "Gi" $logsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $metricsFloorSize }}{{- $metricsFloorGi = int (trimSuffix "Gi" $metricsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize }}{{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $lokiFloorSize }}{{- $lokiFloorGi = int (trimSuffix "Gi" $lokiFloorSize) }}{{- end -}}
+{{- $scaledGiBytes := mul 4 1073741824 -}}
+{{- $logsSizeGi := max $logsFloorGi (int (div (add (mul $logsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $metricsSizeGi := max $metricsFloorGi (int (div (add (mul $metricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $victoriametricsSizeGi := max $victoriametricsFloorGi (int (div (add (mul $victoriametricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $lokiSizeGi := max $lokiFloorGi (int (div (add (mul $lokiStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -14,7 +62,7 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: {{ default "5Gi" .Values.logs.storage.size | quote }}
+            storage: {{ printf "%dGi" $logsSizeGi | quote }}
         {{- if .Values.storage.storageClassName }}
         storageClassName: {{ .Values.storage.storageClassName | quote }}
         {{- end }}
@@ -24,10 +72,34 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: {{ default "5Gi" .Values.metrics.storage.size | quote }}
+            storage: {{ printf "%dGi" $metricsSizeGi | quote }}
         {{- if .Values.storage.storageClassName }}
         storageClassName: {{ .Values.storage.storageClassName | quote }}
         {{- end }}
+    {{- if $vmUsesPersistentStorage }}
+    - metadata:
+        name: otel-victoriametrics-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $victoriametricsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.targets.loki.enabled }}
+    - metadata:
+        name: otel-loki-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $lokiSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
   replicas: {{ .Values.replicas | default 3 }}
   selector:
     matchLabels:
@@ -152,12 +224,7 @@ spec:
                   exit 0
 
           resources:
-            requests:
-              cpu: {{ default "500m" .Values.resources.requests.cpu | quote }}
-              memory: {{ default "500Mi" .Values.resources.requests.memory | quote }}
-            limits:
-              cpu: {{ default "1" .Values.resources.limits.cpu | quote }}
-              memory: {{ default "1Gi" .Values.resources.limits.memory | quote }}
+            {{- include "otel.collectorResources" (dict "Q" $queueBytes "prwBytes" $prwBytes "reqFloorBytes" 1073741824 "limitFloorBytes" 3221225472 "cpuRequestMillicores" 500 "override" (default dict .Values.resources)) | nindent 12 }}
 
           ports:
             - name: forward-logs
@@ -257,6 +324,14 @@ spec:
               mountPath: /var/lib/otelcol/logs
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if $vmUsesPersistentStorage }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
+            {{- if .Values.targets.loki.enabled }}
+            - name: otel-loki-storage
+              mountPath: /var/lib/otelcol/loki
+            {{- end }}
             - name: utils-volume
               mountPath: /utils
             {{- if .Values.debug.enabled }}
@@ -308,6 +383,14 @@ spec:
               mountPath: /var/lib/otelcol/logs
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if $vmUsesPersistentStorage }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
+            {{- if .Values.targets.loki.enabled }}
+            - name: otel-loki-storage
+              mountPath: /var/lib/otelcol/loki
+            {{- end }}
             - name: tmp
               mountPath: /tmp
         {{- end }}

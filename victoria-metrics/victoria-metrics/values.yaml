@@ -47,6 +47,8 @@ victoria-metrics-k8s-stack:
     enabled: true
     spec: # retentionPeriod, resources and storage.resources.requests.storage are set from retention, resources and scaling
       extraArgs:
+        # Keep OTLP metric names in Prometheus form, avoiding doubled counter suffixes in dashboards.
+        opentelemetry.usePrometheusNaming: "false"
         # VictoriaMetrics' own metrics are scraped by the otel-cluster collector, see backends in its values.
         # 0s disables self-scraping, set it to e.g. 30s to store them without otel.
         selfScrapeInterval: 0s

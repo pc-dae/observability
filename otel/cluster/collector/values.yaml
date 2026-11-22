@@ -103,13 +103,8 @@ openshift_metrics:
 storage: # Not currently used, uses default storage class
   storageClassName: ""
   
-resources:
-  requests:
-    cpu: 250m
-    memory: 250Mi
-  limits:
-    cpu: 500m
-    memory: 500Mi
+# Collector resources are computed by obs-lib's otel.collectorResources helper.
+# Set individual resources.requests/limits fields here or with --set to override computed values.
 
 draining:
   terminationGracePeriodSeconds: 120
@@ -137,9 +132,31 @@ readinessProbe:
   failureThreshold: 3
 
 metrics: # Metrics exporter settings
-  queueSize: 20000
+  telemetry:
+    # Collector internal metrics verbosity. 'detailed' exposes otelcol_exporter_enqueue_size_bytes
+    # (per-exporter bytes into the sending queue) for validating/tuning queue byte budgets and PVC size.
+    # Options: none | basic | normal | detailed. Detailed adds histogram cardinality (http.*/rpc.*).
+    metricsLevel: detailed
   consumers: 8
+  # Per-queue byte budgets for the persistent sending queues (sizer: bytes).
+  # Each value is the max SERIALIZED bytes buffered on disk per exporter.
+  # Defaults sized for ~1h of buffering at current rates (assumptions: ~400 B/metric-point, ~1 KiB/log-record).
+  # VALIDATE/TUNE from real data: rate(otelcol_exporter_enqueue_size_bytes_sum) * 3600  (requires detailed telemetry).
+  queueSizeBytes: 134217728        # 128Mi shared default (otlp_http/metrics, NewRelic metrics)
+  ksm_metrics:
+    queueSizeBytes: 134217728      # 128Mi (otlp_http/ksm_metrics)
+  newrelic_logs:
+    queueSizeBytes: 16777216       # 16Mi (otlp_http/newrelic_logs)
+  victoriametrics:
+    queueSizeBytes: 805306368      # 768Mi (otlp_http/victoriametrics)
+    storage:
+      size: "5Gi"                 # Minimum PVC size for the separate VictoriaMetrics queue store.
   storage:
+    # Minimum metrics-store PVC size (floor). Express in Gi. The actual PVC is auto-computed by the
+    # StatefulSet as: max(this floor, sum(metrics, ksm_metrics, newrelic_logs queueSizeBytes) * 1.25), rounded up to Gi.
+    # VictoriaMetrics has a separate PVC, configured by metrics.victoriametrics.storage.size.
+    # 1.25 = 25% headroom for bbolt page overhead + compaction scratch. With current budgets
+    # even with all targets enabled, the computed value (~1.27Gi) is below this floor.
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s

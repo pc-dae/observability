@@ -1,3 +1,16 @@
+{{- $logsQueueBytes := default 67108864 .Values.logs.queueSizeBytes -}}
+{{- $metricsQueueBytes := default 134217728 .Values.metrics.queueSizeBytes -}}
+{{- $victoriametricsQueueBytes := dig "victoriametrics" "queueSizeBytes" $metricsQueueBytes .Values.metrics -}}
+{{- $queueBytes := 0 -}}
+{{- if .Values.targets.newrelic.enabled -}}
+{{- $queueBytes = add $queueBytes $metricsQueueBytes -}}
+{{- end -}}
+{{- if or .Values.targets.splunk.enabled .Values.targets.loki.enabled -}}
+{{- $queueBytes = add $queueBytes $logsQueueBytes -}}
+{{- end -}}
+{{- if .Values.targets.victoriametrics.enabled -}}
+{{- $queueBytes = add $queueBytes $victoriametricsQueueBytes -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -61,7 +74,10 @@ spec:
           hostPath:
             path: /
             type: Directory
-        # Persistent exporter queues live on the node so they survive pod restarts
+        # Persistent exporter queues live on the node so they survive pod restarts.
+        # Per-store queue disk budget = max(5Gi floor, queueSizeBytes × 1.25); at current budgets each store = 5Gi.
+        # hostPath here is node-local and unbounded; the external StatefulSet/PVC node implementation should provision
+        # PVCs of this size per store (logs, metrics, victoriametrics).
         - name: otel-logs-storage
           hostPath:
             path: /var/lib/otelcol/logs
@@ -70,6 +86,12 @@ spec:
           hostPath:
             path: /var/lib/otelcol/metrics
             type: DirectoryOrCreate
+        {{- if .Values.targets.victoriametrics.enabled }}
+        - name: otel-victoriametrics-storage
+          hostPath:
+            path: /var/lib/otelcol/victoriametrics
+            type: DirectoryOrCreate
+        {{- end }}
         - name: node-allocatable
           emptyDir: {}
         {{- if .Values.debug.enabled }}
@@ -208,12 +230,7 @@ spec:
                   exit 0
 
           resources:
-            requests:
-              cpu: {{ default "128m" .Values.resources.requests.cpu | quote }}
-              memory: {{ default "250Mi" .Values.resources.requests.memory | quote }}
-            limits:
-              cpu: {{ default "500m" .Values.resources.limits.cpu | quote }}
-              memory: {{ default "1Gi" .Values.resources.limits.memory | quote }}
+            {{- include "otel.collectorResources" (dict "Q" $queueBytes "prwBytes" 0 "reqFloorBytes" 402653184 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 128 "override" (default dict .Values.resources)) | nindent 12 }}
 
           ports:
             - name: otlp
@@ -265,6 +282,10 @@ spec:
               mountPath: /var/lib/otelcol/logs
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if .Values.targets.victoriametrics.enabled }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
             - name: node-allocatable
               mountPath: /var/lib/otelcol/node-allocatable
             - name: utils-volume
@@ -319,6 +340,10 @@ spec:
               mountPath: /var/lib/otelcol/logs
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if .Values.targets.victoriametrics.enabled }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
             - name: tmp
               mountPath: /tmp
         {{- end }}

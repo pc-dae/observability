@@ -74,6 +74,42 @@ python3 grafana/newrelic-comparison/compare.py --cluster voters --host ip-10-0-5
 
 compares the cluster overview, host summary and workloads dashboards' panels with New Relic. The page dashboards are generated from the metrics tests, so `run-tests.py` tests them. After changing `metrics-tests/victoria-metrics/*.json` or `grafana/newrelic-comparison/panels.py`, regenerate the dashboards with `python3 grafana/newrelic-comparison/build.py` and bump the grafana chart's version.
 
+## AI assistant access (MCP)
+
+[`.mcp.json`](./.mcp.json) gives Claude Code, and other MCP clients, access to Grafana, Loki, VictoriaMetrics and New Relic:
+
+| Server | Gives access to | Authentication |
+| --- | --- | --- |
+| `grafana`, [mcp-grafana](https://github.com/grafana/mcp-grafana) | Dashboards, data sources, alerting and annotations, read and write. PromQL against the VictoriaMetrics data source and LogQL against the Loki data source, so Loki is queried through Grafana | A Grafana service account token |
+| `victoriametrics`, [mcp-victoriametrics](https://github.com/VictoriaMetrics/mcp-victoriametrics) | MetricsQL queries, metric and label discovery, cardinality and query explanations, directly against vmsingle | None |
+| `newrelic`, [New Relic MCP](https://docs.newrelic.com/docs/agentic-ai/mcp/setup/) | NRQL queries, entities, alerts and dashboards in New Relic's EU region | OAuth, in the browser |
+
+### Set up
+
+1. Install the two local servers. They need Go, and `~/go/bin` must be on your `PATH`:
+
+   ```bash
+   go install github.com/grafana/mcp-grafana/cmd/mcp-grafana@latest
+   go install github.com/VictoriaMetrics/mcp-victoriametrics/cmd/mcp-victoriametrics@latest
+   ```
+
+2. Port forward to Grafana and vmsingle. The servers use `http://localhost:3000` and `http://localhost:8428` unless `GRAFANA_URL` and `VM_URL` are set, e.g. to the ingress URLs:
+
+   ```bash
+   kubectl -n grafana port-forward svc/grafana 3000:80
+   kubectl -n victoria-metrics port-forward svc/vmsingle-vm 8428
+   ```
+
+3. In Grafana, create a service account with the Editor role under Administration, Users and access, Service accounts, and add a token to it. Use the Viewer role for read only access. Set the token in your bash profile, not in a file in git:
+
+   ```bash
+   export GRAFANA_SERVICE_ACCOUNT_TOKEN=glsa_...
+   ```
+
+4. Start Claude Code in this repository and approve the project's MCP servers when asked. Run `/mcp`, select `newrelic` and authenticate in the browser. New Relic's MCP server only supports OAuth for Claude Code. For a US region account, change its URL to `https://mcp.newrelic.com/mcp/`.
+
+`/mcp` shows each server's status. A server shows as failed if its binary isn't on the `PATH` or the port forward isn't running; start it and reconnect from `/mcp`.
+
 ## Querying VictoriaMetrics, the NRQL equivalent
 
 The otel collectors send the same metrics to New Relic and, when `targets.victoriametrics` is enabled, to VictoriaMetrics. New Relic is queried with NRQL; VictoriaMetrics is queried with [MetricsQL](https://docs.victoriametrics.com/victoriametrics/metricsql/), a superset of Prometheus' PromQL. This section shows how to run MetricsQL queries and how to translate NRQL into MetricsQL.

@@ -28,8 +28,26 @@ targets:
   #   tls.serverName: overrides the server name used to verify the endpoint's certificate
   #   tls.insecureSkipVerify: true to skip verifying the endpoint's certificate, for testing only
   victoriametrics:
-    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using Prometheus remote write
-    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write
+    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using `protocol` below
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write # Used only when protocol is prometheusremotewrite
+    # VM export protocol: prometheusremotewrite (default) | otlp
+    # prometheusremotewrite with its WAL is the dashboard-safe, restart-safe default; endpoint is the remote-write URL.
+    # Opt in to otlp to use the otlp_http/victoriametrics exporter with a PVC-backed, byte-bounded persistent queue
+    # sending to otlpEndpoint.
+    # CAVEAT: OTLP is not dashboard-ready. -opentelemetry.usePrometheusNaming=false fixes metric names, but VM
+    # still promotes resource attributes to labels, omits job/instance, and adds scope.* labels that churn on
+    # collector image bumps. Before production, validate/adjust promoteAllResourceAttributes=false,
+    # promoteScopeMetadata=false, usePromCompatibleNaming=true, and a transform to set job/instance; test
+    # dashboards on a Kind cluster first.
+    protocol: prometheusremotewrite # prometheusremotewrite | otlp
+    otlpEndpoint: http://vmsingle-vm.victoria-metrics.svc:8428/opentelemetry/v1/metrics
+    # Write-ahead log for the prometheusremotewrite VM exporter: persists unsent writes to the VM PVC
+    # so VM metrics survive collector restarts during a VM outage (dashboard-safe; no OTLP label changes).
+    wal:
+      enabled: true
+      directory: /var/lib/otelcol/victoriametrics/wal
+      bufferSize: 300 # elements read from the WAL before truncating
+      truncateFrequency: "1m"
     auth:
       type: none
       secretName: victoriametrics-auth
@@ -95,13 +113,8 @@ readinessProbe:
   successThreshold: 1
   failureThreshold: 3
 
-resources:
-  requests:
-    cpu: 128m
-    memory: 250Mi
-  limits:
-    cpu: 500m
-    memory: 500Mi
+# Collector resources are computed by obs-lib's otel.collectorResources helper.
+# Set individual resources.requests/limits fields here or with --set to override computed values.
 
 auditLogs:
   # Set to false to completely drop all audit logs from ingestion.
@@ -260,8 +273,10 @@ drop_logs:
 logging: # Log exporter setting
   enabled: true
 
+# Persistent queue stores are sized as max(storage.size, 1.25 × enabled queue budgets), rounded up to Gi.
+# Logs, metrics, VictoriaMetrics, and Loki have separate PVC-backed stores.
 logs: # Log exporter setting
-  queueSize: 20000
+  queueSizeBytes: 67108864 # 64Mi shared default; per-exporter overrides may be set below this block.
   consumers: 8
   storage:
     size: 5Gi
@@ -283,7 +298,8 @@ logs: # Log exporter setting
     check_interval: 5s
 
 metrics: # Metrics exporter settings
-  queueSize: 20000
+  queueSizeBytes: 134217728 # 128Mi shared default; per-exporter overrides may be set below this block.
+  queueSize: 20000 # In-memory prometheusremotewrite queue; it does not support persistent sending queues in v0.162.0.
   consumers: 8
   storage:
     size: 5Gi
@@ -303,6 +319,16 @@ metrics: # Metrics exporter settings
     rebound_needed_threshold_mib: 100
     rebound_trigger_threshold_mib: 10
     check_interval: 5s
+
+victoriametrics: # Dedicated persistent queue store settings
+  queueSizeBytes: 134217728 # 128Mi
+  storage:
+    size: 5Gi
+
+loki: # Dedicated persistent queue store settings
+  queueSizeBytes: 67108864 # 64Mi
+  storage:
+    size: 5Gi
 
 pipelines:
   nodes:

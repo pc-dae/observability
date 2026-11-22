@@ -1,6 +1,7 @@
 {{- define "otel.cluster.config" -}}
 {{- include "otel.validateCluster" . }}
 {{ $metrics := default dict .Values.metrics }}
+{{- $queueBytes := default 134217728 $metrics.queueSizeBytes }}
 {{- $platform := include "otel.platformValues" . | fromYaml }}
 {{- $nr := .Values.targets.newrelic.enabled }}
 {{- $vm := .Values.targets.victoriametrics.enabled }}
@@ -34,6 +35,23 @@ extensions:
         rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
         check_interval: {{ default "5s" $metrics.compaction.check_interval }}
     {{- end }}
+  {{- if $vm }}
+  file_storage/victoriametrics:
+    directory: /var/lib/otelcol/victoriametrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+      directory: /var/lib/otelcol/victoriametrics/compaction
+      on_start: {{ default false $metrics.compaction.on_start }}
+      cleanup_on_start: {{ default false $metrics.compaction.cleanup_on_start }}
+      on_rebound: {{ default true $metrics.compaction.on_rebound }}
+      rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+      rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+      check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
 
 receivers:
   k8s_events:
@@ -937,7 +955,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
+      queue_size: {{ $queueBytes | int }}
+      sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
@@ -954,7 +973,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
+      queue_size: {{ dig "ksm_metrics" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
@@ -971,7 +991,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
+      queue_size: {{ dig "newrelic_logs" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
@@ -989,8 +1010,9 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
-      storage: file_storage/metrics
+      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $queueBytes $metrics | int }}
+      sizer: bytes
+      storage: file_storage/victoriametrics
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
@@ -1006,7 +1028,7 @@ connectors:
 service:
   telemetry:
     metrics:
-      level: detailed 
+      level: {{ dig "telemetry" "metricsLevel" "detailed" $metrics }}
       readers:
         - pull:
             exporter:
@@ -1017,6 +1039,9 @@ service:
       level: '{{ default "info" .Values.logLevel }}'
   extensions:
     - file_storage/metrics
+    {{- if $vm }}
+    - file_storage/victoriametrics
+    {{- end }}
     - health_check
 
   pipelines:

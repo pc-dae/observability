@@ -86,13 +86,8 @@ readinessProbe:
   successThreshold: 1
   failureThreshold: 3
 
-resources:
-  requests:
-    cpu: 128m
-    memory: 250Mi
-  limits:
-    cpu: 250m
-    memory: 500Mi
+# Collector resources are computed by obs-lib's otel.collectorResources helper.
+# Set individual resources.requests/limits fields here or with --set to override computed values.
 
 # List of clusters to drop all control plane logs for.
 # Specify the clusters using name only, no DNS suffix.
@@ -275,7 +270,7 @@ drop_logs:
 logs_max_body_size: 10000
 
 logs: # Log exporter setting
-  queueSize: 20000
+  queueSizeBytes: 67108864 # 64Mi
   consumers: 8
   storage:
     size: 5Gi
@@ -296,8 +291,13 @@ logs: # Log exporter setting
     check_interval: 5s
 
 metrics: # metrics exporter setting
-  queueSize: 20000
+  queueSizeBytes: 134217728 # 128Mi shared default
   consumers: 8
+  victoriametrics:
+    queueSizeBytes: 134217728 # 128Mi
+    # Documented per-store PVC size for the external StatefulSet implementation; inert for this hostPath DaemonSet.
+    storage:
+      size: "5Gi"
   storage:
     size: 5Gi
   initialInterval: 5s

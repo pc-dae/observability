@@ -2,6 +2,8 @@
 {{- include "otel.validateCluster" . }}
 {{ $logs := default dict .Values.logs }}
 {{ $metrics := default dict .Values.metrics }}
+{{- $logsQueueBytes := default 67108864 $logs.queueSizeBytes }}
+{{- $metricsQueueBytes := default 134217728 $metrics.queueSizeBytes }}
 {{- $platform := include "otel.platformValues" . | fromYaml }}
 {{- /* hostSuffix added to the VictoriaMetrics node labels, see otel.nodeNameStatements */}}
 {{- $vmNodePaths := list (dict "path" "datapoint.attributes[\"node\"]") (dict "path" "datapoint.attributes[\"nodename\"]") }}
@@ -45,6 +47,23 @@ extensions:
         rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
         check_interval: {{ default "5s" $metrics.compaction.check_interval }}
     {{- end }}
+  {{- if $vm }}
+  file_storage/victoriametrics:
+    directory: /var/lib/otelcol/victoriametrics
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/victoriametrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
 
 receivers:
   prometheus/cadvisor:
@@ -1120,7 +1139,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $logs.consumers }}
-      queue_size: {{ default 20000 $logs.queueSize }}
+      queue_size: {{ $logsQueueBytes | int }}
+      sizer: bytes
       storage: file_storage/logs
     retry_on_failure:
       enabled: true
@@ -1137,7 +1157,8 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
+      queue_size: {{ $metricsQueueBytes | int }}
+      sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
@@ -1155,8 +1176,9 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ default 20000 $metrics.queueSize }}
-      storage: file_storage/metrics
+      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      sizer: bytes
+      storage: file_storage/victoriametrics
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
@@ -1188,6 +1210,9 @@ service:
   extensions:
     - file_storage/logs
     - file_storage/metrics
+    {{- if $vm }}
+    - file_storage/victoriametrics
+    {{- end }}
     - health_check
 
   pipelines:

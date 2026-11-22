@@ -27,8 +27,24 @@ targets:
   #   tls.serverName: overrides the server name used to verify the endpoint's certificate
   #   tls.insecureSkipVerify: true to skip verifying the endpoint's certificate, for testing only
   victoriametrics:
-    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using Prometheus remote write
-    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write
+    enabled: false # Prometheus format metrics sent by the node and cluster collectors, written using `protocol` below
+    endpoint: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write # Used only when protocol is prometheusremotewrite
+    # VM export protocol: prometheusremotewrite (default) | otlp
+    # prometheusremotewrite with WAL is the dashboard-safe, restart-safe default; endpoint is the remote-write URL.
+    # Opt in to otlp to use the otlp_http/victoriametrics exporter with a
+    # PVC-backed, byte-bounded persistent queue (restart-safe) sending to otlpEndpoint.
+    # CAVEAT: OTLP is not dashboard-ready. -opentelemetry.usePrometheusNaming=false fixes metric names, but VM
+    # still promotes resource attributes to labels, omits job/instance, and adds scope.* labels that churn on
+    # collector image bumps. Before production, validate/adjust promoteAllResourceAttributes=false,
+    # promoteScopeMetadata=false, usePromCompatibleNaming=true, and a transform to set job/instance; test
+    # dashboards on a Kind cluster first.
+    protocol: prometheusremotewrite # prometheusremotewrite | otlp
+    otlpEndpoint: "http://vmsingle-vm.victoria-metrics.svc:8428/opentelemetry/v1/metrics"
+    wal:
+      enabled: true
+      directory: /var/lib/otelcol/victoriametrics/wal
+      bufferSize: 300
+      truncateFrequency: "1m"
     auth:
       type: none
       secretName: victoriametrics-auth
@@ -61,13 +77,8 @@ platforms:
       runAsGroup: 10001
       fsGroup: 10001
 
-resources:
-  requests:
-    cpu: 250m
-    memory: 250Mi
-  limits:
-    cpu: 500m
-    memory: 500Mi
+# Collector resources are computed by obs-lib's otel.collectorResources helper.
+# Set individual resources.requests/limits fields here or with --set to override computed values.
 
 storage:
   storageClassName: ""
@@ -97,11 +108,13 @@ readinessProbe:
   successThreshold: 1
   failureThreshold: 3
 
+# Persistent queue stores use 10x the gateway byte budgets. PVCs are sized as max(storage.size,
+# 1.25 × the sum of enabled store queue budgets), rounded up to Gi.
 logs:
-  queueSize: 200000
+  queueSizeBytes: 671088640 # 640Mi shared default; per-exporter overrides may be set below this block.
   consumers: 12
   storage:
-    size: 5Gi
+    size: 50Gi
   initialInterval: 5s
   maxInterval: 30s
   maxElapsed: 1h
@@ -120,10 +133,11 @@ logs:
     check_interval: 5s
 
 metrics:
+  queueSizeBytes: 1342177280 # 1280Mi shared default; per-exporter overrides may be set below this block.
   queueSize: 200000
   consumers: 12
   storage:
-    size: 5Gi
+    size: 50Gi
   initialInterval: 5s
   maxInterval: 30s
   maxElapsed: 1h
@@ -140,6 +154,15 @@ metrics:
     rebound_needed_threshold_mib: 100
     rebound_trigger_threshold_mib: 10
     check_interval: 5s
+  victoriametrics: # Dedicated persistent queue store settings for the opt-in OTLP path
+    queueSizeBytes: 1342177280 # 1280Mi (10x gateway VictoriaMetrics budget)
+    storage:
+      size: "5Gi"
+
+loki: # Dedicated persistent queue store settings
+  queueSizeBytes: 671088640 # 640Mi
+  storage:
+    size: "5Gi"
 
 # Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for
 # outbound TLS exporters. Only needed where endpoints are signed by a private CA

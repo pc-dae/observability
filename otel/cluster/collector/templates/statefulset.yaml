@@ -1,3 +1,25 @@
+{{- $sharedQueueBytes := default 134217728 .Values.metrics.queueSizeBytes -}}
+{{- $queueBytes := add $sharedQueueBytes (dig "ksm_metrics" "queueSizeBytes" $sharedQueueBytes .Values.metrics) (dig "newrelic_logs" "queueSizeBytes" $sharedQueueBytes .Values.metrics) -}}
+{{- $floorSize := default "5Gi" .Values.metrics.storage.size | toString -}}
+{{- $floorGi := 5 -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $floorSize -}}
+{{- $floorGi = int (trimSuffix "Gi" $floorSize) -}}
+{{- end -}}
+{{- $victoriametricsQueueBytes := dig "victoriametrics" "queueSizeBytes" $sharedQueueBytes .Values.metrics -}}
+{{- $resourceQueueBytes := $queueBytes -}}
+{{- if .Values.targets.victoriametrics.enabled -}}
+{{- $resourceQueueBytes = add $resourceQueueBytes $victoriametricsQueueBytes -}}
+{{- end -}}
+{{- $victoriametricsFloorSize := default "5Gi" (dig "victoriametrics" "storage" "size" "5Gi" .Values.metrics) | toString -}}
+{{- $victoriametricsFloorGi := 5 -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize -}}
+{{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) -}}
+{{- end -}}
+{{- $scaledGiBytes := mul 4 1073741824 -}}
+{{- $computedGi := int (div (add (mul $queueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes) -}}
+{{- $sizeGi := max $floorGi $computedGi -}}
+{{- $victoriametricsComputedGi := int (div (add (mul $victoriametricsQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes) -}}
+{{- $victoriametricsSizeGi := max $victoriametricsFloorGi $victoriametricsComputedGi -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -14,10 +36,22 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: {{ default "5Gi" .Values.metrics.storage.size | quote }}
+            storage: {{ printf "%dGi" $sizeGi | quote }}
         {{- if .Values.storage.storageClassName }}
         storageClassName: {{ .Values.storage.storageClassName | quote }}
         {{- end }}
+    {{- if .Values.targets.victoriametrics.enabled }}
+    - metadata:
+        name: otel-victoriametrics-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $victoriametricsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
   selector:
     matchLabels:
       app: cluster-collector
@@ -134,12 +168,7 @@ spec:
                   exit 0
 
           resources:
-            requests:
-              cpu: {{ default "250m" .Values.resources.requests.cpu | quote }}
-              memory: {{ default "250Mi" .Values.resources.requests.memory | quote }}
-            limits:
-              cpu: {{ default "500m" .Values.resources.limits.cpu | quote }}
-              memory: {{ default "500Mi" .Values.resources.limits.memory | quote }}
+            {{- include "otel.collectorResources" (dict "Q" $resourceQueueBytes "prwBytes" 0 "reqFloorBytes" 536870912 "limitFloorBytes" 1610612736 "cpuRequestMillicores" 250 "override" (default dict .Values.resources)) | nindent 12 }}
 
           args:
             - --config=/conf/collector.yaml
@@ -153,6 +182,10 @@ spec:
           volumeMounts:
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if .Values.targets.victoriametrics.enabled }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
             - name: utils-volume
               mountPath: /utils
             {{- if .Values.debug.enabled }}
@@ -202,6 +235,10 @@ spec:
               mountPath: {{ default "/var/lib/otelcol/debug" .Values.debug.fileExporter.path | quote }}
             - name: otel-metrics-storage
               mountPath: /var/lib/otelcol/metrics
+            {{- if .Values.targets.victoriametrics.enabled }}
+            - name: otel-victoriametrics-storage
+              mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
             - name: tmp
               mountPath: /tmp
         {{- end }}
