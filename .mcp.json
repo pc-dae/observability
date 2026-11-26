@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "grafana": {
+      "command": "mcp-grafana",
+      "args": [],
+      "env": {
+        "GRAFANA_URL": "${GRAFANA_URL:-http://localhost:3000}",
+        "GRAFANA_SERVICE_ACCOUNT_TOKEN": "${GRAFANA_SERVICE_ACCOUNT_TOKEN:-}"
+      }
+    },
+    "victoriametrics": {
+      "command": "mcp-victoriametrics",
+      "args": [],
+      "env": {
+        "VM_INSTANCE_ENTRYPOINT": "${VM_URL:-http://localhost:8428}",
+        "VM_INSTANCE_TYPE": "single"
+      }
+    },
+    "newrelic": {
+      "type": "http",
+      "url": "https://mcp.eu.newrelic.com/mcp/"
+    }
+  }
+}
