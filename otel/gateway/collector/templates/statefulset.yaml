@@ -185,6 +185,9 @@ spec:
           volumeMounts:
           - name: utils-volume
             mountPath: /utils
+        {{- if and $vmUsesPersistentStorage (eq .Values.mode "direct") (ne $vmProtocol "otlp") $vmWALEnabled }}
+        {{- include "otel.walRepairContainer" (dict "root" $ "directory" (default "/var/lib/otelcol/victoriametrics/wal" $vmWal.directory) "volume" "otel-victoriametrics-storage") | nindent 8 }}
+        {{- end }}
 
       containers:
         - name: otc-container
