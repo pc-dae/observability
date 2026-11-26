@@ -1,16 +1,3 @@
-{{- $logsQueueBytes := default 67108864 .Values.logs.queueSizeBytes -}}
-{{- $metricsQueueBytes := default 134217728 .Values.metrics.queueSizeBytes -}}
-{{- $victoriametricsQueueBytes := dig "victoriametrics" "queueSizeBytes" $metricsQueueBytes .Values.metrics -}}
-{{- $queueBytes := 0 -}}
-{{- if .Values.targets.newrelic.enabled -}}
-{{- $queueBytes = add $queueBytes $metricsQueueBytes -}}
-{{- end -}}
-{{- if or .Values.targets.splunk.enabled .Values.targets.loki.enabled -}}
-{{- $queueBytes = add $queueBytes $logsQueueBytes -}}
-{{- end -}}
-{{- if .Values.targets.victoriametrics.enabled -}}
-{{- $queueBytes = add $queueBytes $victoriametricsQueueBytes -}}
-{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -75,7 +62,9 @@ spec:
             path: /
             type: Directory
         # Persistent exporter queues live on the node so they survive pod restarts.
-        # Per-store queue disk budget = max(5Gi floor, queueSizeBytes × 1.25); at current budgets each store = 5Gi.
+        # External PVC Gi per store = max(storage.size floor, ceil(sum(queueBytes) ×
+        # (1 + storageOverheadPct/100) / 1GiB)); queueBytes is rate × maxElapsedMinutes × rate headroom.
+        # At the default rates and 25% storage overhead, each documented store remains at its 5Gi floor.
         # hostPath here is node-local and unbounded; the external StatefulSet/PVC node implementation should provision
         # PVCs of this size per store (logs, metrics, victoriametrics).
         - name: otel-logs-storage
@@ -230,7 +219,7 @@ spec:
                   exit 0
 
           resources:
-            {{- include "otel.collectorResources" (dict "Q" $queueBytes "prwBytes" 0 "reqFloorBytes" 402653184 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 128 "override" (default dict .Values.resources)) | nindent 12 }}
+            {{- include "otel.collectorResources" (dict "prwBytes" 0 "requestMemoryBytes" 314572800 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 60 "override" (default dict .Values.resources)) | nindent 12 }}
 
           ports:
             - name: otlp

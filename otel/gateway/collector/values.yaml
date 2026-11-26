@@ -116,6 +116,12 @@ readinessProbe:
 # Collector resources are computed by obs-lib's otel.collectorResources helper.
 # Set individual resources.requests/limits fields here or with --set to override computed values.
 
+# Queue sizing uses binary MiB (1 MiB = 1,048,576 bytes). maxElapsedMinutes is the single source for both
+# persistent queue/WAL budgets and retry_on_failure.max_elapsed_time.
+maxElapsedMinutes: 60
+rateHeadroomPct: 25
+storageOverheadPct: 25
+
 auditLogs:
   # Set to false to completely drop all audit logs from ingestion.
   enabled: true
@@ -273,16 +279,19 @@ drop_logs:
 logging: # Log exporter setting
   enabled: true
 
-# Persistent queue stores are sized as max(storage.size, 1.25 × enabled queue budgets), rounded up to Gi.
+# Persistent queue/WAL stores are sized from enabled exporter rates and storageOverheadPct, rounded up to Gi.
 # Logs, metrics, VictoriaMetrics, and Loki have separate PVC-backed stores.
 logs: # Log exporter setting
-  queueSizeBytes: 67108864 # 64Mi shared default; per-exporter overrides may be set below this block.
+  MiBPerMinute: 1.0666666666666667 # 64Mi / 60m shared default; per-exporter overrides may be set below.
+  loki: # Dedicated persistent queue store settings
+    MiBPerMinute: 1.0666666666666667 # 64Mi / 60m
+    storage:
+      size: 5Gi
   consumers: 8
   storage:
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000
@@ -298,14 +307,18 @@ logs: # Log exporter setting
     check_interval: 5s
 
 metrics: # Metrics exporter settings
-  queueSizeBytes: 134217728 # 128Mi shared default; per-exporter overrides may be set below this block.
-  queueSize: 20000 # In-memory prometheusremotewrite queue; it does not support persistent sending queues in v0.162.0.
+  MiBPerMinute: 2.1333333333333333 # 128Mi / 60m shared default; per-exporter overrides may be set below.
+  victoriametrics: # Dedicated persistent queue store settings
+    # Sizes either the OTLP sending queue or the PRW WAL store. remote_write_queue.queue_size remains item-based.
+    MiBPerMinute: 2.1333333333333333 # 128Mi / 60m
+    queueSize: 20000 # In-memory prometheusremotewrite queue; it does not support persistent sending queues in v0.162.0.
+    storage:
+      size: 5Gi
   consumers: 8
   storage:
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 1000
     sendBatchMaxSize: 2000
@@ -319,16 +332,6 @@ metrics: # Metrics exporter settings
     rebound_needed_threshold_mib: 100
     rebound_trigger_threshold_mib: 10
     check_interval: 5s
-
-victoriametrics: # Dedicated persistent queue store settings
-  queueSizeBytes: 134217728 # 128Mi
-  storage:
-    size: 5Gi
-
-loki: # Dedicated persistent queue store settings
-  queueSizeBytes: 67108864 # 64Mi
-  storage:
-    size: 5Gi
 
 pipelines:
   nodes:

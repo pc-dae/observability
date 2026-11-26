@@ -2,18 +2,30 @@
 {{ $logs := default dict .Values.logs }}
 {{ $metrics := default dict .Values.metrics }}
 {{ $victoriametrics := default dict $metrics.victoriametrics }}
-{{ $lokiStorage := default dict .Values.loki }}
-{{- $logsQueueBytes := default 671088640 $logs.queueSizeBytes }}
-{{- $metricsQueueBytes := default 1342177280 $metrics.queueSizeBytes }}
-{{- $victoriametricsQueueBytes := default 1342177280 $victoriametrics.queueSizeBytes }}
-{{- $lokiQueueBytes := default 671088640 $lokiStorage.queueSizeBytes }}
+{{ $lokiStorage := default dict $logs.loki }}
+{{- $maxElapsedMinutes := int .Values.maxElapsedMinutes }}
+{{- $rateHeadroomPct := float64 .Values.rateHeadroomPct }}
+{{- $retryMaxElapsed := printf "%dm" $maxElapsedMinutes }}
+{{- $logsMiBPerMinute := float64 $logs.MiBPerMinute }}
+{{- $metricsMiBPerMinute := float64 $metrics.MiBPerMinute }}
+{{- $victoriametricsMiBPerMinute := float64 $victoriametrics.MiBPerMinute }}
+{{- $lokiMiBPerMinute := float64 $lokiStorage.MiBPerMinute }}
+{{- $queueGaugeExporters := dict "otlp_http/metrics" (dig "metrics" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}
 {{- $nr := .Values.targets.newrelic.enabled }}
 {{- $splunk := .Values.targets.splunk.enabled }}
 {{- $vm := .Values.targets.victoriametrics.enabled }}
-{{- $vmProtocol := default "prometheusremotewrite" .Values.targets.victoriametrics.protocol }}
+{{- $vmProtocol := default "prometheus_remote_write" .Values.targets.victoriametrics.protocol }}
 {{- $vmUsesPersistentStorage := and $vm (eq $vmProtocol "otlp") }}
 {{- $loki := .Values.targets.loki.enabled }}
 {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
+{{- if $splunk }}{{- $_ := set $queueGaugeExporters "splunk_hec" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
+{{- if $nr }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}{{- end }}
+{{- if $loki }}{{- $_ := set $queueGaugeExporters "otlp_http/loki" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage | float64) }}{{- end }}
+{{- if $vm }}
+{{- if eq $vmProtocol "otlp" }}{{- $_ := set $queueGaugeExporters "otlp_http/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- else }}{{- $_ := set $queueGaugeExporters "prometheus_remote_write/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- end }}
+{{- end }}
+{{- $queueGaugeExporterIDs := keys $queueGaugeExporters | sortAlpha }}
+{{- $queueGaugeExporterPattern := printf "^(%s)$" (join "|" $queueGaugeExporterIDs) }}
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
@@ -100,7 +112,7 @@ receivers:
                 pod: ${K8S_POD_NAME}
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_exporter_enqueue_size_bytes_(sum|count|bucket)|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
               action: keep
 
   {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
@@ -131,6 +143,40 @@ receivers:
   {{- end }}
 
 processors:
+
+  # Clone queue capacity so dashboards can overlay configured MiB/min ceilings without changing collector telemetry.
+  metricstransform/queue_configured_gauges:
+    transforms:
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_configured_mib_per_min
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_headroom_pct
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_ceiling_mib_per_min
+
+  transform/queue_configured_gauges:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          {{- range $exporter := $queueGaugeExporterIDs }}
+          {{- $rate := index $queueGaugeExporters $exporter | float64 }}
+          - set(value_double, Double({{ $rate }})) where metric.name == "otel_queue_configured_mib_per_min" and attributes["exporter"] == {{ $exporter | quote }}
+          - set(value_double, Double({{ mulf $rate (addf 1.0 (divf $rateHeadroomPct 100.0)) }})) where metric.name == "otel_queue_ceiling_mib_per_min" and attributes["exporter"] == {{ $exporter | quote }}
+          {{- end }}
+          - set(value_double, Double({{ $rateHeadroomPct }})) where metric.name == "otel_queue_headroom_pct"
+
+  # Drop clones for collector exporters that have no MiB/min queue budget; preserve the original capacity metric.
+  filter/queue_configured_gauges:
+    metrics:
+      datapoint:
+        - 'IsMatch(metric.name, "^otel_queue_(configured_mib_per_min|headroom_pct|ceiling_mib_per_min)$") and not IsMatch(attributes["exporter"], {{ $queueGaugeExporterPattern | quote }})'
 
   batch/metrics:
     timeout: {{ default "2s" $metrics.batch.timeout }}
@@ -167,7 +213,7 @@ exporters:
     timeout: {{ default "30s" $logs.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ dig "splunk_hec" "queueSizeBytes" $logsQueueBytes $logs | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       num_consumers: {{ default 8 $logs.consumers }}
       storage: file_storage/logs
@@ -175,7 +221,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $logs.initialInterval }}
       max_interval: {{ default "30s" $logs.maxInterval }}
-      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
   {{- if $nr }}
   otlp_http/newrelic:
@@ -193,7 +239,7 @@ exporters:
     timeout: {{ default "3s" $metrics.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ dig "newrelic" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       num_consumers: {{ default 12 $metrics.consumers }}
       storage: file_storage/metrics
@@ -201,7 +247,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
   {{- if $loki }}
@@ -211,7 +257,7 @@ exporters:
     timeout: {{ default "30s" $logs.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ dig "loki" "queueSizeBytes" $lokiQueueBytes $lokiStorage | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       num_consumers: {{ default 8 $logs.consumers }}
       storage: file_storage/loki
@@ -219,7 +265,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $logs.initialInterval }}
       max_interval: {{ default "30s" $logs.maxInterval }}
-      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
   {{- if and $vm (eq $vmProtocol "otlp") }}
@@ -229,7 +275,7 @@ exporters:
     timeout: {{ default "30s" $metrics.timeout }}
     sending_queue:
       enabled: true
-      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       num_consumers: {{ default 12 $metrics.consumers }}
       storage: file_storage/victoriametrics
@@ -237,16 +283,16 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- else if $vm }}
-  prometheusremotewrite/victoriametrics:
+  prometheus_remote_write/victoriametrics:
     endpoint: {{ .Values.targets.victoriametrics.endpoint | quote }}
     {{- with include "otel.targetExporterSecurity" (dict "name" "victoriametrics" "root" $) }}{{ . | nindent 4 }}{{- end }}
     timeout: {{ default "30s" $metrics.timeout }}
     max_batch_request_parallelism: {{ default 12 $metrics.consumers }}
     remote_write_queue:
       enabled: true
-      queue_size: {{ default 200000 $metrics.queueSize }}
+      queue_size: {{ default 200000 $victoriametrics.queueSize }}
     {{- if .Values.targets.victoriametrics.wal.enabled }}
     wal:
       directory: {{ .Values.targets.victoriametrics.wal.directory | default "/var/lib/otelcol/victoriametrics/wal" | quote }}
@@ -257,7 +303,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
   otlp_http/metrics:
@@ -268,14 +314,14 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 12 $metrics.consumers }}
-      queue_size: {{ dig "metrics" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "metrics" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       storage: file_storage/metrics
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
 
 service:
   telemetry:
@@ -311,6 +357,9 @@ service:
         - prometheus
       processors:
         - memory_limiter
+        - metricstransform/queue_configured_gauges
+        - transform/queue_configured_gauges
+        - filter/queue_configured_gauges
         - batch/metrics
       exporters:
         - otlp_http/metrics
@@ -365,7 +414,7 @@ service:
         {{- if eq $vmProtocol "otlp" }}
         - otlp_http/victoriametrics
         {{- else }}
-        - prometheusremotewrite/victoriametrics
+        - prometheus_remote_write/victoriametrics
         {{- end }}
     {{- end }}
     {{- end }}

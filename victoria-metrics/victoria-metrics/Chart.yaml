@@ -1,9 +1,9 @@
 apiVersion: v2
 name: victoria-metrics
 description: VictoriaMetrics single node metrics store for otel collectors on Kind and AWS EKS clusters, with optional metrics collection, the upstream chart is deployed by a Flux HelmRelease
-version: 0.2.3
+version: 0.2.5
 appVersion: "v1.153.0"
 dependencies:
   - name: obs-lib
-    version: 0.1.4
+    version: 0.1.6
     repository: file://../../lib/obs-lib

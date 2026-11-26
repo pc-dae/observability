@@ -34,19 +34,43 @@ Convert a Kubernetes memory quantity to bytes for comparing resource requests an
 {{- end }}
 
 {{/*
-Collector CPU and memory resources computed from enabled queue budgets. The caller supplies byte values,
-CPU defaults, and an optional partial resources override. Returns YAML for use with fromYaml/toYaml.
+Persistent sending-queue byte budget from a binary-MiB/minute rate, retry window, and traffic headroom.
+*/}}
+{{- define "otel.queueBytes" -}}
+{{- $rateMiBPerMinute := float64 .MiBPerMinute -}}
+{{- $maxElapsedMinutes := int .maxElapsedMinutes -}}
+{{- $rateHeadroomPct := float64 .rateHeadroomPct -}}
+{{- ceil (mulf $rateMiBPerMinute 1048576.0 (float64 $maxElapsedMinutes) (addf 1.0 (divf $rateHeadroomPct 100.0))) | int64 -}}
+{{- end }}
+
+{{/*
+PVC Gi required for a store's queue/WAL byte budget after bbolt/WAL storage overhead. The caller applies its floor.
+*/}}
+{{- define "otel.pvcGi" -}}
+{{- $sumBytes := float64 .sumBytes -}}
+{{- $storageOverheadPct := float64 .storageOverheadPct -}}
+{{- ceil (divf (mulf $sumBytes (addf 1.0 (divf $storageOverheadPct 100.0))) 1073741824.0) | int64 -}}
+{{- end }}
+
+{{/*
+Collector CPU and memory resources computed from request defaults and the in-memory PRW queue. The caller
+supplies CPU and memory request defaults and an optional partial resources override. The persistent queue lives on
+disk (PVC), so it does not size memory. limits.memory = roundUp256Mi(max(limitFloorBytes, request memory × 2 +
+prwBytes)), using the override's requests.memory when set. Returns YAML for use with fromYaml/toYaml.
 */}}
 {{- define "otel.collectorResources" -}}
-{{- $queueBytes := int .Q -}}
 {{- $prwBytes := int .prwBytes -}}
-{{- $reqFloorBytes := int .reqFloorBytes -}}
-{{- $limitFloorBytes := int .limitFloorBytes -}}
+{{- $requestMemoryBytes := int .requestMemoryBytes -}}
+{{- $limitFloorBytes := int (default 1073741824 .limitFloorBytes) -}}
 {{- $chunkBytes := 268435456 -}}
 {{- $miBytes := 1048576 -}}
-{{- $memLimitRawBytes := max $limitFloorBytes (add $chunkBytes (mul $queueBytes 2) $prwBytes) -}}
+{{- $effectiveRequestMemoryBytes := $requestMemoryBytes -}}
+{{- with dig "requests" "memory" "" (default dict .override) -}}
+{{- $effectiveRequestMemoryBytes = include "otel.memoryBytes" . | float64 | ceil | int -}}
+{{- end -}}
+{{- $memLimitRawBytes := max $limitFloorBytes (add (mul $effectiveRequestMemoryBytes 2) $prwBytes) -}}
 {{- $memLimitBytes := mul (int (div (add $memLimitRawBytes (sub $chunkBytes 1)) $chunkBytes)) $chunkBytes -}}
-{{- $memRequestMi := int (div $reqFloorBytes $miBytes) -}}
+{{- $memRequestMi := int (div $requestMemoryBytes $miBytes) -}}
 {{- $cpuRequestMillicores := int .cpuRequestMillicores -}}
 {{- $cpuRequest := printf "%dm" $cpuRequestMillicores -}}
 {{- if eq (mod $cpuRequestMillicores 1000) 0 -}}

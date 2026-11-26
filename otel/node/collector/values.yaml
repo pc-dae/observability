@@ -89,6 +89,12 @@ readinessProbe:
 # Collector resources are computed by obs-lib's otel.collectorResources helper.
 # Set individual resources.requests/limits fields here or with --set to override computed values.
 
+# Queue sizing uses binary MiB (1 MiB = 1,048,576 bytes). maxElapsedMinutes is the single source for both
+# persistent queue budgets and retry_on_failure.max_elapsed_time.
+maxElapsedMinutes: 60
+rateHeadroomPct: 25
+storageOverheadPct: 25
+
 # List of clusters to drop all control plane logs for.
 # Specify the clusters using name only, no DNS suffix.
 excludeControlPlaneLogsClusters: []
@@ -270,13 +276,12 @@ drop_logs:
 logs_max_body_size: 10000
 
 logs: # Log exporter setting
-  queueSizeBytes: 67108864 # 64Mi
+  MiBPerMinute: 1.0666666666666667 # 64Mi / 60m
   consumers: 8
   storage:
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000
@@ -291,10 +296,10 @@ logs: # Log exporter setting
     check_interval: 5s
 
 metrics: # metrics exporter setting
-  queueSizeBytes: 134217728 # 128Mi shared default
+  MiBPerMinute: 2.1333333333333333 # 128Mi / 60m
   consumers: 8
   victoriametrics:
-    queueSizeBytes: 134217728 # 128Mi
+    MiBPerMinute: 2.1333333333333333 # 128Mi / 60m
     # Documented per-store PVC size for the external StatefulSet implementation; inert for this hostPath DaemonSet.
     storage:
       size: "5Gi"
@@ -302,7 +307,6 @@ metrics: # metrics exporter setting
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000

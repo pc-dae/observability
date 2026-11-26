@@ -1,11 +1,14 @@
 {{- $logs := default dict .Values.logs -}}
 {{- $metrics := default dict .Values.metrics -}}
-{{- $victoriametrics := default dict .Values.victoriametrics -}}
-{{- $loki := default dict .Values.loki -}}
-{{- $logsQueueBytes := default 67108864 $logs.queueSizeBytes -}}
-{{- $metricsQueueBytes := default 134217728 $metrics.queueSizeBytes -}}
-{{- $victoriametricsQueueBytes := default 134217728 $victoriametrics.queueSizeBytes -}}
-{{- $lokiQueueBytes := default 67108864 $loki.queueSizeBytes -}}
+{{- $victoriametrics := default dict $metrics.victoriametrics -}}
+{{- $loki := default dict $logs.loki -}}
+{{- $maxElapsedMinutes := int .Values.maxElapsedMinutes -}}
+{{- $rateHeadroomPct := float64 .Values.rateHeadroomPct -}}
+{{- $storageOverheadPct := float64 .Values.storageOverheadPct -}}
+{{- $logsMiBPerMinute := float64 $logs.MiBPerMinute -}}
+{{- $metricsMiBPerMinute := float64 $metrics.MiBPerMinute -}}
+{{- $victoriametricsMiBPerMinute := float64 $victoriametrics.MiBPerMinute -}}
+{{- $lokiMiBPerMinute := float64 $loki.MiBPerMinute -}}
 {{- $vmValues := default dict .Values.targets.victoriametrics -}}
 {{- $vmWal := default dict $vmValues.wal -}}
 {{- $vmProtocol := default "prometheusremotewrite" $vmValues.protocol -}}
@@ -14,39 +17,39 @@
 {{- $logsStoreQueueBytes := 0 -}}
 {{- if .Values.targets.splunk.enabled -}}
 {{- if eq .Values.mode "forward" -}}
-{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (dig "forward_logs" "queueSizeBytes" $logsQueueBytes $logs) -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "forward_logs" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- else -}}
-{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (dig "splunk_hec" "queueSizeBytes" $logsQueueBytes $logs) -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
 {{- $metricsStoreQueueBytes := 0 -}}
 {{- if .Values.targets.newrelic.enabled -}}
 {{- if eq .Values.mode "forward" -}}
-{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (dig "forward_metrics" "queueSizeBytes" $metricsQueueBytes $metrics) (dig "newrelic_logs" "queueSizeBytes" $metricsQueueBytes $metrics) -}}
+{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "forward_metrics" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) (include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic_logs" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- else -}}
-{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (dig "newrelic" "queueSizeBytes" $metricsQueueBytes $metrics) -}}
+{{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
 {{- $victoriametricsStoreQueueBytes := 0 -}}
 {{- if $vmUsesPersistentStorage -}}
 {{- if eq .Values.mode "forward" -}}
-{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (dig "forward_victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics) -}}
+{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "forward_victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- else -}}
-{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (dig "victoriametrics" "queueSizeBytes" $victoriametricsQueueBytes $victoriametrics) -}}
+{{- /* For PRW this is a WAL store budget; remote_write_queue.queue_size remains item-based. */ -}}
+{{- $victoriametricsStoreQueueBytes = add $victoriametricsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
 {{- $lokiStoreQueueBytes := 0 -}}
 {{- if .Values.targets.loki.enabled -}}
 {{- if eq .Values.mode "forward" -}}
-{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (dig "forward_loki" "queueSizeBytes" $lokiQueueBytes $loki) -}}
+{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "forward_loki" "MiBPerMinute" $lokiMiBPerMinute $loki) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- else -}}
-{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (dig "loki" "queueSizeBytes" $lokiQueueBytes $loki) -}}
+{{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $loki) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
-{{- $queueBytes := add $logsStoreQueueBytes $metricsStoreQueueBytes $victoriametricsStoreQueueBytes $lokiStoreQueueBytes -}}
 {{- $prwBytes := 0 -}}
 {{- if and $vmValues.enabled (not $vmUsesPersistentStorage) -}}
-{{- $prwBytes = mul (int (default 20000 $metrics.queueSize)) 1024 -}}
+{{- $prwBytes = mul (int (default 20000 $victoriametrics.queueSize)) 1024 -}}
 {{- end -}}
 {{- $logsFloorSize := default "5Gi" $logs.storage.size | toString -}}
 {{- $metricsFloorSize := default "5Gi" $metrics.storage.size | toString -}}
@@ -60,11 +63,10 @@
 {{- if regexMatch "^[1-9][0-9]*Gi$" $metricsFloorSize }}{{- $metricsFloorGi = int (trimSuffix "Gi" $metricsFloorSize) }}{{- end -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize }}{{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) }}{{- end -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $lokiFloorSize }}{{- $lokiFloorGi = int (trimSuffix "Gi" $lokiFloorSize) }}{{- end -}}
-{{- $scaledGiBytes := mul 4 1073741824 -}}
-{{- $logsSizeGi := max $logsFloorGi (int (div (add (mul $logsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
-{{- $metricsSizeGi := max $metricsFloorGi (int (div (add (mul $metricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
-{{- $victoriametricsSizeGi := max $victoriametricsFloorGi (int (div (add (mul $victoriametricsStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
-{{- $lokiSizeGi := max $lokiFloorGi (int (div (add (mul $lokiStoreQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes)) -}}
+{{- $logsSizeGi := max $logsFloorGi (include "otel.pvcGi" (dict "sumBytes" $logsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
+{{- $metricsSizeGi := max $metricsFloorGi (include "otel.pvcGi" (dict "sumBytes" $metricsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
+{{- $victoriametricsSizeGi := max $victoriametricsFloorGi (include "otel.pvcGi" (dict "sumBytes" $victoriametricsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
+{{- $lokiSizeGi := max $lokiFloorGi (include "otel.pvcGi" (dict "sumBytes" $lokiStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -246,7 +248,7 @@ spec:
                   exit 0
 
           resources:
-            {{- include "otel.collectorResources" (dict "Q" $queueBytes "prwBytes" $prwBytes "reqFloorBytes" 536870912 "limitFloorBytes" 3221225472 "cpuRequestMillicores" 250 "override" (default dict .Values.resources)) | nindent 12 }}
+            {{- include "otel.collectorResources" (dict "prwBytes" $prwBytes "requestMemoryBytes" 209715200 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 50 "override" (default dict .Values.resources)) | nindent 12 }}
 
           ports:
             - name: otlp
