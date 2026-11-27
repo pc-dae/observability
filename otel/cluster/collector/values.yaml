@@ -106,6 +106,12 @@ storage: # Not currently used, uses default storage class
 # Collector resources are computed by obs-lib's otel.collectorResources helper.
 # Set individual resources.requests/limits fields here or with --set to override computed values.
 
+# Queue sizing uses binary MiB (1 MiB = 1,048,576 bytes). maxElapsedMinutes is the single source for both
+# persistent queue budgets and retry_on_failure.max_elapsed_time.
+maxElapsedMinutes: 60
+rateHeadroomPct: 25
+storageOverheadPct: 25
+
 draining:
   terminationGracePeriodSeconds: 120
   preStop:
@@ -138,29 +144,26 @@ metrics: # Metrics exporter settings
     # Options: none | basic | normal | detailed. Detailed adds histogram cardinality (http.*/rpc.*).
     metricsLevel: detailed
   consumers: 8
-  # Per-queue byte budgets for the persistent sending queues (sizer: bytes).
-  # Each value is the max SERIALIZED bytes buffered on disk per exporter.
-  # Defaults sized for ~1h of buffering at current rates (assumptions: ~400 B/metric-point, ~1 KiB/log-record).
-  # VALIDATE/TUNE from real data: rate(otelcol_exporter_enqueue_size_bytes_sum) * 3600  (requires detailed telemetry).
-  queueSizeBytes: 134217728        # 128Mi shared default (otlp_http/metrics, NewRelic metrics)
+  # Per-exporter serialized traffic rates. Queue bytes = ceil(MiBPerMinute × 1MiB × maxElapsedMinutes
+  # × (1 + rateHeadroomPct/100)). Defaults preserve the previous 60-minute queue budgets.
+  MiBPerMinute: 2.13 # 128Mi / 60m (otlp_http/metrics)
   ksm_metrics:
-    queueSizeBytes: 134217728      # 128Mi (otlp_http/ksm_metrics)
+    MiBPerMinute: 2.13 # 128Mi / 60m
   newrelic_logs:
-    queueSizeBytes: 16777216       # 16Mi (otlp_http/newrelic_logs)
+    MiBPerMinute: 0.26 # 16Mi / 60m
   victoriametrics:
-    queueSizeBytes: 805306368      # 768Mi (otlp_http/victoriametrics)
+    MiBPerMinute: 12.8 # 768Mi / 60m
     storage:
-      size: "5Gi"                 # Minimum PVC size for the separate VictoriaMetrics queue store.
+      size: "5Gi" # Minimum PVC size for the separate VictoriaMetrics queue store.
   storage:
     # Minimum metrics-store PVC size (floor). Express in Gi. The actual PVC is auto-computed by the
-    # StatefulSet as: max(this floor, sum(metrics, ksm_metrics, newrelic_logs queueSizeBytes) * 1.25), rounded up to Gi.
+    # StatefulSet from the sum of exporter queue budgets plus storageOverheadPct, rounded up to Gi.
     # VictoriaMetrics has a separate PVC, configured by metrics.victoriametrics.storage.size.
-    # 1.25 = 25% headroom for bbolt page overhead + compaction scratch. With current budgets
-    # even with all targets enabled, the computed value (~1.27Gi) is below this floor.
+    # The default storageOverheadPct=25 covers bbolt page overhead + compaction scratch. With current budgets
+    # the computed metrics-store value ((128Mi + 128Mi + 16Mi) × 1.25 = 340Mi, ~0.33Gi) is below this floor.
     size: 5Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000

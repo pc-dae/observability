@@ -1,24 +1,25 @@
-{{- $sharedQueueBytes := default 134217728 .Values.metrics.queueSizeBytes -}}
-{{- $queueBytes := add $sharedQueueBytes (dig "ksm_metrics" "queueSizeBytes" $sharedQueueBytes .Values.metrics) (dig "newrelic_logs" "queueSizeBytes" $sharedQueueBytes .Values.metrics) -}}
+{{- $maxElapsedMinutes := int .Values.maxElapsedMinutes -}}
+{{- $rateHeadroomPct := float64 .Values.rateHeadroomPct -}}
+{{- $storageOverheadPct := float64 .Values.storageOverheadPct -}}
+{{- $sharedMiBPerMinute := float64 .Values.metrics.MiBPerMinute -}}
+{{- $sharedQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" $sharedMiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
+{{- $ksmQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" (dig "ksm_metrics" "MiBPerMinute" $sharedMiBPerMinute .Values.metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
+{{- $newrelicLogsQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic_logs" "MiBPerMinute" $sharedMiBPerMinute .Values.metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
+{{- $queueBytes := add $sharedQueueBytes $ksmQueueBytes $newrelicLogsQueueBytes -}}
 {{- $floorSize := default "5Gi" .Values.metrics.storage.size | toString -}}
 {{- $floorGi := 5 -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $floorSize -}}
 {{- $floorGi = int (trimSuffix "Gi" $floorSize) -}}
 {{- end -}}
-{{- $victoriametricsQueueBytes := dig "victoriametrics" "queueSizeBytes" $sharedQueueBytes .Values.metrics -}}
-{{- $resourceQueueBytes := $queueBytes -}}
-{{- if .Values.targets.victoriametrics.enabled -}}
-{{- $resourceQueueBytes = add $resourceQueueBytes $victoriametricsQueueBytes -}}
-{{- end -}}
+{{- $victoriametricsQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" (dig "victoriametrics" "MiBPerMinute" $sharedMiBPerMinute .Values.metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
 {{- $victoriametricsFloorSize := default "5Gi" (dig "victoriametrics" "storage" "size" "5Gi" .Values.metrics) | toString -}}
 {{- $victoriametricsFloorGi := 5 -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize -}}
 {{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) -}}
 {{- end -}}
-{{- $scaledGiBytes := mul 4 1073741824 -}}
-{{- $computedGi := int (div (add (mul $queueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes) -}}
+{{- $computedGi := include "otel.pvcGi" (dict "sumBytes" $queueBytes "storageOverheadPct" $storageOverheadPct) | int -}}
 {{- $sizeGi := max $floorGi $computedGi -}}
-{{- $victoriametricsComputedGi := int (div (add (mul $victoriametricsQueueBytes 5) (sub $scaledGiBytes 1)) $scaledGiBytes) -}}
+{{- $victoriametricsComputedGi := include "otel.pvcGi" (dict "sumBytes" $victoriametricsQueueBytes "storageOverheadPct" $storageOverheadPct) | int -}}
 {{- $victoriametricsSizeGi := max $victoriametricsFloorGi $victoriametricsComputedGi -}}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -168,7 +169,7 @@ spec:
                   exit 0
 
           resources:
-            {{- include "otel.collectorResources" (dict "Q" $resourceQueueBytes "prwBytes" 0 "reqFloorBytes" 536870912 "limitFloorBytes" 1610612736 "cpuRequestMillicores" 250 "override" (default dict .Values.resources)) | nindent 12 }}
+            {{- include "otel.collectorResources" (dict "prwBytes" 0 "requestMemoryBytes" 550502400 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 15 "override" (default dict .Values.resources)) | nindent 12 }}
 
           args:
             - --config=/conf/collector.yaml

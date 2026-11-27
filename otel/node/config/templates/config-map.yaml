@@ -2,8 +2,12 @@
 {{- include "otel.validateCluster" . }}
 {{ $logs := default dict .Values.logs }}
 {{ $metrics := default dict .Values.metrics }}
-{{- $logsQueueBytes := default 67108864 $logs.queueSizeBytes }}
-{{- $metricsQueueBytes := default 134217728 $metrics.queueSizeBytes }}
+{{- $maxElapsedMinutes := int .Values.maxElapsedMinutes }}
+{{- $rateHeadroomPct := float64 .Values.rateHeadroomPct }}
+{{- $retryMaxElapsed := printf "%dm" $maxElapsedMinutes }}
+{{- $logsQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" $logs.MiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+{{- $metricsQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" $metrics.MiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+{{- $queueGaugeExporters := dict "otlp_http/logs" ($logs.MiBPerMinute | float64) "otlp_http/metrics" ($metrics.MiBPerMinute | float64) }}
 {{- $platform := include "otel.platformValues" . | fromYaml }}
 {{- /* hostSuffix added to the VictoriaMetrics node labels, see otel.nodeNameStatements */}}
 {{- $vmNodePaths := list (dict "path" "datapoint.attributes[\"node\"]") (dict "path" "datapoint.attributes[\"nodename\"]") }}
@@ -12,6 +16,11 @@
 {{- $vm := .Values.targets.victoriametrics.enabled }}
 {{- $splunk := .Values.targets.splunk.enabled }}
 {{- $vmOtlp := and $vm .Values.targets.victoriametrics.includeResourceMetrics }}
+{{- if $vm }}
+{{- $_ := set $queueGaugeExporters "otlp_http/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $metrics.MiBPerMinute $metrics | float64) }}
+{{- end }}
+{{- $queueGaugeExporterIDs := keys $queueGaugeExporters | sortAlpha }}
+{{- $queueGaugeExporterPattern := printf "^(%s)$" (join "|" $queueGaugeExporterIDs) }}
 {{- $sendLogs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled }}
 
 extensions:
@@ -105,7 +114,7 @@ receivers:
                 otelcol_component: node
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_exporter_enqueue_size_bytes_(sum|count|bucket)|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
               action: keep
 
   {{- if $vm }}
@@ -488,6 +497,40 @@ receivers:
       type: k8s_container
 
 processors:
+
+  # Clone queue capacity so dashboards can overlay configured MiB/min ceilings without changing collector telemetry.
+  metricstransform/queue_configured_gauges:
+    transforms:
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_configured_mib_per_min
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_headroom_pct
+      - include: otelcol_exporter_queue_capacity
+        match_type: strict
+        action: insert
+        new_name: otel_queue_ceiling_mib_per_min
+
+  transform/queue_configured_gauges:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          {{- range $exporter := $queueGaugeExporterIDs }}
+          {{- $rate := index $queueGaugeExporters $exporter | float64 }}
+          - set(value_double, Double({{ $rate }})) where metric.name == "otel_queue_configured_mib_per_min" and attributes["exporter"] == {{ $exporter | quote }}
+          - set(value_double, Double({{ mulf $rate (addf 1.0 (divf $rateHeadroomPct 100.0)) }})) where metric.name == "otel_queue_ceiling_mib_per_min" and attributes["exporter"] == {{ $exporter | quote }}
+          {{- end }}
+          - set(value_double, Double({{ $rateHeadroomPct }})) where metric.name == "otel_queue_headroom_pct"
+
+  # Drop clones for collector exporters that have no MiB/min queue budget; preserve the original capacity metric.
+  filter/queue_configured_gauges:
+    metrics:
+      datapoint:
+        - 'IsMatch(metric.name, "^otel_queue_(configured_mib_per_min|headroom_pct|ceiling_mib_per_min)$") and not IsMatch(attributes["exporter"], {{ $queueGaugeExporterPattern | quote }})'
 
   # node_usage
   {{- if $nr }}
@@ -1146,7 +1189,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $logs.initialInterval }}
       max_interval: {{ default "30s" $logs.maxInterval }}
-      max_elapsed_time: {{ default "1h" $logs.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
 
   otlp_http/metrics:
     endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4322"
@@ -1164,7 +1207,7 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
 
   {{- if $vm }}
   otlp_http/victoriametrics:
@@ -1176,14 +1219,14 @@ exporters:
     sending_queue:
       enabled: true
       num_consumers: {{ default 8 $metrics.consumers }}
-      queue_size: {{ dig "victoriametrics" "queueSizeBytes" $metricsQueueBytes $metrics | int }}
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "victoriametrics" "MiBPerMinute" $metrics.MiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
       sizer: bytes
       storage: file_storage/victoriametrics
     retry_on_failure:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
-      max_elapsed_time: {{ default "1h" $metrics.maxElapsed }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
 connectors:
@@ -1250,6 +1293,9 @@ service:
         - prometheus/self
       processors:
         - memory_limiter
+        - metricstransform/queue_configured_gauges
+        - transform/queue_configured_gauges
+        - filter/queue_configured_gauges
         {{- if .Values.debug.enabled }}
         - transform/add_pipeline_self
         {{- end }}

@@ -1,5 +1,5 @@
 mceDnsSuffix: ""
-imageVersion: 0.153.0
+imageVersion: 0.162.0
 replicas: 3
 logLevel: info
 clusterType: osc # crc for OpenShift Local, osc for OpenShift, eks for AWS EKS, k8s for any other Kubernetes cluster
@@ -108,16 +108,24 @@ readinessProbe:
   successThreshold: 1
   failureThreshold: 3
 
-# Persistent queue stores use 10x the gateway byte budgets. PVCs are sized as max(storage.size,
-# 1.25 × the sum of enabled store queue budgets), rounded up to Gi.
+# Queue sizing uses binary MiB (1 MiB = 1,048,576 bytes). maxElapsedMinutes is the single source for both
+# persistent queue/WAL budgets and retry_on_failure.max_elapsed_time. Forwarder rates preserve the previous
+# 10x gateway byte budgets; PVCs add storageOverheadPct separately.
+maxElapsedMinutes: 60
+rateHeadroomPct: 0
+storageOverheadPct: 25
+
 logs:
-  queueSizeBytes: 671088640 # 640Mi shared default; per-exporter overrides may be set below this block.
+  MiBPerMinute: 10.666666666666666 # 640Mi / 60m shared default; per-exporter overrides may be set below.
+  loki: # Dedicated persistent queue store settings
+    MiBPerMinute: 10.666666666666666 # 640Mi / 60m
+    storage:
+      size: "5Gi"
   consumers: 12
   storage:
     size: 50Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 1000
     sendBatchMaxSize: 2000
@@ -133,14 +141,12 @@ logs:
     check_interval: 5s
 
 metrics:
-  queueSizeBytes: 1342177280 # 1280Mi shared default; per-exporter overrides may be set below this block.
-  queueSize: 200000
+  MiBPerMinute: 21.333333333333332 # 1280Mi / 60m shared default; per-exporter overrides may be set below.
   consumers: 12
   storage:
     size: 50Gi
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   batch:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000
@@ -155,14 +161,11 @@ metrics:
     rebound_trigger_threshold_mib: 10
     check_interval: 5s
   victoriametrics: # Dedicated persistent queue store settings for the opt-in OTLP path
-    queueSizeBytes: 1342177280 # 1280Mi (10x gateway VictoriaMetrics budget)
+    # Also sizes the PRW WAL PVC while remote_write_queue.queue_size remains item-based.
+    MiBPerMinute: 21.333333333333332 # 1280Mi / 60m (10x gateway VictoriaMetrics budget)
+    queueSize: 200000
     storage:
       size: "5Gi"
-
-loki: # Dedicated persistent queue store settings
-  queueSizeBytes: 671088640 # 640Mi
-  storage:
-    size: "5Gi"
 
 # Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for
 # outbound TLS exporters. Only needed where endpoints are signed by a private CA
