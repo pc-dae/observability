@@ -1,7 +1,7 @@
 apiVersion: v2
 name: gateway-config
-version: 0.2.20
+version: 0.2.21
 dependencies:
   - name: obs-lib
-    version: 0.1.6
+    version: 0.1.7
     repository: file://../../../lib/obs-lib

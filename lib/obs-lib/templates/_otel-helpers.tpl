@@ -90,6 +90,60 @@ prwBytes)), using the override's requests.memory when set. Returns YAML for use 
 {{- end }}
 
 {{/*
+Init container that repairs the prometheus_remote_write exporter's WAL before the collector opens it. A SIGKILL, e.g.
+an OOM kill, during a write leaves a partial entry at the end of the tail segment, and the exporter then fails to start
+with "log corrupt". Entries are a uvarint length followed by the data, so truncating the tail segment after its last
+complete entry repairs it, losing only the write in progress. The caller supplies root, the WAL directory, and the
+volume holding it, mounted at /var/lib/otelcol/victoriametrics.
+*/}}
+{{- define "otel.walRepairContainer" -}}
+- name: repair-wal
+  image: {{ include "corp.image" (list .root "docker.io/library/busybox:stable-musl") }}
+  command:
+    - sh
+    - -c
+    - |
+      set -u
+      WAL={{ printf "%s/prom_remotewrite" .directory | quote }}
+      [ -d "$WAL" ] || { echo "No WAL at $WAL"; exit 0; }
+      cd "$WAL" || exit 1
+      rm -f ./*.TEMP
+      TAIL=$(ls | grep -E '^[0-9]{20}(\.START|\.END)?$' | sort | tail -n 1)
+      [ -n "$TAIL" ] || { echo "WAL $WAL is empty"; exit 0; }
+      SIZE=$(stat -c %s "$TAIL")
+      OFF=0
+      while [ "$OFF" -lt "$SIZE" ]; do
+        LEN=0; SHIFT=0; N=0; DONE=0
+        for B in $(od -An -v -tu1 -j "$OFF" -N 10 "$TAIL"); do
+          N=$((N + 1)); LEN=$((LEN + ((B & 127) << SHIFT))); SHIFT=$((SHIFT + 7))
+          if [ "$B" -lt 128 ]; then DONE=1; break; fi
+        done
+        [ "$DONE" -eq 1 ] || break
+        END=$((OFF + N + LEN))
+        [ "$END" -le "$SIZE" ] || break
+        OFF=$END
+      done
+      if [ "$OFF" -lt "$SIZE" ]; then
+        echo "Truncating partial entry at the end of $WAL/$TAIL from $SIZE to $OFF bytes"
+        truncate -s "$OFF" "$TAIL"
+      else
+        echo "WAL $WAL tail segment $TAIL is intact"
+      fi
+  volumeMounts:
+    - name: {{ .volume }}
+      mountPath: /var/lib/otelcol/victoriametrics
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+{{- end }}
+
+{{/*
 Platform the cluster runs on, openshift for crc and osc clusters, kubernetes for eks and k8s clusters.
 */}}
 {{- define "otel.platform" -}}
