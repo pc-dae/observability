@@ -51,6 +51,7 @@
 {{- if and $vmValues.enabled (not $vmUsesPersistentStorage) -}}
 {{- $prwBytes = mul (int (default 20000 $victoriametrics.queueSize)) 1024 -}}
 {{- end -}}
+{{- $resources := include "otel.collectorResources" (dict "prwBytes" $prwBytes "requestMemoryBytes" 209715200 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 50 "override" (default dict .Values.resources)) | fromYaml -}}
 {{- $logsFloorSize := default "5Gi" $logs.storage.size | toString -}}
 {{- $metricsFloorSize := default "5Gi" $metrics.storage.size | toString -}}
 {{- $victoriametricsFloorSize := default "5Gi" $victoriametrics.storage.size | toString -}}
@@ -251,7 +252,7 @@ spec:
                   exit 0
 
           resources:
-            {{- include "otel.collectorResources" (dict "prwBytes" $prwBytes "requestMemoryBytes" 209715200 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 50 "override" (default dict .Values.resources)) | nindent 12 }}
+            {{- toYaml $resources | nindent 12 }}
 
           ports:
             - name: otlp
@@ -295,6 +296,11 @@ spec:
             - --config=/conf/collector.yaml
 
           env:
+            {{- with dig "limits" "memory" "" $resources }}
+            # Go GC soft limit, 80% of the memory limit, so the collector collects garbage harder before an OOM kill
+            - name: GOMEMLIMIT
+              value: {{ printf "%dMiB" (int64 (divf (mulf (include "otel.memoryBytes" . | float64) 0.8) 1048576.0)) | quote }}
+            {{- end }}
             {{- if eq .Values.mode "direct" }}
             {{- if .Values.targets.splunk.enabled }}
             - name: SPLUNK_HEC_TOKEN
