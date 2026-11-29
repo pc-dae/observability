@@ -59,33 +59,47 @@ disk (PVC), so it does not size memory. limits.memory = roundUp256Mi(max(limitFl
 prwBytes)), using the override's requests.memory when set. Returns YAML for use with fromYaml/toYaml.
 */}}
 {{- define "otel.collectorResources" -}}
+{{- /* Inputs from the caller's dict, available here as "." */ -}}
+{{- /* Bytes held by the prometheus_remote_write in-memory queue, 0 unless it is used without its WAL */ -}}
 {{- $prwBytes := int .prwBytes -}}
+{{- /* Chart's default memory request */ -}}
 {{- $requestMemoryBytes := int .requestMemoryBytes -}}
+{{- /* Smallest memory limit to set, 1Gi unless the caller gives one */ -}}
 {{- $limitFloorBytes := int (default 1073741824 .limitFloorBytes) -}}
+{{- /* The limit is rounded up to a multiple of 256Mi */ -}}
 {{- $chunkBytes := 268435456 -}}
 {{- $miBytes := 1048576 -}}
+{{- /* Size the limit from the request actually used: resources.requests.memory from values when set, otherwise the default */ -}}
 {{- $effectiveRequestMemoryBytes := $requestMemoryBytes -}}
 {{- with dig "requests" "memory" "" (default dict .override) -}}
 {{- $effectiveRequestMemoryBytes = include "otel.memoryBytes" . | float64 | ceil | int -}}
 {{- end -}}
+{{- /* Limit = twice the request, for working headroom, plus the in-memory PRW queue, and at least the floor */ -}}
 {{- $memLimitRawBytes := max $limitFloorBytes (add (mul $effectiveRequestMemoryBytes 2) $prwBytes) -}}
+{{- /* Round up to the next 256Mi: (raw + 256Mi - 1) / 256Mi, integer division, × 256Mi */ -}}
 {{- $memLimitBytes := mul (int (div (add $memLimitRawBytes (sub $chunkBytes 1)) $chunkBytes)) $chunkBytes -}}
+{{- /* Default request in Mi; an override's request replaces it in the merge below */ -}}
 {{- $memRequestMi := int (div $requestMemoryBytes $miBytes) -}}
+{{- /* CPU request as millicores, e.g. 250m, or whole cores, e.g. 1, when it is a multiple of 1000 */ -}}
 {{- $cpuRequestMillicores := int .cpuRequestMillicores -}}
 {{- $cpuRequest := printf "%dm" $cpuRequestMillicores -}}
 {{- if eq (mod $cpuRequestMillicores 1000) 0 -}}
 {{- $cpuRequest = printf "%d" (div $cpuRequestMillicores 1000) -}}
 {{- end -}}
+{{- /* Computed resources: CPU and memory requests and a memory limit, with no CPU limit so the collector is never throttled */ -}}
 {{- $computed := dict
       "requests" (dict "cpu" $cpuRequest "memory" (printf "%dMi" $memRequestMi))
       "limits" (dict "memory" (printf "%dMi" (div $memLimitBytes $miBytes))) -}}
+{{- /* Fields set in values (resources) replace the computed ones individually; deepCopy keeps $computed unchanged */ -}}
 {{- $override := default dict .override -}}
 {{- $resources := mergeOverwrite (deepCopy $computed) $override -}}
+{{- /* Fail rendering if the final memory request is above the final limit, which Kubernetes would reject */ -}}
 {{- $requestMemory := get (get $resources "requests") "memory" -}}
 {{- $limitMemory := get (get $resources "limits") "memory" -}}
 {{- if and $limitMemory (gt (include "otel.memoryBytes" $requestMemory | float64) (include "otel.memoryBytes" $limitMemory | float64)) -}}
 {{- fail (printf "resources.requests.memory (%s) must not exceed resources.limits.memory (%s)" $requestMemory $limitMemory) -}}
 {{- end -}}
+{{- /* Returned as YAML; callers turn it back into a dict with fromYaml */ -}}
 {{- $resources | toYaml -}}
 {{- end }}
 
