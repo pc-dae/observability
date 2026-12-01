@@ -1,9 +1,9 @@
 > **Confidentiality:** Internal
-> **Document Status:** DRAFT - REVIEWED BY AI
+> **Document Status:** DRAFT - UNREVIEWED
 
 # VictoriaMetrics
 
-The `victoria-metrics` Helm chart deploys a single node VictoriaMetrics metrics store on a Kind or AWS EKS cluster, as a metrics target for the otel gateway. It wraps the upstream [victoria-metrics-k8s-stack](https://github.com/VictoriaMetrics/helm-charts/tree/master/charts/victoria-metrics-k8s-stack) chart (0.95.0, VictoriaMetrics v1.153.0). Upstream settings go under the `victoria-metrics-k8s-stack:` key in `values.yaml`.
+The `victoria-metrics` Helm chart deploys a VictoriaMetrics metrics store as a metrics target for the otel gateway: a single node VMSingle on Kind clusters, or a horizontally scalable VMCluster on OpenShift and AWS EKS clusters, see [Cluster mode](#cluster-mode). It wraps the upstream [victoria-metrics-k8s-stack](https://github.com/VictoriaMetrics/helm-charts/tree/master/charts/victoria-metrics-k8s-stack) chart (0.95.0, VictoriaMetrics v1.153.0). Upstream settings go under the `victoria-metrics-k8s-stack:` key in `values.yaml`.
 
 Grafana, the dashboards and the datasource come from the [grafana](../grafana/README.md) chart in this repository.
 
@@ -11,8 +11,9 @@ Grafana, the dashboards and the datasource come from the [grafana](../grafana/RE
 
 | Component | Purpose |
 | --- | --- |
-| VictoriaMetrics operator | Manages the VMSingle resource |
-| VMSingle `vm` | Single node metrics store, 14 day retention, 10Gi volume. Its own metrics are scraped by the otel-cluster collector for the VictoriaMetrics - single-node dashboard. Self-scraping is disabled with `selfScrapeInterval: 0s`; set it to e.g. `30s` to store them without otel |
+| VictoriaMetrics operator | Manages the VMSingle or VMCluster resource |
+| VMSingle `vm`, `mode: single` | Single node metrics store, 14 day retention, 10Gi volume. Its own metrics are scraped by the otel-cluster collector for the VictoriaMetrics - single-node dashboard. Self-scraping is disabled with `selfScrapeInterval: 0s`; set it to e.g. `30s` to store them without otel |
+| VMCluster `vm`, `mode: cluster` | vmstorage, vminsert and vmselect, each with its own replicas, see [Cluster mode](#cluster-mode) |
 
 ### Metrics collection is off by default
 
@@ -74,8 +75,8 @@ upstream paths is also set under `victoria-metrics-k8s-stack:`, it wins over the
 local value.
 
 VMSingle does not horizontally scale — there is no replica knob; scaling VMSingle
-means increasing `resources` (vertical) and/or storage capacity. Cluster mode
-(`vmselect`/`vminsert`/`vmstorage`) is explicitly out of scope.
+means increasing `resources` (vertical) and/or storage capacity. To scale out, use
+cluster mode.
 
 Other upstream settings remain available under `victoria-metrics-k8s-stack:`. For
 example, set a storage class with:
@@ -88,6 +89,84 @@ victoria-metrics-k8s-stack:
         storageClassName: gp3
 ```
 
+## Cluster mode
+
+`mode: cluster` replaces the VMSingle with a [VMCluster](https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/), managed by the same operator. Use it on OpenShift and EKS clusters; Kind clusters keep the default, `mode: single`, whose output is unchanged.
+
+| Component | Kind | Service | Does |
+| --- | --- | --- | --- |
+| vmstorage | StatefulSet, one PVC per replica | `vmstorage-vm` | Stores the data. Each sample is written to `replicationFactor` vmstorage nodes |
+| vminsert | Deployment | `vminsert-vm:8480` | Receives writes and spreads them over the vmstorage nodes |
+| vmselect | StatefulSet, with a cache PVC | `vmselect-vm:8481` | Serves queries and vmui, reading from every vmstorage node |
+
+The local `scaling.cluster` values set the replicas, storage and resources, and `retention.period` sets the retention:
+
+```yaml
+mode: cluster
+retention:
+  period: 14d
+scaling:
+  cluster:
+    replicationFactor: 2  # Copies of each sample, must be <= vmstorage.replicas
+    vmstorage:
+      replicas: 3
+      storage: 20Gi
+      resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+    vminsert:
+      replicas: 2
+      resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+    vmselect:
+      replicas: 2
+      cacheStorage: 2Gi
+      resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}
+```
+
+`templates/release.yaml` maps them to `vmcluster.spec` in the upstream values. As in single mode, a path also set under `victoria-metrics-k8s-stack.vmcluster.spec` wins, e.g. a storage class, or a [horizontal pod autoscaler](https://docs.victoriametrics.com/operator/api/#vmcluster) for vminsert or vmselect:
+
+```yaml
+victoria-metrics-k8s-stack:
+  vmcluster:
+    spec:
+      vmstorage:
+        storage:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: gp3
+      vminsert:
+        hpa:
+          minReplicas: 2
+          maxReplicas: 6
+          metrics:
+            - type: Resource
+              resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+```
+
+The VMSingle's flags are carried over: vminsert has `-opentelemetry.usePrometheusNaming=false`, and vmselect has `-search.maxConcurrentRequests=4`. With `replicationFactor` above 1, vmselect also has `-dedup.minScrapeInterval=1ms`, which removes the copies of each sample it reads from the vmstorage nodes. With replicationFactor 2 the cluster keeps all its data, and keeps accepting writes, with one vmstorage node down. Adding vmstorage replicas spreads new data over them, but existing data isn't moved.
+
+Switching an existing cluster from single to cluster mode doesn't move the VMSingle's data; the VMCluster starts empty.
+
+### URLs
+
+Cluster mode URLs carry a tenant, `0`, and a component prefix:
+
+| Use | In the cluster | Through the ingress |
+| --- | --- | --- |
+| Prometheus remote write, the otel gateway's `targets.victoriametrics.endpoint` | `http://vminsert-vm.victoria-metrics.svc:8480/insert/0/prometheus/api/v1/write` | `https://victoria-metrics.<domain>/insert/0/prometheus/api/v1/write` |
+| OTLP, `targets.victoriametrics.otlpEndpoint` | `http://vminsert-vm.victoria-metrics.svc:8480/insert/0/opentelemetry/v1/metrics` | `https://victoria-metrics.<domain>/insert/0/opentelemetry/v1/metrics` |
+| Prometheus query API, the Grafana datasource URL | `http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus` | `https://victoria-metrics.<domain>/select/0/prometheus` |
+| vmui | `http://vmselect-vm.victoria-metrics.svc:8481/select/0/vmui/` | `https://victoria-metrics.<domain>/select/0/vmui/` |
+
+The `curl` examples in the [repository README](../README.md) work against the cluster with `vm=https://victoria-metrics.<domain>/select/0/prometheus`.
+
+### Ingress and Routes
+
+The host comes from the same `victoria-metrics-k8s-stack.vmsingle.ingress` values as in single mode, so an apps.yaml entry only needs `mode: cluster` added. `/insert` goes to vminsert and every other path to vmselect:
+
+- On `osc`, `templates/route.yaml` renders two edge Routes for the host, `victoria-metrics` to vmselect and `victoria-metrics-insert`, path `/insert`, to vminsert, served by the cluster's default wildcard certificate.
+- On other cluster types, `templates/ingress.yaml` renders one Ingress, `victoria-metrics`, with the `ingressClassName`, `annotations`, `hosts` and `tls` of `vmsingle.ingress`. The upstream chart's vmcluster ingresses aren't used, because they make one Ingress per component, and two Ingresses with the same TLS secret would make cert-manager issue the same certificate twice.
+
+The VMSingle and its Ingress are disabled in cluster mode, whatever `vmsingle.enabled` says.
+
 ## Chart dependencies
 
 The chart doesn't list the upstream victoria-metrics-k8s-stack chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `victoria-metrics-k8s-stack:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). The HelmRelease installs and updates the CRDs. Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.victoria-metrics-k8s-stack`.
@@ -96,7 +175,7 @@ The chart depends on the `obs-lib` library chart. `charts/` and `Chart.lock` are
 
 ## Corporate environments
 
-Set `global.corp.mirrorRegistry` and `global.corp.imagePullSecretName` to use a mirror registry and an image pull secret, see [obs-lib](../lib/obs-lib/README.md). The operator pulls the VMSingle image from the mirror, and the image pull secret is added to the VMSingle's spec. VictoriaMetrics doesn't connect outside the cluster with the default values, so it doesn't need the proxy or additional root CAs. pc-dae-gitops sets them from the `cluster-config` ConfigMap.
+Set `global.corp.mirrorRegistry` and `global.corp.imagePullSecretName` to use a mirror registry and an image pull secret, see [obs-lib](../lib/obs-lib/README.md). The operator pulls the VMSingle or VMCluster images from the mirror, and the image pull secret is added to the VMSingle's or VMCluster's spec. VictoriaMetrics doesn't connect outside the cluster with the default values, so it doesn't need the proxy or additional root CAs. pc-dae-gitops sets them from the `cluster-config` ConfigMap.
 
 ## Deploying with pc-dae-gitops
 

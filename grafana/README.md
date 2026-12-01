@@ -1,20 +1,23 @@
 > **Confidentiality:** Internal
-> **Document Status:** DRAFT - REVIEWED BY AI
+> **Document Status:** DRAFT - UNREVIEWED
 
 # Grafana
 
-The `grafana` Helm chart deploys Grafana on a Kind or AWS EKS cluster, with datasources for VictoriaMetrics and Loki and a set of Kubernetes dashboards. It wraps the upstream [grafana](https://github.com/grafana-community/helm-charts/tree/main/charts/grafana) chart (13.2.7, Grafana 13.2.3). Upstream settings go under the `grafana:` key in `values.yaml`.
+The `grafana` Helm chart deploys Grafana on a Kind, OpenShift or AWS EKS cluster, with datasources for VictoriaMetrics, Mimir and Loki and a set of Kubernetes dashboards. It wraps the upstream [grafana](https://github.com/grafana-community/helm-charts/tree/main/charts/grafana) chart (13.2.7, Grafana 13.2.3). Upstream settings go under the `grafana:` key in `values.yaml`.
 
 The Grafana chart now lives in the grafana-community repository; the copy in the `grafana` repository is no longer updated.
 
 ## Datasources
 
-| Name | UID | URL |
+| Name | UID | URL, set by `datasources.<uid>.url` |
 | --- | --- | --- |
-| VictoriaMetrics (default) | `victoriametrics` | `http://vmsingle-vm.victoria-metrics.svc:8428` |
-| Loki | `loki` | `http://loki.loki.svc:3100` |
+| VictoriaMetrics (default) | `victoriametrics` | `http://vmsingle-vm.victoria-metrics.svc:8428`, or `http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus` for the victoria-metrics chart's `mode: cluster` |
+| Mimir | `mimir` | `http://mimir-gateway.mimir.svc/prometheus`, only provisioned when `datasources.mimir.enabled` is true |
+| Loki | `loki` | `http://loki.loki.svc:3100`, or `http://loki-gateway.loki.svc` for the loki chart's `mode: distributed` |
 
-The URLs assume the [victoria-metrics](../victoria-metrics/README.md) and [loki](../loki/README.md) charts are deployed in namespaces of the same names. If they aren't, change the URLs under `grafana.datasources`.
+The URLs assume the [victoria-metrics](../victoria-metrics/README.md), [mimir](../mimir/README.md) and [loki](../loki/README.md) charts are deployed in namespaces of the same names. If they aren't, or a chart's mode changes, set the URLs under `datasources`. `templates/release.yaml` sets them on the data sources of the same uid under `grafana.datasources`, unless a data source there already has a `url`.
+
+The Prometheus dashboards have a data source variable, so they show VictoriaMetrics or Mimir. The New Relic Comparison dashboards use MetricsQL functions Mimir doesn't have, so they only work with VictoriaMetrics.
 
 ## Dashboards
 

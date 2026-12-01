@@ -6,6 +6,22 @@ The upstream grafana chart, with the global.corp settings added to .Values.grafa
 */}}
 {{- $corp := include "corp.settings" . | fromYaml }}
 {{- $values := deepCopy .Values.grafana }}
+{{- /* Set each provisioned data source's url from datasources.<uid>.url, unless it has one, and drop the ones whose
+datasources.<uid>.enabled is false */}}
+{{- $provisioned := dig "datasources" "datasources.yaml" "datasources" list $values }}
+{{- if $provisioned }}
+{{- $kept := list }}
+{{- range $provisioned }}
+{{- $local := get $.Values.datasources (.uid | default "") | default dict }}
+{{- if dig "enabled" true $local }}
+{{- if and (not .url) $local.url }}
+{{- $_ := set . "url" $local.url }}
+{{- end }}
+{{- $kept = append $kept . }}
+{{- end }}
+{{- end }}
+{{- include "obs.set" (dict "values" $values "path" (list "datasources" "datasources.yaml" "datasources") "value" $kept) }}
+{{- end }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
 {{- end }}

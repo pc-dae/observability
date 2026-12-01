@@ -2,5 +2,5 @@ apiVersion: v2
 name: obs-lib
 description: Helpers shared by the observability charts, for corporate environments and for deploying upstream charts with Flux
 type: library
-version: 0.1.7
+version: 0.1.8
 appVersion: "0.1.0"

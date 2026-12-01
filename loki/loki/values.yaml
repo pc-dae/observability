@@ -19,6 +19,12 @@ upstream:
     releaseName: ""
     timeout: 5m
 
+# monolithic: one Loki process with filesystem storage, the loki:3100 service, for Kind and small clusters.
+# distributed: Loki's microservices, each component scaled separately, with chunks and indexes in object storage, the
+# bundled MinIO, and the upstream nginx gateway as the single entry point, the loki-gateway:80 service. For OpenShift
+# and EKS. See README.md.
+mode: monolithic
+
 # Stable local configuration for the upstream Loki single-binary deployment, mapped to loki.singleBinary.resources,
 # loki.singleBinary.replicas and loki.loki.limits_config.retention_period by templates/release.yaml.
 # If one of those upstream paths is also set under loki:, the upstream value wins.
@@ -30,7 +36,48 @@ resources:
     memory: 1Gi
 
 scaling:
-  replicas: 1 # More than 1 needs shared object storage, see README
+  replicas: 1 # Monolithic mode only, more than 1 needs shared object storage, see README
+  # Distributed mode only, mapped to loki.<component>.replicas and, when set, loki.<component>.resources.
+  # Ingesters keep three copies of recent logs, replication_factor 3, so keep at least 3 of them.
+  distributed:
+    ingester:
+      replicas: 3
+      resources: {}
+    distributor:
+      replicas: 2
+      resources: {}
+    querier:
+      replicas: 2
+      resources: {}
+    queryFrontend:
+      replicas: 2
+      resources: {}
+    queryScheduler:
+      replicas: 2
+      resources: {}
+    indexGateway:
+      replicas: 2
+      resources: {}
+    compactor:
+      replicas: 1 # Only one compactor runs at a time
+      resources: {}
+    patternIngester: # Used by the Grafana Logs Drilldown app
+      replicas: 1
+      resources: {}
+    gateway: # nginx, routes each request path to its component
+      replicas: 2
+      resources: {}
+
+# Distributed mode only. The bundled MinIO, a single replica, holds the chunks, indexes and compactor delete requests,
+# mapped to loki.minio.persistence.size.
+storage:
+  minio:
+    size: 50Gi
+
+# Distributed mode only. The memcached chunks and results caches, loki.chunksCache and loki.resultsCache. They need
+# several GiB of memory, enable them when queries are slow.
+caches:
+  enabled: false
 
 retention:
   period: 168h # Go duration, 7 days. The compactor's retention_enabled is always true.
@@ -38,6 +85,8 @@ retention:
 # Values for the upstream loki chart, see https://github.com/grafana-community/helm-charts/tree/main/charts/loki
 # The corporate environment settings in global.corp are added to them, see templates/release.yaml
 # Single replica, monolithic mode with filesystem storage. Loki push and query API is loki:3100.
+# In distributed mode templates/release.yaml changes the deployment mode, storage, replication and gateway, see
+# README.md.
 loki:
   fullnameOverride: loki
   deploymentMode: Monolithic
@@ -99,7 +148,8 @@ loki:
 
 # Grafana Alloy DaemonSet that tails pod logs from /var/log/pods on each node and pushes them to Loki.
 # Disabled by default, Loki is a target for the otel gateway using the otlphttp exporter with
-# endpoint http://loki.<namespace>.svc:3100/otlp. Enable it to collect logs without otel.
+# endpoint http://loki.<namespace>.svc:3100/otlp, http://loki-gateway.<namespace>.svc/otlp in distributed mode.
+# Enable it to collect logs without otel. In distributed mode templates/release.yaml points loki.write at the gateway.
 # Values for the upstream alloy chart, apart from enabled, with the global.corp settings added
 alloy:
   enabled: false

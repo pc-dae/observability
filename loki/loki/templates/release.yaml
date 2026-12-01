@@ -12,9 +12,61 @@ the rest. The local defaults are not repeated under loki: in values.yaml, so cha
       "loki" (dict "limits_config" (dict "retention_period" .Values.retention.period))
 }}
 {{- $loki = merge $loki $localLoki }}
+{{- if not (has .Values.mode (list "monolithic" "distributed")) }}
+{{- fail (printf "mode %q is not one of monolithic, distributed" .Values.mode) }}
+{{- end }}
+{{- if eq .Values.mode "distributed" }}
+{{- /* Distributed mode. The settings that define the mode replace the monolithic ones in values.yaml: the deployment
+mode, object storage, replication, the gateway and no single binary. The rest are merged, so values set under loki:
+win: replicas and resources from scaling.distributed, persistence, the bundled MinIO and the ruler. */}}
+{{- include "obs.set" (dict "values" $loki "path" (list "deploymentMode") "value" "Distributed") }}
+{{- include "obs.set" (dict "values" $loki "path" (list "singleBinary" "replicas") "value" 0) }}
+{{- include "obs.set" (dict "values" $loki "path" (list "gateway" "enabled") "value" true) }}
+{{- include "obs.set" (dict "values" $loki "path" (list "loki" "storage" "type") "value" "s3") }}
+{{- include "obs.set" (dict "values" $loki "path" (list "loki" "commonConfig" "replication_factor") "value" 3) }}
+{{- include "obs.set" (dict "values" $loki "path" (list "loki" "compactor" "delete_request_store") "value" "s3") }}
+{{- range $loki.loki.schemaConfig.configs }}
+{{- $_ := set . "object_store" "s3" }}
+{{- end }}
+{{- /* The chart's MinIO is deprecated, its quay.io/minio images are no longer published. pgsty/silo is a MinIO fork
+with the same S3 API and the mc client, the image the mimir-distributed chart uses. The mc config path is writable
+on OpenShift. */}}
+{{- $silo := dict "repository" "pgsty/silo" "tag" "RELEASE.2026-09-03T13-18-01Z" }}
+{{- $localDistributed := dict
+      "ignoreMinioDeprecation" true
+      "minio" (dict
+        "enabled" true
+        "image" (deepCopy $silo)
+        "mcImage" (deepCopy $silo)
+        "configPathmc" "/tmp/minio/mc/"
+        "persistence" (dict "size" .Values.storage.minio.size))
+      "ruler" (dict "enabled" false)
+      "ingester" (dict "zoneAwareReplication" (dict "enabled" false) "persistence" (dict "enabled" true))
+      "compactor" (dict "persistence" (dict "enabled" true))
+      "indexGateway" (dict "persistence" (dict "enabled" true))
+      "patternIngester" (dict "enabled" true)
+}}
+{{- range $component, $config := .Values.scaling.distributed }}
+{{- $settings := dict "replicas" $config.replicas }}
+{{- with $config.resources }}
+{{- $_ := set $settings "resources" (deepCopy .) }}
+{{- end }}
+{{- $_ := set $localDistributed $component (merge (get $localDistributed $component | default dict) $settings) }}
+{{- end }}
+{{- $loki = merge $loki $localDistributed }}
+{{- if .Values.caches.enabled }}
+{{- include "obs.set" (dict "values" $loki "path" (list "chunksCache" "enabled") "value" true) }}
+{{- include "obs.set" (dict "values" $loki "path" (list "resultsCache" "enabled") "value" true) }}
+{{- end }}
+{{- /* The MinIO chart has no global registry */}}
+{{- $_ := set $loki.minio.image "repository" (include "corp.image" (list . $loki.minio.image.repository)) }}
+{{- $_ := set $loki.minio.mcImage "repository" (include "corp.image" (list . $loki.minio.mcImage.repository)) }}
+{{- include "obs.append" (dict "values" $loki "path" (list "minio" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- else }}
 {{- /* merge would replace an explicit loki.singleBinary.replicas: 0, so check the key is absent instead */}}
 {{- if not (hasKey $loki.singleBinary "replicas") }}
 {{- include "obs.set" (dict "values" $loki "path" (list "singleBinary" "replicas") "value" .Values.scaling.replicas) }}
+{{- end }}
 {{- end }}
 {{- /* Retention needs the compactor's retention enabled */}}
 {{- include "obs.set" (dict "values" $loki "path" (list "loki" "compactor" "retention_enabled") "value" true) }}
@@ -28,10 +80,32 @@ Ingress and render an edge Route (templates/route.yaml) served by the cluster de
 {{- if has .Values.clusterType (list "osc") }}
 {{- include "obs.set" (dict "values" $loki "path" (list "ingress" "enabled") "value" false) }}
 {{- end }}
+{{- /* In distributed mode the upstream Ingress routes paths to each component's service, including the disabled
+ruler's. Send every path to the gateway instead, with the loki.ingress hosts, class, annotations and TLS, as the
+in-cluster clients do. Values set under loki.gateway.ingress win. */}}
+{{- if and (eq .Values.mode "distributed") $loki.ingress.enabled }}
+{{- $hosts := list }}
+{{- range $loki.ingress.hosts }}
+{{- $hosts = append $hosts (dict "host" . "paths" (list (dict "path" "/" "pathType" "Prefix"))) }}
+{{- end }}
+{{- $gatewayIngress := dict "enabled" true "hosts" $hosts }}
+{{- range $key := list "ingressClassName" "annotations" "labels" "tls" }}
+{{- with get $loki.ingress $key }}
+{{- $_ := set $gatewayIngress $key . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $loki.gateway "ingress" (merge (get $loki.gateway "ingress" | default dict) $gatewayIngress) }}
+{{- include "obs.set" (dict "values" $loki "path" (list "ingress" "enabled") "value" false) }}
+{{- end }}
 {{- $name := .Values.upstream.loki.releaseName | default (printf "%s-upstream" .Release.Name) }}
 {{- include "obs.upstreamRelease" (dict "root" . "upstream" .Values.upstream.loki "name" $name "values" $loki) }}
 {{- if .Values.alloy.enabled }}
 {{- $alloy := omit (deepCopy .Values.alloy) "enabled" }}
+{{- if eq .Values.mode "distributed" }}
+{{- /* Push to the gateway, the loki service only exists in monolithic mode */}}
+{{- $content := replace "http://loki:3100/" "http://loki-gateway/" $alloy.alloy.configMap.content }}
+{{- include "obs.set" (dict "values" $alloy "path" (list "alloy" "configMap" "content") "value" $content) }}
+{{- end }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $alloy "path" (list "global" "image" "registry") "value" .) }}
 {{- end }}

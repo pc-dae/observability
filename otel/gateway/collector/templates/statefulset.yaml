@@ -2,6 +2,7 @@
 {{- $metrics := default dict .Values.metrics -}}
 {{- $victoriametrics := default dict $metrics.victoriametrics -}}
 {{- $loki := default dict $logs.loki -}}
+{{- $mimir := default dict $metrics.mimir -}}
 {{- $maxElapsedMinutes := int .Values.maxElapsedMinutes -}}
 {{- $rateHeadroomPct := float64 .Values.rateHeadroomPct -}}
 {{- $storageOverheadPct := float64 .Values.storageOverheadPct -}}
@@ -9,6 +10,8 @@
 {{- $metricsMiBPerMinute := float64 $metrics.MiBPerMinute -}}
 {{- $victoriametricsMiBPerMinute := float64 $victoriametrics.MiBPerMinute -}}
 {{- $lokiMiBPerMinute := float64 $loki.MiBPerMinute -}}
+{{- $mimirMiBPerMinute := float64 (default $metrics.MiBPerMinute $mimir.MiBPerMinute) -}}
+{{- $mimirEnabled := dig "mimir" "enabled" false .Values.targets -}}
 {{- $vmValues := default dict .Values.targets.victoriametrics -}}
 {{- $vmWal := default dict $vmValues.wal -}}
 {{- $vmProtocol := default "prometheusremotewrite" $vmValues.protocol -}}
@@ -47,6 +50,10 @@
 {{- $lokiStoreQueueBytes = add $lokiStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $loki) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
+{{- $mimirStoreQueueBytes := 0 -}}
+{{- if $mimirEnabled -}}
+{{- $mimirStoreQueueBytes = include "otel.queueBytes" (dict "MiBPerMinute" $mimirMiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
+{{- end -}}
 {{- $prwBytes := 0 -}}
 {{- if and $vmValues.enabled (not $vmUsesPersistentStorage) -}}
 {{- $prwBytes = mul (int (default 20000 $victoriametrics.queueSize)) 1024 -}}
@@ -56,18 +63,22 @@
 {{- $metricsFloorSize := default "5Gi" $metrics.storage.size | toString -}}
 {{- $victoriametricsFloorSize := default "5Gi" $victoriametrics.storage.size | toString -}}
 {{- $lokiFloorSize := default "5Gi" $loki.storage.size | toString -}}
+{{- $mimirFloorSize := default "5Gi" (dig "storage" "size" "" $mimir) | toString -}}
 {{- $logsFloorGi := 5 -}}
 {{- $metricsFloorGi := 5 -}}
 {{- $victoriametricsFloorGi := 5 -}}
 {{- $lokiFloorGi := 5 -}}
+{{- $mimirFloorGi := 5 -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $logsFloorSize }}{{- $logsFloorGi = int (trimSuffix "Gi" $logsFloorSize) }}{{- end -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $metricsFloorSize }}{{- $metricsFloorGi = int (trimSuffix "Gi" $metricsFloorSize) }}{{- end -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $victoriametricsFloorSize }}{{- $victoriametricsFloorGi = int (trimSuffix "Gi" $victoriametricsFloorSize) }}{{- end -}}
 {{- if regexMatch "^[1-9][0-9]*Gi$" $lokiFloorSize }}{{- $lokiFloorGi = int (trimSuffix "Gi" $lokiFloorSize) }}{{- end -}}
+{{- if regexMatch "^[1-9][0-9]*Gi$" $mimirFloorSize }}{{- $mimirFloorGi = int (trimSuffix "Gi" $mimirFloorSize) }}{{- end -}}
 {{- $logsSizeGi := max $logsFloorGi (include "otel.pvcGi" (dict "sumBytes" $logsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
 {{- $metricsSizeGi := max $metricsFloorGi (include "otel.pvcGi" (dict "sumBytes" $metricsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
 {{- $victoriametricsSizeGi := max $victoriametricsFloorGi (include "otel.pvcGi" (dict "sumBytes" $victoriametricsStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
 {{- $lokiSizeGi := max $lokiFloorGi (include "otel.pvcGi" (dict "sumBytes" $lokiStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
+{{- $mimirSizeGi := max $mimirFloorGi (include "otel.pvcGi" (dict "sumBytes" $mimirStoreQueueBytes "storageOverheadPct" $storageOverheadPct) | int) -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -106,6 +117,18 @@ spec:
         resources:
           requests:
             storage: {{ printf "%dGi" $victoriametricsSizeGi | quote }}
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName | quote }}
+        {{- end }}
+    {{- end }}
+    {{- if $mimirEnabled }}
+    - metadata:
+        name: otel-mimir-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ printf "%dGi" $mimirSizeGi | quote }}
         {{- if .Values.storage.storageClassName }}
         storageClassName: {{ .Values.storage.storageClassName | quote }}
         {{- end }}
@@ -280,7 +303,7 @@ spec:
             - name: ksm-metrics
               containerPort: 4327
               protocol: TCP
-            {{- if .Values.targets.victoriametrics.enabled }}
+            {{- if or .Values.targets.victoriametrics.enabled $mimirEnabled }}
             - name: vm-metrics
               containerPort: 4329
               protocol: TCP
@@ -378,6 +401,10 @@ spec:
             - name: otel-victoriametrics-storage
               mountPath: /var/lib/otelcol/victoriametrics
             {{- end }}
+            {{- if $mimirEnabled }}
+            - name: otel-mimir-storage
+              mountPath: /var/lib/otelcol/mimir
+            {{- end }}
             {{- if .Values.targets.loki.enabled }}
             - name: otel-loki-storage
               mountPath: /var/lib/otelcol/loki
@@ -436,6 +463,10 @@ spec:
             {{- if $vmUsesPersistentStorage }}
             - name: otel-victoriametrics-storage
               mountPath: /var/lib/otelcol/victoriametrics
+            {{- end }}
+            {{- if $mimirEnabled }}
+            - name: otel-mimir-storage
+              mountPath: /var/lib/otelcol/mimir
             {{- end }}
             {{- if .Values.targets.loki.enabled }}
             - name: otel-loki-storage

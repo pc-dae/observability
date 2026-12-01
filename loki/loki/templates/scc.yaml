@@ -1,7 +1,13 @@
 {{- /* On OpenShift (crc/osc) the upstream loki chart's hardcoded runAsUser/fsGroup 10001 is outside the
 namespace's allowed range, so bind the loki ServiceAccount to the nonroot-v2 SCC (RunAsAny fsGroup,
-non-root uid). Not needed on plain Kubernetes. clusterType is set from cluster-config, see the HelmRelease. */}}
+non-root uid). Not needed on plain Kubernetes. clusterType is set from cluster-config, see the HelmRelease.
+In distributed mode the gateway (uid 101), MinIO and its bucket job (uid 1000) and the memcached caches
+(uid 11211), when enabled, have their own ServiceAccounts with fixed uids too. */}}
 {{- if has .Values.clusterType (list "crc" "osc") }}
+{{- $serviceAccounts := list "loki" }}
+{{- if eq .Values.mode "distributed" }}
+{{- $serviceAccounts = concat $serviceAccounts (list "loki-gateway" "minio-sa" "loki-memcached") }}
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -12,7 +18,9 @@ roleRef:
   kind: ClusterRole
   name: system:openshift:scc:nonroot-v2
 subjects:
+  {{- range $serviceAccounts }}
   - kind: ServiceAccount
-    name: loki
-    namespace: {{ .Release.Namespace }}
+    name: {{ . }}
+    namespace: {{ $.Release.Namespace }}
+  {{- end }}
 {{- end }}

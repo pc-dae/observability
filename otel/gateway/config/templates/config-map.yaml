@@ -3,6 +3,7 @@
 {{ $logs := default dict .Values.logs }}
 {{ $metrics := default dict .Values.metrics }}
 {{ $victoriametrics := default dict $metrics.victoriametrics }}
+{{- $mimirStorage := default dict $metrics.mimir }}
 {{ $lokiStorage := default dict $logs.loki }}
 {{- $maxElapsedMinutes := int .Values.maxElapsedMinutes }}
 {{- $rateHeadroomPct := float64 .Values.rateHeadroomPct }}
@@ -10,6 +11,7 @@
 {{- $logsMiBPerMinute := float64 $logs.MiBPerMinute }}
 {{- $metricsMiBPerMinute := float64 $metrics.MiBPerMinute }}
 {{- $victoriametricsMiBPerMinute := float64 $victoriametrics.MiBPerMinute }}
+{{- $mimirMiBPerMinute := float64 (default $metrics.MiBPerMinute $mimirStorage.MiBPerMinute) }}
 {{- $lokiMiBPerMinute := float64 $lokiStorage.MiBPerMinute }}
 {{- $queueGaugeExporters := dict }}
 {{- $nr := .Values.targets.newrelic.enabled }}
@@ -21,7 +23,14 @@
 {{- $vmWALEnabled := dig "enabled" true $vmWal }}
 {{- $vmUsesPersistentStorage := and $vm (or (eq .Values.mode "forward") (and (eq .Values.mode "direct") (or (eq $vmProtocol "otlp") $vmWALEnabled))) }}
 {{- $vmUsesFileStorage := and $vm (or (eq .Values.mode "forward") (and (eq .Values.mode "direct") (eq $vmProtocol "otlp"))) }}
+{{- $mimir := dig "mimir" "enabled" false .Values.targets }}
+{{- /* The node and cluster collectors send Prometheus format metrics to the otlp/victoriametrics receiver when their
+targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, Mimir or both */}}
+{{- $promMetrics := or $vm $mimir }}
 {{- $loki := .Values.targets.loki.enabled }}
+{{- if and $mimir (ne .Values.mode "direct") }}
+{{- fail "targets.mimir is only supported when mode is 'direct', the forwarder has no Mimir target" }}
+{{- end }}
 {{- if and (ne .Values.mode "direct") (empty .Values.mceDnsSuffix) }}
 {{- fail "mceDnsSuffix must be set when mode is 'forward' (gateway forwards to <otelNamespace>-forwarder-*.<mceDnsSuffix>)" }}
 {{- end }}
@@ -30,8 +39,8 @@
 {{- $lokiNodeNameResource := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"k8s.node.name\"]") (dict "path" "attributes[\"host.name\"]") (dict "path" "attributes[\"host.id\"]") (dict "path" "attributes[\"kubernetes.host\"]"))) | trim }}
 {{- $lokiNodeNameLog := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"k8s.node.name\"]") (dict "path" "attributes[\"host.name\"]") (dict "path" "attributes[\"kubernetes.host\"]") (dict "path" "attributes[\"node\"]") (dict "path" "attributes[\"event.source.host\"]"))) | trim }}
 {{- $vmNodeName := include "otel.nodeNameStatements" (dict "root" . "paths" (list (dict "path" "attributes[\"node\"]") (dict "path" "attributes[\"nodename\"]") (dict "path" "attributes[\"created_by_name\"]" "when" "metric.name == \"kube_pod_info\" and attributes[\"created_by_kind\"] == \"Node\"") (dict "path" "attributes[\"owner_name\"]" "when" "metric.name == \"kube_pod_owner\" and attributes[\"owner_kind\"] == \"Node\""))) | trim }}
-{{- if not (or $nr $splunk $vm $loki) }}
-{{- fail "at least one of targets.newrelic, targets.splunk, targets.victoriametrics and targets.loki must be enabled" }}
+{{- if not (or $nr $splunk $vm $mimir $loki) }}
+{{- fail "at least one of targets.newrelic, targets.splunk, targets.victoriametrics, targets.mimir and targets.loki must be enabled" }}
 {{- end }}
 {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
 {{- if eq .Values.mode "forward" }}
@@ -48,6 +57,7 @@
 {{- if $vm }}
 {{- if eq $vmProtocol "otlp" }}{{- $_ := set $queueGaugeExporters "otlp_http/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- else }}{{- $_ := set $queueGaugeExporters "prometheus_remote_write/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- end }}
 {{- end }}
+{{- if $mimir }}{{- $_ := set $queueGaugeExporters "otlp_http/mimir" $mimirMiBPerMinute }}{{- end }}
 {{- if $loki }}{{- $_ := set $queueGaugeExporters "otlp_http/loki" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage | float64) }}{{- end }}
 {{- end }}
 {{- $queueGaugeExporterIDs := keys $queueGaugeExporters | sortAlpha }}
@@ -97,6 +107,23 @@ extensions:
     {{- if $metrics.compaction.enabled }}
     compaction:
         directory: /var/lib/otelcol/victoriametrics/compaction
+        on_start: {{ default false $metrics.compaction.on_start }}
+        cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
+        on_rebound: {{ default true $metrics.compaction.on_rebound }}
+        rebound_needed_threshold_mib: {{ default 100 $metrics.compaction.rebound_needed_threshold_mib }}
+        rebound_trigger_threshold_mib: {{ default 10 $metrics.compaction.rebound_trigger_threshold_mib }}
+        check_interval: {{ default "5s" $metrics.compaction.check_interval }}
+    {{- end }}
+  {{- end }}
+  {{- if $mimir }}
+  file_storage/mimir:
+    directory: /var/lib/otelcol/mimir
+    create_directory: true
+    recreate: true
+    timeout: 1s
+    {{- if $metrics.compaction.enabled }}
+    compaction:
+        directory: /var/lib/otelcol/mimir/compaction
         on_start: {{ default false $metrics.compaction.on_start }}
         cleanup_on_start: {{ default true $metrics.compaction.cleanup_on_start }}
         on_rebound: {{ default true $metrics.compaction.on_rebound }}
@@ -181,7 +208,8 @@ receivers:
       http:
         endpoint: 0.0.0.0:4327
 
-  {{- if $vm }}
+  {{- if $promMetrics }}
+  # Prometheus format metrics from the node and cluster collectors, for VictoriaMetrics and Mimir
   otlp/victoriametrics:
     protocols:
       http:
@@ -681,8 +709,8 @@ processors:
   {{- end }}
   {{- end }}
 
-  {{- if $vm }}
-  # Used by victoriametrics pipeline, the Kubernetes dashboards filter on the cluster label
+  {{- if $promMetrics }}
+  # Used by the victoriametrics and mimir pipelines, the Kubernetes dashboards filter on the cluster label
   transform/victoriametrics:
     error_mode: ignore
     metric_statements:
@@ -956,6 +984,26 @@ exporters:
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
+  {{- if $mimir }}
+  # Mimir converts OTLP to Prometheus format, so the gateway doesn't. Its otel_metric_suffixes_enabled limit gives the
+  # same metric names as the prometheus_remote_write exporter, so the dashboards work with both data sources
+  otlp_http/mimir:
+    endpoint: {{ .Values.targets.mimir.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "mimir" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" $mimirMiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default "8" $metrics.consumers | int }}
+      storage: file_storage/mimir
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
   {{- if and (eq .Values.mode "direct") $loki }}
   otlp_http/loki:
     endpoint: {{ .Values.targets.loki.endpoint | quote }}
@@ -1006,6 +1054,9 @@ service:
     - file_storage/metrics
     {{- if $vmUsesFileStorage }}
     - file_storage/victoriametrics
+    {{- end }}
+    {{- if $mimir }}
+    - file_storage/mimir
     {{- end }}
     {{- if $loki }}
     - file_storage/loki
@@ -1137,6 +1188,30 @@ service:
         {{- end }}
         {{- if .Values.pipelines.victoriametrics.debug }}
         - file/victoriametrics
+        {{- end }}
+    {{- end }}
+
+    {{- if $mimir }}
+    # Separate from the victoriametrics pipeline, each gets its own copy of the metrics, so a slow or failing
+    # VictoriaMetrics doesn't hold up Mimir, or the other way round
+    metrics/mimir:
+      receivers:
+        - otlp/victoriametrics
+        - prometheus/self
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_mimir
+        {{- end }}
+        - transform/victoriametrics
+        {{- if $vmNodeName }}
+        - transform/victoriametrics_node_name
+        {{- end }}
+        - batch/metrics
+      exporters:
+        - otlp_http/mimir
+        {{- if dig "mimir" "debug" false .Values.pipelines }}
+        - file/mimir
         {{- end }}
     {{- end }}
 

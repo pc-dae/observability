@@ -110,6 +110,22 @@ compares the cluster overview, host summary and workloads dashboards' panels wit
 
 `/mcp` shows each server's status. A server shows as failed if its binary isn't on the `PATH` or the port forward isn't running; start it and reconnect from `/mcp`.
 
+## Mimir, and scaling VictoriaMetrics and Loki
+
+The otel gateway can send the Prometheus format metrics to [Mimir](./mimir/README.md) as well as VictoriaMetrics, using OTLP and a pipeline of its own, see [otel](./otel/README.md#mimir). Grafana then has a Mimir data source beside the VictoriaMetrics one, set the grafana chart's `datasources.mimir.enabled` to true.
+
+The same dashboards work with both. Every Prometheus dashboard has a data source variable at the top, choose VictoriaMetrics or Mimir there. Mimir names the metrics and labels as the gateway's remote write exporter does for VictoriaMetrics, and the Kubernetes, OpenTelemetry, VictoriaMetrics and Loki dashboards' queries are all PromQL. The exceptions are the New Relic Comparison dashboards and `metrics-tests`, which use MetricsQL functions such as `topk_avg`, `rollup_increase` and `scrape_interval`, and ranges over expressions, which Mimir rejects, so they only work with VictoriaMetrics. Rates can differ slightly, as VictoriaMetrics' `rate` and `increase` don't extrapolate to the ends of the range as Prometheus and Mimir do.
+
+On OpenShift and EKS clusters the backends can run scaled out:
+
+| Chart | Setting | Deploys | In-cluster write and query URLs |
+| --- | --- | --- | --- |
+| [victoria-metrics](./victoria-metrics/README.md) | `mode: cluster` | VMCluster: vmstorage, vminsert and vmselect | `http://vminsert-vm.victoria-metrics.svc:8480/insert/0/prometheus/api/v1/write`, `http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus` |
+| [loki](./loki/README.md) | `mode: distributed` | Loki microservices behind the loki-gateway, with bundled MinIO | `http://loki-gateway.loki.svc/otlp`, `http://loki-gateway.loki.svc` |
+| [mimir](./mimir/README.md) | always | Mimir microservices behind the mimir-gateway, with bundled MinIO and Kafka | `http://mimir-gateway.mimir.svc/otlp`, `http://mimir-gateway.mimir.svc/prometheus` |
+
+Kind clusters keep the defaults, `mode: single` and `mode: monolithic`. Switching mode doesn't move the existing data. When the mode changes, change the otel gateway's endpoints, the grafana chart's `datasources` URLs and otel-cluster's `backends`, see [otel](./otel/README.md#victoriametrics-and-loki-metrics). The bundled MinIO and Kafka are single pods, the charts' READMEs describe using S3 instead.
+
 ## Querying VictoriaMetrics, the NRQL equivalent
 
 The otel collectors send the same metrics to New Relic and, when `targets.victoriametrics` is enabled, to VictoriaMetrics. New Relic is queried with NRQL; VictoriaMetrics is queried with [MetricsQL](https://docs.victoriametrics.com/victoriametrics/metricsql/), a superset of Prometheus' PromQL. This section shows how to run MetricsQL queries and how to translate NRQL into MetricsQL.

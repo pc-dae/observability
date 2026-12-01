@@ -1,9 +1,13 @@
 # crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
 clusterType: osc
 
+# single deploys a VMSingle, vertically scaled, for Kind clusters. cluster deploys a VMCluster, vmstorage, vminsert and
+# vmselect, each horizontally scaled, for OpenShift and EKS clusters, see scaling.cluster and README.md.
+mode: single
+
 # Local VMSingle capacity settings, mapped to vmsingle.spec.resources, vmsingle.spec.storage.resources.requests.storage
 # and vmsingle.spec.retentionPeriod by templates/release.yaml. If one of those paths is also set under
-# victoria-metrics-k8s-stack:, the upstream value wins.
+# victoria-metrics-k8s-stack:, the upstream value wins. Only used in single mode, cluster mode uses scaling.cluster.
 resources:
   requests:
     cpu: 100m
@@ -14,6 +18,38 @@ resources:
 # VMSingle is vertically scaled only: increase resources above and/or this storage capacity. It has no replicas.
 scaling:
   storage: 10Gi
+  # Cluster mode, mapped to vmcluster.spec by templates/release.yaml. If one of those paths is also set under
+  # victoria-metrics-k8s-stack:, the upstream value wins.
+  cluster:
+    # Copies of each sample, written to this many vmstorage nodes. The cluster keeps all its data with
+    # replicationFactor - 1 vmstorage nodes down; it must be less than or equal to vmstorage.replicas.
+    replicationFactor: 2
+    vmstorage: # StatefulSet, one PVC per replica. Each replica holds about replicationFactor / replicas of the data
+      replicas: 3
+      storage: 20Gi
+      resources:
+        requests:
+          cpu: 250m
+          memory: 1Gi
+        limits:
+          memory: 2Gi
+    vminsert: # Deployment, stateless, receives the writes
+      replicas: 2
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+    vmselect: # StatefulSet, stateless apart from its query cache, serves the queries and vmui
+      replicas: 2
+      cacheStorage: 2Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
 
 # VictoriaMetrics duration, for example 14d, 30d or 12h.
 retention:
@@ -43,8 +79,10 @@ victoria-metrics-k8s-stack:
     serviceMonitor:
       enabled: false # Only scraped when vmagent is enabled
 
+  # In cluster mode the VMSingle is disabled, and vmsingle.ingress, if enabled, gives the VMCluster's host instead,
+  # see templates/ingress.yaml and templates/route.yaml.
   vmsingle:
-    enabled: true
+    enabled: true # Set to false in cluster mode
     spec: # retentionPeriod, resources and storage.resources.requests.storage are set from retention, resources and scaling
       extraArgs:
         # Keep OTLP metric names in Prometheus form, avoiding doubled counter suffixes in dashboards.

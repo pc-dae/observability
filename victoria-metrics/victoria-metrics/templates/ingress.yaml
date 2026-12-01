@@ -1,0 +1,47 @@
+{{- /* Cluster mode on crc/k8s/eks: one Ingress for the VMCluster, /insert to vminsert and every other path to
+vmselect, from the vmsingle.ingress values, so a single host serves writes, queries and vmui. The upstream chart's
+vmcluster ingresses are one per component, and two Ingresses with the same tls secretName would make cert-manager
+issue the same certificate twice. In single mode the upstream chart renders the VMSingle's Ingress. osc uses Routes,
+see templates/route.yaml. */}}
+{{- $ingress := dig "vmsingle" "ingress" (dict) (index .Values "victoria-metrics-k8s-stack") }}
+{{- if and (eq .Values.mode "cluster") (not (has .Values.clusterType (list "osc"))) $ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: victoria-metrics
+  namespace: {{ .Release.Namespace }}
+  {{- with $ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ingress.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $ingress.hosts | default (list "") }}
+    - {{- with . }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          - path: /insert
+            pathType: Prefix
+            backend:
+              service:
+                name: vminsert-vm
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vmselect-vm
+                port:
+                  name: http
+    {{- end }}
+{{- end }}

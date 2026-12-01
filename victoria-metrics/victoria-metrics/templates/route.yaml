@@ -1,8 +1,11 @@
 {{- /* osc: edge-terminated Route served by the cluster default wildcard cert (no cert-manager, no local-ca-issuer).
-The upstream cert-manager Ingress is disabled on osc in release.yaml. crc/k8s keep the Ingress. */}}
+The upstream cert-manager Ingress is disabled on osc in release.yaml. crc/k8s keep the Ingress. In cluster mode, the
+same host has a Route for /insert to vminsert and a Route for every other path to vmselect, see templates/ingress.yaml
+for crc/k8s/eks. */}}
 {{- $vm := index .Values "victoria-metrics-k8s-stack" }}
 {{- $vmHosts := dig "vmsingle" "ingress" "hosts" (list) $vm }}
 {{- if and (has .Values.clusterType (list "osc")) $vmHosts }}
+{{- if eq .Values.mode "single" }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
@@ -17,4 +20,26 @@ spec:
     targetPort: http
   tls:
     termination: edge
+{{- else }}
+{{- range list (dict "name" "victoria-metrics" "service" "vmselect-vm" "path" "") (dict "name" "victoria-metrics-insert" "service" "vminsert-vm" "path" "/insert") }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  host: {{ index $vmHosts 0 }}
+  {{- with .path }}
+  path: {{ . }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ .service }}
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+{{- end }}
+{{- end }}
 {{- end }}
