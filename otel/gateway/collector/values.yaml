@@ -276,12 +276,12 @@ drop_logs:
   # node-ca image registry cert distribution logging — repeated cert CA update notices
   - 'image-registry\.openshift-image-registry\.svc'
 
-logging: # Log exporter setting
+logging: # Log exporter setting
   enabled: true
 
 # Persistent queue/WAL stores are sized from enabled exporter rates and storageOverheadPct, rounded up to Gi.
 # Logs, metrics, VictoriaMetrics, and Loki have separate PVC-backed stores.
-logs: # Log exporter setting
+logs: # Log exporter setting
   MiBPerMinute: 1.0666666666666667 # 64Mi / 60m shared default; per-exporter overrides may be set below.
   loki: # Dedicated persistent queue store settings
     MiBPerMinute: 1.0666666666666667 # 64Mi / 60m
