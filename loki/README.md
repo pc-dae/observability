@@ -79,7 +79,7 @@ The components are `ingester`, `distributor`, `querier`, `queryFrontend`, `query
 
 ### Object storage
 
-Distributed mode uses the upstream chart's bundled MinIO, a single-replica StatefulSet with two `storage.minio.size` volumes, erasure coded, so about `storage.minio.size` is usable. Its post-install job creates the `chunks` and `ruler` buckets. The MinIO images on quay.io are no longer published, so the chart uses `pgsty/silo`, a MinIO fork with the same S3 API and the `mc` client. The mimir-distributed chart uses the same image.
+Distributed mode uses the upstream chart's bundled MinIO, a single-replica StatefulSet with two `storage.minio.size` volumes, erasure coded, so about `storage.minio.size` is usable. Its post-install job creates the `chunks` and `ruler` buckets. Helm runs it once the release is ready, but the compactor exits until its bucket exists, so the upstream release is installed and upgraded without waiting (`disableWait`), and the job runs straight away. The MinIO images on quay.io are no longer published, so the chart uses `pgsty/silo`, a MinIO fork with the same S3 API and the `mc` client. The mimir-distributed chart uses the same image.
 
 > **Caveats:**
 > - MinIO is a single pod, so it's the one part of the deployment that isn't highly available. If it's down, ingesters keep recent logs and retry their flushes, but queries for older logs fail.

@@ -98,7 +98,13 @@ in-cluster clients do. Values set under loki.gateway.ingress win. */}}
 {{- include "obs.set" (dict "values" $loki "path" (list "ingress" "enabled") "value" false) }}
 {{- end }}
 {{- $name := .Values.upstream.loki.releaseName | default (printf "%s-upstream" .Release.Name) }}
-{{- include "obs.upstreamRelease" (dict "root" . "upstream" .Values.upstream.loki "name" $name "values" $loki) }}
+{{- $upstream := deepCopy .Values.upstream.loki }}
+{{- if and (eq .Values.mode "distributed") $loki.minio.enabled }}
+{{- /* The bundled MinIO creates the buckets in a post-install hook, which Helm runs once the release is ready, but the
+compactor exits until its bucket exists, so the release is never ready. Without waiting the hook runs straight away */}}
+{{- $_ := set $upstream "disableWait" true }}
+{{- end }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $loki) }}
 {{- if .Values.alloy.enabled }}
 {{- $alloy := omit (deepCopy .Values.alloy) "enabled" }}
 {{- if eq .Values.mode "distributed" }}
