@@ -38,6 +38,8 @@ dashboards:
 # The Prometheus type dashboards have a data source variable, so they show VictoriaMetrics or Mimir. The New Relic
 # Comparison dashboards use MetricsQL functions Mimir doesn't have, they only work with VictoriaMetrics.
 datasources:
+  # uid of the default data source, e.g. mimir, it must be provisioned, i.e. not disabled
+  default: victoriametrics
   victoriametrics:
     url: http://vmsingle-vm.victoria-metrics.svc:8428
   mimir:
@@ -72,6 +74,7 @@ grafana:
     passwordKey: admin-password
 
   # The urls are set from datasources above, the Mimir data source is removed unless datasources.mimir.enabled is true.
+  # isDefault is set on the data source whose uid is datasources.default.
   datasources:
     datasources.yaml:
       apiVersion: 1
@@ -80,7 +83,6 @@ grafana:
           uid: victoriametrics
           type: prometheus
           access: proxy
-          isDefault: true
           jsonData:
             prometheusType: Prometheus
             timeInterval: 30s
