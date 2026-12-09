@@ -1,0 +1,65 @@
+# Container image settings, see Building in the README.md
+image:
+  repository: docker.io/paulcarltondae/synthetic-prober
+  tag: 0.3.0
+
+# Endpoints (clusters/VMs) per worker. The manager discovers the fleet, splits it into
+# shards of this size and scales the worker StatefulSet to ceil(total / shardSize). Start
+# small (5) to exercise the sharding with a couple of workers; raise it (e.g. 500-1000) for
+# large VM fleets so the worker count stays manageable.
+shardSize: 5
+
+# How the manager finds the clusters to probe, those whose otel gateway has canary enabled.
+discovery:
+  # prometheus: a PromQL query against Mimir or VictoriaMetrics, for the synthetic_canary="true" label the gateway
+  # adds to its otelcol_process_uptime self-metric, see the otel gateway chart's canary value.
+  # newrelic: an NRQL query through NerdGraph for the synthetic.canary attribute, see newrelic below.
+  type: prometheus
+  prometheus:
+    url: http://mimir-gateway.mimir.svc/prometheus # Mimir's Prometheus API, /api/v1/query is appended
+    query: "" # Empty for the prober's default, group by (cluster) of the canary-labelled uptime metric
+    clusterLabel: cluster # The label holding the cluster name, the gateway sets cluster on its metrics
+
+# The manager (one replica) does discovery, writes the shard assignments to a ConfigMap and
+# scales the worker StatefulSet to match the fleet.
+manager:
+  discoveryWindow: "10 minutes ago" # newrelic discovery, inserted verbatim after NRQL SINCE, so it must include 'ago'
+  discoveryInterval: "5m"
+
+# Workers (a StatefulSet; the manager scales it) each probe the endpoints in their shard.
+# The StatefulSet's replica count is owned by the manager (the template omits it so GitOps
+# re-applies don't reset it), so there is no worker.replicas here.
+worker:
+  interval: "5s"
+  timeout: "10s"
+  refreshInterval: "30s" # How often a worker re-reads its shard file to pick up fleet changes.
+  # The gateway's OpenShift Route, %s is the cluster name
+  urlTemplate: "https://otel-gateway-metrics.apps.%s/v1/metrics"
+  # Probe URLs of clusters whose gateway isn't at urlTemplate's, e.g. kind and EKS clusters with their own ingress
+  # domain, cluster name: URL
+  urlOverrides: {}
+
+# newrelic discovery only.
+newrelic:
+  accountId: ""
+  # Created outside this chart, with the User API key in its apiKey key. Only the manager uses it.
+  secretName: synthetic-prober-newrelic
+  nerdgraphUrl: https://api.newrelic.com/graphql
+
+# Additional clusters/VMs to exclude from discovery (one per line in the mounted exclude.txt).
+exclude: []
+
+# A CA bundle the prober trusts instead of the image's, for gateway ingresses with certificates from a private CA. It
+# replaces the system roots, so it must include any public CAs the probes need.
+customCA:
+  enabled: false
+  configMapName: local-ca
+  key: CA.cer
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi

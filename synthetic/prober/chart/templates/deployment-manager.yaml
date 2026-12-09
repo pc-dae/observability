@@ -1,0 +1,127 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "synthetic-prober.manager.fullname" . }}
+  labels:
+    {{- include "synthetic-prober.labels" . | nindent 4 }}
+    app.kubernetes.io/component: manager
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "synthetic-prober.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: manager
+  template:
+    metadata:
+      labels:
+        {{- include "synthetic-prober.labels" . | nindent 8 }}
+        app.kubernetes.io/component: manager
+    spec:
+      serviceAccountName: {{ include "synthetic-prober.manager.fullname" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with include "corp.imagePullSecrets" . }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: manager
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: manager
+            - name: DISCOVERY_TYPE
+              value: {{ .Values.discovery.type | quote }}
+            {{- if eq .Values.discovery.type "prometheus" }}
+            - name: PROMETHEUS_URL
+              value: {{ required "discovery.prometheus.url is required" .Values.discovery.prometheus.url | quote }}
+            {{- with .Values.discovery.prometheus.query }}
+            - name: PROMETHEUS_QUERY
+              value: {{ . | quote }}
+            {{- end }}
+            - name: PROMETHEUS_CLUSTER_LABEL
+              value: {{ .Values.discovery.prometheus.clusterLabel | quote }}
+            {{- else if eq .Values.discovery.type "newrelic" }}
+            - name: NR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.newrelic.secretName }}
+                  key: apiKey
+            - name: NR_ACCOUNT_ID
+              value: {{ required "newrelic.accountId is required for newrelic discovery" .Values.newrelic.accountId | quote }}
+            - name: NR_NERDGRAPH_URL
+              value: {{ .Values.newrelic.nerdgraphUrl | quote }}
+            - name: DISCOVERY_WINDOW
+              value: {{ .Values.manager.discoveryWindow | quote }}
+            {{- else }}
+            {{- fail "discovery.type must be prometheus or newrelic" }}
+            {{- end }}
+            - name: DISCOVERY_INTERVAL
+              value: {{ .Values.manager.discoveryInterval | quote }}
+            - name: SHARD_SIZE
+              value: {{ .Values.shardSize | quote }}
+            - name: ASSIGNMENT_CONFIGMAP
+              value: {{ include "synthetic-prober.assignments.name" . }}
+            - name: WORKER_STATEFULSET
+              value: {{ include "synthetic-prober.worker.fullname" . }}
+            - name: EXCLUDE_FILE
+              value: /etc/synthetic-prober/exclude.txt
+            - name: LISTEN_ADDR
+              value: :8080
+            {{- if .Values.customCA.enabled }}
+            - name: SSL_CERT_FILE
+              value: /etc/pki/tls/certs/ca-bundle.crt
+            {{- end }}
+            {{- if include "corp.proxyEnabled" . }}
+            {{- include "corp.proxyEnv" . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+          volumeMounts:
+            - name: config
+              mountPath: /etc/synthetic-prober/exclude.txt
+              subPath: exclude.txt
+              readOnly: true
+            {{- if .Values.customCA.enabled }}
+            - name: custom-ca
+              mountPath: /etc/pki/tls/certs/ca-bundle.crt
+              subPath: {{ .Values.customCA.key }}
+              readOnly: true
+            {{- end }}
+            {{- with include "corp.caVolumeMounts" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "synthetic-prober.fullname" . }}
+        {{- with include "corp.caVolumes" . }}{{ . | nindent 8 }}{{- end }}
+        {{- if .Values.customCA.enabled }}
+        - name: custom-ca
+          configMap:
+            name: {{ .Values.customCA.configMapName }}
+            items:
+              - key: {{ .Values.customCA.key }}
+                path: ca-bundle.crt
+        {{- end }}

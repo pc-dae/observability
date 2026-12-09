@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "synthetic-prober.fullname" . }}
+  labels:
+    {{- include "synthetic-prober.labels" . | nindent 4 }}
+data:
+  exclude.txt: |
+    {{- range .Values.exclude }}
+    {{ . }}
+    {{- end }}
+  urls.txt: |
+    {{- range $cluster, $url := .Values.worker.urlOverrides }}
+    {{ $cluster }} {{ $url }}
+    {{- end }}

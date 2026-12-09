@@ -191,7 +191,7 @@ receivers:
       http:
         endpoint: 0.0.0.0:4328
   {{- end }}
-  {{- end }} # OpenShift
+  {{- end }} # OpenShift
 
   otlp/cluster_metrics:
     protocols:
@@ -216,7 +216,16 @@ receivers:
         endpoint: 0.0.0.0:4329
   {{- end }}
 
-  {{- end }} # End test
+  {{- if and .Values.canary (or $nr $promMetrics) }}
+  # The synthetic prober's probes, written to New Relic by the metrics/synthetic pipeline and to VictoriaMetrics and
+  # Mimir by their pipelines
+  otlp/synthetic:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4330
+  {{- end }}
+
+  {{- end }} # End test
 
 processors:
   # Clone queue capacity so dashboards can overlay configured MiB/min ceilings without changing collector telemetry.
@@ -709,6 +718,22 @@ processors:
   {{- end }}
   {{- end }}
 
+  {{- if and .Values.canary (or $nr $promMetrics) }}
+  # Discovery signal for the synthetic prober. Rather than stamp every New Relic metric (which put
+  # synthetic.canary on hundreds of metric names), it is set on a single low-cardinality, always-present
+  # self-metric: otelcol_process_uptime (one series per gateway pod, emitted every scrape interval). The
+  # prober's discovery query still matches on synthetic.canary='true', so clusters stay discoverable
+  # regardless of how the gateway is deployed (operator-managed collectors cannot carry a pod label).
+  # Added to the metrics/nr pipeline, and the victoriametrics and mimir pipelines, where the uptime metric is from the
+  # prometheus/self receiver and the label is synthetic_canary, the prober's prometheus discovery uses it.
+  transform/synthetic_canary:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["synthetic.canary"], "true") where IsMatch(metric.name, "^otelcol_process_uptime")
+  {{- end }}
+
   {{- if $promMetrics }}
   # Used by the victoriametrics and mimir pipelines, the Kubernetes dashboards filter on the cluster label
   transform/victoriametrics:
@@ -1143,6 +1168,9 @@ service:
         - resource
         - resource/newrelic
         - resource/chart
+        {{- if .Values.canary }}
+        - transform/synthetic_canary
+        {{- end }}
         - transform/drop_unnecessary_attributes
         {{- if not (empty (default "" .Values.hostSuffix)) }}
         - transform/node_name_suffix
@@ -1159,6 +1187,28 @@ service:
         {{- if .Values.pipelines.nr.debug }}
         - file/nr
         {{- end }}
+
+    {{- if .Values.canary }}
+    # Synthetic probe metrics carry only cluster identity. The resource/newrelic processor used by
+    # metrics/nr tags metrics as OtlpInfrastructureEvent, and New Relic drops such metrics when they
+    # cannot be attached to a pod/host entity. So this pipeline stamps cluster identity (resource,
+    # resource/chart) and exports directly, as plain dimensional metrics queryable by k8s.cluster.name.
+    metrics/synthetic:
+      receivers:
+        - otlp/synthetic
+      processors:
+        - memory_limiter
+        - resource
+        - resource/chart
+        - transform/drop_unnecessary_attributes
+        - batch/metrics
+      exporters:
+        {{- if eq .Values.mode "direct" }}
+        - otlp_http/newrelic
+        {{- else }}
+        - otlp_http/forward_metrics
+        {{- end }}
+    {{- end }}
     {{- end }} # end nr
 
     {{- if $vm }}
@@ -1166,12 +1216,18 @@ service:
       receivers:
         - otlp/victoriametrics
         - prometheus/self
+        {{- if .Values.canary }}
+        - otlp/synthetic
+        {{- end }}
       processors:
         - memory_limiter
         {{- if .Values.debug.enabled }}
         - transform/add_pipeline_victoriametrics
         {{- end }}
         - transform/victoriametrics
+        {{- if .Values.canary }}
+        - transform/synthetic_canary
+        {{- end }}
         {{- if $vmNodeName }}
         - transform/victoriametrics_node_name
         {{- end }}
@@ -1198,12 +1254,18 @@ service:
       receivers:
         - otlp/victoriametrics
         - prometheus/self
+        {{- if .Values.canary }}
+        - otlp/synthetic
+        {{- end }}
       processors:
         - memory_limiter
         {{- if .Values.debug.enabled }}
         - transform/add_pipeline_mimir
         {{- end }}
         - transform/victoriametrics
+        {{- if .Values.canary }}
+        - transform/synthetic_canary
+        {{- end }}
         {{- if $vmNodeName }}
         - transform/victoriametrics_node_name
         {{- end }}

@@ -308,6 +308,11 @@ spec:
               containerPort: 4329
               protocol: TCP
             {{- end }}
+            {{- if .Values.canary }}
+            - name: synthetic
+              containerPort: 4330
+              protocol: TCP
+            {{- end }}
             - name: health-check
               containerPort: 13133
               protocol: TCP

@@ -1,0 +1,46 @@
+{{- /* The synthetic prober's endpoint on Kubernetes clusters, e.g. kind and EKS, OpenShift uses the Route */}}
+{{- if and .Values.canary (ne (include "otel.platform" .) "openshift") }}
+{{- $cr := .Values.canaryRoute | default dict }}
+{{- $ci := .Values.canaryIngress | default dict }}
+{{- $host := required "canaryIngress.host is required when canary is true on Kubernetes clusters" $ci.host }}
+{{- $nginx := eq (default "" $ci.className) "nginx" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: otel-gateway-metrics
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    {{- with $ci.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if $nginx }}
+    {{- if $cr.allowlist }}
+    # canaryRoute.allowlist, comma separated for ingress-nginx
+    nginx.ingress.kubernetes.io/whitelist-source-range: {{ $cr.allowlist | splitList " " | compact | join "," | quote }}
+    {{- end }}
+    {{- if $cr.rateLimitHttp }}
+    nginx.ingress.kubernetes.io/limit-rps: {{ $cr.rateLimitHttp | quote }}
+    {{- end }}
+    {{- end }}
+spec:
+  {{- with $ci.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway-collector
+                port:
+                  number: 4330
+  {{- if $ci.tlsSecretName }}
+  tls:
+    - secretName: {{ $ci.tlsSecretName }}
+      hosts:
+        - {{ $host | quote }}
+  {{- end }}
+{{- end }}

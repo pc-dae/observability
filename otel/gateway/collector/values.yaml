@@ -100,6 +100,28 @@ platforms:
 # collectors on the cluster, e.g. the New Relic agent, to compare them. Use the same value in otel-node.
 hostSuffix: ""
 configVersion: v0.0.0 # Used to track configuration changes, defaults to this to prevent errors if not set.
+# Synthetic probe endpoint: the otlp/synthetic receiver on port 4330, its Service port and the otel-gateway-metrics
+# Route, and the synthetic.canary attribute the synthetic prober discovers clusters by. Off unless enabled per cluster.
+canary: false
+# Hardening for the canary otel-gateway-metrics Route (only rendered when canary is true).
+canaryRoute:
+  # Requests/second allowed at the router. The prober sends ~1 request / 5s per cluster, so 10/s is
+  # generous headroom while still capping abuse. Set to 0/empty to disable the rate limit.
+  rateLimitHttp: 10
+  # Space-separated IPs/CIDRs allowed to reach the route, matched against the source IP the router sees
+  # (the prober cluster's egress IP). Empty = no IP restriction (rate limit only).
+  # NOTE: for a same-cluster prober the router sees the pod IP via hairpin, not the cluster egress CIDR,
+  # so an egress-CIDR allowlist locks the local prober out. Leave empty for same-cluster probing; the
+  # egress CIDR only works for remote probers. Verify the source IP the router actually sees
+  # (IngressController access log) before setting this.
+  allowlist: ""
+# The canary endpoint's Ingress on Kubernetes clusters, e.g. kind and EKS, OpenShift clusters use the Route above. Its
+# rateLimitHttp and allowlist are applied as ingress-nginx annotations when className is nginx.
+canaryIngress:
+  host: "" # Required when canary is true, e.g. otel-gateway-metrics.<ingress domain>
+  className: nginx
+  annotations: {} # e.g. cert-manager.io/cluster-issuer: local-ca-issuer
+  tlsSecretName: "" # TLS is terminated at the ingress when set, the gateway's receiver is HTTP
 auditLogging: true # Set to true on management clusters or CRC to process auditlogs 
 selfScrapeInterval: 60s
 storage: # Not currently used, uses default storage class

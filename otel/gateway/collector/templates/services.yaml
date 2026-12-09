@@ -90,6 +90,12 @@ spec:
     protocol: TCP
     targetPort: 4329
   {{- end }}
+  {{- if .Values.canary }}
+  - name: synthetic
+    port: 4330
+    protocol: TCP
+    targetPort: 4330
+  {{- end }}
   selector:
     app: gateway-collector
   sessionAffinity: None
