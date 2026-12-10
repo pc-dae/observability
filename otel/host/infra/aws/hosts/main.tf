@@ -103,7 +103,7 @@ resource "aws_iam_instance_profile" "host" {
 
 resource "aws_security_group" "host" {
   name_prefix = "${local.name}-"
-  description = "The host collectors' test VMs"
+  description = "Host collector test VMs"
   vpc_id      = data.aws_vpc.eks.id
 
   # The synthetic prober's probes, from its pods
