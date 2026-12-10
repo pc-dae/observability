@@ -287,7 +287,7 @@ spec:
             {{- end }}
             {{- if include "corp.proxyEnabled" . }}
             {{- include "corp.proxyEnv" . | nindent 12 }}
-            {{- else }}
+            {{- else if eq .Values.clusterType "osc" }} # The OpenShift cluster's proxy-config ConfigMap, as for the gateway
             - name: HTTP_PROXY
               valueFrom:
                 configMapKeyRef:
