@@ -1,0 +1,8 @@
+# Red Hat Enterprise Linux settings for ../../config, the otelcol-contrib RPM runs the collector as the otelcol-contrib
+# user, see README.md
+windows: false
+paths:
+  storage: /var/lib/otelcol-host # Created by the config RPM, owned by otelcol-contrib
+  debug: /var/lib/otelcol-host/debug
+forwarder:
+  caFile: /etc/otelcol-host/ca.crt # Written by the deployment, not the RPM, see README.md

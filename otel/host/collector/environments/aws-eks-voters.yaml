@@ -1,0 +1,17 @@
+# The aws-eks-voters EKS test environment, the hosts send to the otel forwarder on the EKS cluster, which writes to its
+# Mimir and Loki. The forwarder's domain, the EKS cluster's ingress domain, is set when the collector runs, see
+# Run time settings in ../../README.md
+mode: forward
+hostGroup: voters-vms
+canary: true
+targets:
+  newrelic:
+    enabled: false
+  splunk:
+    enabled: false
+  victoriametrics:
+    enabled: false
+  mimir:
+    enabled: true
+  loki:
+    enabled: true

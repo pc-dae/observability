@@ -1,1 +1,4 @@
-{{- include "otel.host.config" . }}
+# otelcol-host-config {{ .Values.packageVersion | default "unversioned" }}, {{ ternary "windows" "rhel" (default false .Values.windows) }}, environment {{ .Values.environment | default "default" }}
+# Built by otel/host/collector, see otel/host/README.md, don't edit it on the host, the next package replaces it
+# collectorVersion: {{ required "collectorVersion is required" .Values.collectorVersion }}
+{{ include "otel.host.config" . }}

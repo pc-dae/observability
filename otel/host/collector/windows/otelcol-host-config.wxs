@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host collector's configuration for the upstream otelcol-contrib MSI, built by build-msi.sh with wixl, see
+  ../../README.md. It installs the configuration at its own path, C:\ProgramData\otelcol-host\config.yaml. The upstream
+  MSI's service only uses it when the upstream MSI is installed with COLLECTOR_SVC_ARGS set to point at it, on every
+  install and upgrade, the deployment does that, and sets the service's environment, see deploy-windows.ps1.
+  The UpgradeCode never changes, so a later version replaces an earlier one.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="otelcol-host-config" Language="1033" Version="$(var.Version)" Manufacturer="pc-dae"
+           UpgradeCode="6F1E3C2A-8B4D-4E7F-9A1C-2D5B7E9F0A13">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="OpenTelemetry Collector configuration for hosts, environment $(var.Environment), for otelcol-contrib $(var.CollectorVersion) or later" />
+    <MajorUpgrade DowngradeErrorMessage="A later version of otelcol-host-config is installed." />
+    <Media Id="1" Cabinet="config.cab" EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="HOSTDIR" Name="otelcol-host">
+          <Component Id="Config" Guid="3B9D6A41-2C7E-4F58-8E1A-6D4C9B2F7E05" Win64="yes">
+            <File Id="ConfigYaml" Name="config.yaml" Source="config.yaml" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Config" />
+    </Feature>
+  </Product>
+</Wix>

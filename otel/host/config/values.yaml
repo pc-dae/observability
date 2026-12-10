@@ -1,22 +1,54 @@
-imageVersion: 0.153.0
+# Settings shared by the host collectors' configurations, rendered at build time by the rhel and windows charts in
+# ../collector, see ../README.md. Settings only known when the collector runs are environment variables, see
+# Run time settings in ../README.md.
+
+# The otelcol-contrib version the configuration is written and validated for, the config packages require it
+collectorVersion: 0.162.0
+# Set by the build scripts, in the rendered configuration's header
+packageVersion: ""
+environment: ""
 logLevel: info
-otelNamespace: otel # Namespace of forwarder
+otelNamespace: otel # Namespace of the forwarder, its host names are <otelNamespace>-forwarder-<name>.<mceDnsSuffix>
 mode: forward # forward to the otel forwarder, direct to the targets, or both
 
-mceDnsSuffix: "kubernetes.local.internal" # Forwarder route suffix
-windows: false
-# Default network and disk devices to monitor
+# The forwarder's domain. Empty to read it from the OTEL_MCE_DNS_SUFFIX environment variable when the collector runs
+mceDnsSuffix: ""
+windows: false # Set by the windows chart
+
+# The cluster label on the metrics written to VictoriaMetrics and Mimir, the hosts' group. The host name is the
+# k8s_node_name label, as the node collectors set it, so the host dashboards show the hosts
+hostGroup: vms
+
+# Platform paths. The defaults are the upstream otelcol-contrib package's, as the local VMs, bin/local-vm.sh, use them,
+# the config packages' are in ../collector/rhel/values.yaml and ../collector/windows/values.yaml
+paths:
+  storage: /var/lib/otelcol-contrib # Persistent sending queues, the otelcol-contrib user must be able to write it
+  debug: /var/lib/otelcol/debug
+
+# The forwarder's endpoints' certificates, when they are from a private CA. Empty to use the system's CAs
+forwarder:
+  caFile: /etc/otelcol-contrib/ca.crt
+
+# Default network and disk devices to monitor, Linux only
 networkInterfaces:
   - eth0
+  - ens5 # EC2 Nitro instances
 diskDevices:
   - ^/dev/dm-[0-9]+$
 
+# Persistent sending queues are sized in bytes, from the data rate an exporter is expected to send and how long it
+# should hold data while its target is unreachable, as the node collector's are. Binary MiB, 1 MiB = 1,048,576 bytes.
+# maxElapsedMinutes is also each exporter's retry_on_failure.max_elapsed_time
+maxElapsedMinutes: 60
+rateHeadroomPct: 25
+
 logs:
-  queueSize: 2000
-  consumers: 8
+  MiBPerMinute: 1.0666666666666667 # 64Mi / 60m, shared default, per-exporter overrides below
+  loki:
+    MiBPerMinute: 1.0666666666666667
+  consumers: 4
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
   timeout: 30s
   compaction:
     enabled: true
@@ -29,15 +61,18 @@ logs:
   batch:
     sendBatchSize: 1000
     sendBatchMaxSize: 2000
-
+    timeout: 2s
 
 metrics:
-  queueSize: 2000
-  consumers: 8
+  MiBPerMinute: 2.1333333333333333 # 128Mi / 60m, shared default, per-exporter overrides below
+  victoriametrics:
+    MiBPerMinute: 2.1333333333333333
+  mimir:
+    MiBPerMinute: 2.1333333333333333
+  consumers: 4
   initialInterval: 5s
   maxInterval: 30s
-  maxElapsed: 1h
-  timeout: 3s
+  timeout: 30s
   compaction:
     enabled: true
     on_start: false
@@ -50,6 +85,12 @@ metrics:
     sendBatchSize: 2000
     sendBatchMaxSize: 5000
     timeout: 1s
+
+# Synthetic probe endpoint, the otlp/synthetic receiver on port 4330, and the synthetic.canary marker on the
+# collector's otelcol_process_uptime metric, which the synthetic prober discovers hosts by, see
+# synthetic/prober/README.md. Needs the VictoriaMetrics or Mimir target. The URL the prober uses is the
+# OTEL_SYNTHETIC_ENDPOINT environment variable, e.g. http://<host's address>:4330/v1/metrics
+canary: false
 
 pipelines:
   hostmetrics:
@@ -64,21 +105,25 @@ pipelines:
     debug: false
   nr:
     debug: false
+  prom:
+    debug: false
   logs:
     debug: false
 
 debug:
   enabled: false
-  storage:
-    size: 5Gi
   fileExporter:
-    path: /var/lib/otelcol/debug
     rotation:
-      max_megabytes: 100
-      max_days: 7
-      max_backups: 2
+      maxMegabytes: 100
+      maxDays: 7
+      maxBackups: 2
 
-# Destinations used in mode direct or both. In mode forward the forwarder sends to its own targets.
+# The targets. In mode forward the host sends to the forwarder's endpoint for each enabled target, and the forwarder
+# writes to its own targets, in mode direct the host writes to the targets itself.
+#   newrelic: host metrics in New Relic's format, to the forwarder-metrics endpoint
+#   splunk: logs, to the forwarder-logs endpoint
+#   victoriametrics and mimir: host metrics in Prometheus format, to the forwarder-victoriametrics endpoint
+#   loki: logs, to the forwarder-loki endpoint
 targets:
   newrelic:
     enabled: true
@@ -94,6 +139,18 @@ targets:
     auth:
       type: none
       secretName: victoriametrics-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  mimir:
+    enabled: false
+    endpoint: http://mimir-gateway.mimir.svc/otlp
+    auth:
+      type: none
+      secretName: mimir-auth
     tls:
       caConfigMap: ""
       caKey: ""
