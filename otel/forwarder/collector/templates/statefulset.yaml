@@ -248,7 +248,8 @@ spec:
             - name: forward-loki
               containerPort: 4322
               protocol: TCP
-            - name: forward-victoriametrics
+            # Container port names are at most 15 characters
+            - name: forward-vm
               containerPort: 4323
               protocol: TCP
             - name: health-check
