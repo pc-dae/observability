@@ -45,6 +45,8 @@ spec:
             {{- end }}
             - name: PROMETHEUS_CLUSTER_LABEL
               value: {{ .Values.discovery.prometheus.clusterLabel | quote }}
+            - name: PROMETHEUS_ENDPOINT_LABEL
+              value: {{ .Values.discovery.prometheus.endpointLabel | default "" | quote }}
             {{- else if eq .Values.discovery.type "newrelic" }}
             - name: NR_API_KEY
               valueFrom:

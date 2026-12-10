@@ -65,7 +65,8 @@ func runManager(ctx context.Context, settings config.Config, status *health.Stat
 	switch settings.DiscoveryType {
 	case config.DiscoveryPrometheus:
 		discover = discovery.PrometheusClient{
-			URL: settings.PrometheusURL, Query: settings.PrometheusQuery, Label: settings.PrometheusLabel, HTTP: httpClient,
+			URL: settings.PrometheusURL, Query: settings.PrometheusQuery, Label: settings.PrometheusLabel,
+			EndpointLabel: settings.PrometheusEndpointLabel, HTTP: httpClient,
 		}.Discover
 	default:
 		newRelic := discovery.Client{URL: settings.NerdGraphURL, APIKey: settings.APIKey, AccountID: settings.AccountID, HTTP: httpClient}

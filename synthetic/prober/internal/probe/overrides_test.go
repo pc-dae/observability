@@ -43,3 +43,11 @@ func TestLoadURLOverrides(t *testing.T) {
 		t.Error("LoadURLOverrides() of a line without a URL error = nil")
 	}
 }
+
+func TestTargetDiscoveredAsURL(t *testing.T) {
+	t.Parallel()
+	url := "http://10.0.1.5:4330/v1/metrics"
+	if got := Target("https://otel-gateway-metrics.apps.%s/v1/metrics", nil, url); got != url {
+		t.Errorf("Target(%q) = %q", url, got)
+	}
+}

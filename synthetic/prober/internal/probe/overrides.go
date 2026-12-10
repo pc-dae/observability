@@ -33,10 +33,14 @@ func LoadURLOverrides(path string) (map[string]string, error) {
 	return overrides, nil
 }
 
-// Target is the URL to probe a cluster at, its override or the URL template's.
+// Target is the URL to probe a cluster at, its override or the URL template's. A target
+// discovered as a URL, e.g. a host's synthetic_endpoint, is probed at that URL.
 func Target(template string, overrides map[string]string, cluster string) string {
 	if target, ok := overrides[cluster]; ok {
 		return target
+	}
+	if strings.HasPrefix(cluster, "http://") || strings.HasPrefix(cluster, "https://") {
+		return cluster
 	}
 	return URL(template, cluster)
 }

@@ -91,7 +91,7 @@
         "x": 0,
         "y": 0
       },
-      "description": "One indicator per cluster whose otel gateway has canary enabled. Green: the synthetic prober's probes of the cluster's gateway endpoint succeeded throughout the window. Amber: a probe failed or timed out in the window, or no probe results arrived, e.g. the gateway's endpoint is unreachable, so the probe metric, which is written through that gateway, can't arrive.",
+      "description": "One indicator per cluster whose otel gateway has canary enabled, and per host whose host collector has, named by its host group and host name. Green: the synthetic prober's probes of the cluster's gateway endpoint succeeded throughout the window. Amber: a probe failed or timed out in the window, or no probe results arrived, e.g. the gateway's endpoint is unreachable, so the probe metric, which is written through that gateway, can't arrive.",
       "datasource": {
         "type": "prometheus",
         "uid": "$ds"
@@ -103,10 +103,10 @@
             "type": "prometheus",
             "uid": "$ds"
           },
-          "expr": "(\n  group by (cluster) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=\"ok\"}[$window]))\n  unless\n  group by (cluster) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=~\"error|timeout\"}[$window]))\n)\nor\ngroup by (cluster) (last_over_time({__name__=~\"otelcol_process_uptime.*\", synthetic_canary=\"true\"}[10m])) * 0",
+          "expr": "(\n  group by (cluster, synthetic_target) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=\"ok\"}[$window]))\n  unless\n  group by (cluster, synthetic_target) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=~\"error|timeout\"}[$window]))\n)\nor\ngroup by (cluster, synthetic_target) (last_over_time({__name__=~\"otelcol_process_uptime.*\", synthetic_canary=\"true\"}[10m])) * 0",
           "instant": true,
           "range": false,
-          "legendFormat": "{{cluster}}"
+          "legendFormat": "{{cluster}} {{synthetic_target}}"
         }
       ],
       "fieldConfig": {
@@ -187,8 +187,8 @@
             "type": "prometheus",
             "uid": "$ds"
           },
-          "expr": "max by (cluster) ({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=\"ok\"})",
-          "legendFormat": "{{cluster}}"
+          "expr": "max by (cluster, synthetic_target) ({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=\"ok\"})",
+          "legendFormat": "{{cluster}} {{synthetic_target}}"
         }
       ],
       "fieldConfig": {
@@ -242,8 +242,8 @@
             "type": "prometheus",
             "uid": "$ds"
           },
-          "expr": "sum by (cluster, synthetic_probe_outcome) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=~\"error|timeout\"}[$__rate_interval]))",
-          "legendFormat": "{{cluster}} {{synthetic_probe_outcome}}"
+          "expr": "sum by (cluster, synthetic_target, synthetic_probe_outcome) (count_over_time({__name__=~\"synthetic_cluster_probe_duration.*\", synthetic_probe_outcome=~\"error|timeout\"}[$__rate_interval]))",
+          "legendFormat": "{{cluster}} {{synthetic_target}} {{synthetic_probe_outcome}}"
         }
       ],
       "fieldConfig": {
@@ -299,7 +299,7 @@
             "type": "prometheus",
             "uid": "$ds"
           },
-          "expr": "time() - max by (cluster) (timestamp({__name__=~\"synthetic_cluster_probe_duration.*\"}))",
+          "expr": "time() - max by (cluster, synthetic_target) (timestamp({__name__=~\"synthetic_cluster_probe_duration.*\"}))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -310,7 +310,7 @@
             "type": "prometheus",
             "uid": "$ds"
           },
-          "expr": "count by (cluster) (last_over_time({__name__=~\"otelcol_process_uptime.*\", synthetic_canary=\"true\"}[10m]))",
+          "expr": "count by (cluster, synthetic_target) (last_over_time({__name__=~\"otelcol_process_uptime.*\", synthetic_canary=\"true\"}[10m]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -330,7 +330,8 @@
             "renameByName": {
               "cluster": "Cluster",
               "Value #A": "Since last result",
-              "Value #B": "Canary gateway pods"
+              "Value #B": "Canary collectors",
+              "synthetic_target": "Host"
             }
           }
         }

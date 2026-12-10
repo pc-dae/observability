@@ -8,6 +8,7 @@
 | `PROMETHEUS_URL` | required for `prometheus` | Base URL of the Prometheus API, e.g. `http://mimir-gateway.mimir.svc/prometheus`, `/api/v1/query` is appended. |
 | `PROMETHEUS_QUERY` | see below | PromQL instant query returning one series per opted-in cluster. |
 | `PROMETHEUS_CLUSTER_LABEL` | `cluster` | The query result's label holding the cluster name. |
+| `PROMETHEUS_ENDPOINT_LABEL` | `synthetic_endpoint` | The query result's label holding the URL to probe a target at. A series with an `http://` or `https://` value is discovered as that URL rather than its cluster name, so each host collector is probed, see `otel/host/README.md`. Set it empty to ignore the label. |
 | `NR_API_KEY` | required for `newrelic` | New Relic User API key, sent only as the NerdGraph `API-Key` header. |
 | `NR_ACCOUNT_ID` | required for `newrelic` | New Relic account ID. |
 | `NR_NERDGRAPH_URL` | `https://api.newrelic.com/graphql` | NerdGraph endpoint. |
@@ -23,8 +24,10 @@
 Prometheus discovery uses:
 
 ```promql
-group by (cluster) (last_over_time({__name__=~"otelcol_process_uptime.*", synthetic_canary="true"}[10m]))
+group by (cluster, synthetic_endpoint) (last_over_time({__name__=~"otelcol_process_uptime.*", synthetic_canary="true"}[10m]))
 ```
+
+Host collectors, whose `cluster` label is their host group and is shared by every host in it, also label the metric `synthetic_endpoint` with the URL to probe them at, `http://<host's address>:4330/v1/metrics`, and the metric and the probes `synthetic_target` with the host's name. The prober discovers each host as its URL and posts the probes there, and the Synthetic Probes dashboard shows one indicator per cluster and host.
 
 The gateway, when its `canary` value is true, labels its `otelcol_process_uptime` self-metric `synthetic_canary="true"` in its VictoriaMetrics and Mimir pipelines, and labels every metric it writes there with its `cluster` name. The name is matched as a prefix as Mimir may add a unit or `_total` suffix.
 

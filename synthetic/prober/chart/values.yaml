@@ -1,7 +1,7 @@
 # Container image settings, see Building in the README.md
 image:
   repository: docker.io/paulcarltondae/synthetic-prober
-  tag: 0.3.0
+  tag: 0.4.0
 
 # Endpoints (clusters/VMs) per worker. The manager discovers the fleet, splits it into
 # shards of this size and scales the worker StatefulSet to ceil(total / shardSize). Start
@@ -17,8 +17,11 @@ discovery:
   type: prometheus
   prometheus:
     url: http://mimir-gateway.mimir.svc/prometheus # Mimir's Prometheus API, /api/v1/query is appended
-    query: "" # Empty for the prober's default, group by (cluster) of the canary-labelled uptime metric
+    query: "" # Empty for the prober's default, group by (cluster, synthetic_endpoint) of the canary-labelled uptime metric
     clusterLabel: cluster # The label holding the cluster name, the gateway sets cluster on its metrics
+    # The label holding the URL to probe a target at, the host collectors set it as hosts share their group's
+    # cluster label, see otel/host/README.md. A target with it is probed at that URL. Empty to ignore it
+    endpointLabel: synthetic_endpoint
 
 # The manager (one replica) does discovery, writes the shard assignments to a ConfigMap and
 # scales the worker StatefulSet to match the fleet.

@@ -22,16 +22,19 @@ func TestPrometheusDiscoverParsesAndFilters(t *testing.T) {
 			{"metric":{"cluster":"beta"},"value":[1,"1"]},
 			{"metric":{"cluster":"alpha"},"value":[1,"1"]},
 			{"metric":{"cluster":"gamma"},"value":[1,"1"]},
+			{"metric":{"cluster":"vms","synthetic_endpoint":"http://10.0.1.5:4330/v1/metrics"},"value":[1,"1"]},
+			{"metric":{"cluster":"vms","synthetic_endpoint":"http://10.0.1.6:4330/v1/metrics"},"value":[1,"1"]},
+			{"metric":{"cluster":"delta","synthetic_endpoint":"not-a-url"},"value":[1,"1"]},
 			{"metric":{},"value":[1,"1"]}]}}`))
 	}))
 	defer server.Close()
 
-	client := PrometheusClient{URL: server.URL + "/prometheus/", Query: DefaultPromQL, Label: "cluster", HTTP: server.Client()}
+	client := PrometheusClient{URL: server.URL + "/prometheus/", Query: DefaultPromQL, Label: "cluster", EndpointLabel: DefaultEndpointLabel, HTTP: server.Client()}
 	clusters, err := client.Discover(context.Background(), map[string]struct{}{"gamma": {}})
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
 	}
-	if want := []string{"alpha", "beta"}; !reflect.DeepEqual(clusters, want) {
+	if want := []string{"alpha", "beta", "delta", "http://10.0.1.5:4330/v1/metrics", "http://10.0.1.6:4330/v1/metrics"}; !reflect.DeepEqual(clusters, want) {
 		t.Errorf("Discover() = %#v, want %#v", clusters, want)
 	}
 }

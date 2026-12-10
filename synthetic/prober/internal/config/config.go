@@ -37,6 +37,9 @@ type Config struct {
 	PrometheusURL   string
 	PrometheusQuery string
 	PrometheusLabel string
+	// PrometheusEndpointLabel holds the URL to probe a target at, empty to find every target's
+	// URL from its cluster name
+	PrometheusEndpointLabel string
 
 	DiscoveryInterval   time.Duration
 	ShardSize           int
@@ -90,6 +93,7 @@ func loadManager(role string) (Config, error) {
 		}
 		settings.PrometheusQuery = env("PROMETHEUS_QUERY", discovery.DefaultPromQL)
 		settings.PrometheusLabel = env("PROMETHEUS_CLUSTER_LABEL", "cluster")
+		settings.PrometheusEndpointLabel = envAllowEmpty("PROMETHEUS_ENDPOINT_LABEL", discovery.DefaultEndpointLabel)
 	default:
 		return Config{}, fmt.Errorf("DISCOVERY_TYPE must be %q or %q, got %q", DiscoveryNewRelic, DiscoveryPrometheus, settings.DiscoveryType)
 	}
@@ -187,6 +191,14 @@ func ValidateURLTemplate(template string) error {
 
 func env(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// envAllowEmpty is env, but a variable that is set and empty is the empty string, not the fallback
+func envAllowEmpty(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
 		return value
 	}
 	return fallback
