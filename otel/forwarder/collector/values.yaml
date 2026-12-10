@@ -5,6 +5,20 @@ logLevel: info
 clusterType: osc # crc for OpenShift Local, osc for OpenShift, eks for AWS EKS, k8s for any other Kubernetes cluster
 
 otelNamespace: otel
+# Set on the forwarder's own metrics as the cluster label, when they are written to VictoriaMetrics or Mimir
+clusterName: ""
+
+# The forwarder's own metrics are sent to the gateway's otlp/nodes receiver, which only has a pipeline when the
+# gateway's New Relic target is enabled. Set toGateway to false to write them to the VictoriaMetrics and Mimir targets
+selfMetrics:
+  toGateway: true
+
+# The forwarder's endpoints are OpenShift Routes on crc and osc clusters, and Ingresses on other clusters, at
+# <otelNamespace>-forwarder-<name>.<mceDnsSuffix>
+ingress:
+  className: nginx
+  annotations: {} # e.g. cert-manager.io/cluster-issuer: local-ca-issuer
+  tls: true # TLS terminated at the ingress, using the <otelNamespace>-forwarder-<name>-tls secret, e.g. from cert-manager
 
 # Destinations for telemetry received from gateways in mode: forward. The VictoriaMetrics and Loki targets receive the
 # data the gateways send to the forwarder-victoriametrics and forwarder-loki Routes.
@@ -48,6 +62,19 @@ targets:
     auth:
       type: none
       secretName: victoriametrics-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  # The same Prometheus format metrics as victoriametrics, sent to Mimir using OTLP, see the otel gateway's mimir target
+  mimir:
+    enabled: false
+    endpoint: http://mimir-gateway.mimir.svc/otlp
+    auth:
+      type: none
+      secretName: mimir-auth
     tls:
       caConfigMap: ""
       caKey: ""

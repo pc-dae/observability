@@ -118,6 +118,9 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        {{- with (include "otel.platformValues" . | fromYaml).podSecurityContext }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       serviceAccount: forwarder

@@ -1,4 +1,4 @@
-{{- if .Values.targets.victoriametrics.enabled }}
+{{- if and (eq (include "otel.platform" .) "openshift") .Values.targets.victoriametrics.enabled }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
