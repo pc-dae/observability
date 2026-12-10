@@ -88,7 +88,9 @@ try {
         New-Item -ItemType Directory -Force -Path $DownloadDir | Out-Null
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
-        $expected = ((Invoke-WebRequest -Uri "$url.sha256" -UseBasicParsing).Content.ToString().Trim() -split '\s+')[0]
+        # Downloaded to a file, Windows PowerShell's Invoke-WebRequest gives a binary response's Content as bytes
+        Invoke-WebRequest -Uri "$url.sha256" -OutFile "$msi.sha256" -UseBasicParsing
+        $expected = ((Get-Content -LiteralPath "$msi.sha256" -Raw).Trim() -split '\s+')[0]
         if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $expected.ToUpper()) {
             throw "$name's SHA256 isn't $expected"
         }
