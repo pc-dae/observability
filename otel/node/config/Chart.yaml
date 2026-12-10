@@ -1,6 +1,6 @@
 apiVersion: v2
 name: node-config
-version: 0.2.18
+version: 0.2.19
 dependencies:
   - name: obs-lib
     version: 0.1.8

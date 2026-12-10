@@ -770,13 +770,6 @@ processors:
         - 'kube_pod_container_status_restarts_total'
       match_type: strict
 
-  # Used in multiple pipelines
-
-  resource/chart:
-    attributes:
-      - key: cluster.chart.version
-        value: "{{ (split "+" .Chart.Version)._0 }}"
-        action: upsert
 
   k8sattributes:
     passthrough: false
@@ -866,6 +859,14 @@ processors:
         new_name: k8s.node.cpu_requested_cores
 
   {{- end }} # End nr
+
+  # Used in multiple pipelines, including the k8s events pipeline, which runs when the New Relic or Loki target is
+  # enabled
+  resource/chart:
+    attributes:
+      - key: cluster.chart.version
+        value: "{{ (split "+" .Chart.Version)._0 }}"
+        action: upsert
 
   {{- if .Values.debug.enabled }}
   {{- range $name, $config := .Values.pipelines }}
