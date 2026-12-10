@@ -48,7 +48,7 @@ spec:
       value: aws-eks-voters
     # The otelcol-contrib release installed from GitHub, and the config packages' version, change them to upgrade
     - name: collector_version
-      value: "0.162.0"
+      value: "0.164.0" # v0.163.0 has no otelcol-contrib packages
     - name: config_version
       value: "1.0.1"
     # Set false to remove a VM, e.g. to save costs
