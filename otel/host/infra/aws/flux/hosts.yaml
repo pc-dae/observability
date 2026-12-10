@@ -50,7 +50,7 @@ spec:
     - name: collector_version
       value: "0.162.0"
     - name: config_version
-      value: "1.0.0"
+      value: "1.0.1"
     # Set false to remove a VM, e.g. to save costs
     - name: rhel_enabled
       value: true
