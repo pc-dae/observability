@@ -110,7 +110,7 @@ spec:
             {{- if .Values.customCA.enabled }}
             - name: custom-ca
               mountPath: /etc/pki/tls/certs/ca-bundle.crt
-              subPath: {{ .Values.customCA.key }}
+              subPath: ca-bundle.crt # The item path in the custom-ca volume, not the ConfigMap key
               readOnly: true
             {{- end }}
             {{- with include "corp.caVolumeMounts" . }}{{ . | nindent 12 }}{{- end }}
