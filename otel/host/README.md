@@ -130,28 +130,12 @@ Earlier logs have neither label, only `service_name="otel-collector"` and `host_
 
 ### Logging in to the VMs
 
-- **Windows:** PowerShell in an SSM session, `aws ssm start-session --target <windows instance id>`.
-- **RHEL:** a shell in an SSM session, as `ssm-user`, or SSH as `ec2-user` with your key. The VM is in a private subnet, so connect through SSM port forwarding, which needs no inbound rule, or directly from `access_cidrs`, e.g. a VPN's, which opens 22 to it.
-
-For SSH, put your public key in the `otel-hosts-access` Secret in flux-system, on the cluster that runs the Terraform object, the EKS cluster. It is optional, without it the VM has no key:
-
-```bash
-kubectl -n flux-system create secret generic otel-hosts-access \
-  --from-file=ssh_public_key=$HOME/.ssh/id_ed25519.pub
-flux -n flux-system reconcile terraform otel-hosts   # or wait for the 30 minute interval
-```
-
-To change it, replace the Secret, e.g. `kubectl create secret ... --dry-run=client -o yaml | kubectl apply -f -`, and reconcile. The Terraform, `infra/aws/hosts/access.tf`, adds a State Manager association that writes the key to `/home/ec2-user/.ssh/authorized_keys`, when it changes and on `deploy_schedule`, without replacing the VM.
-
-Connect, with the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), e.g. `brew install --cask session-manager-plugin`:
+Both VMs are in private subnets with no inbound rules for logins, use SSM sessions: a shell as `ssm-user` on RHEL and PowerShell on Windows. They need the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), e.g. `brew install --cask session-manager-plugin`:
 
 ```bash
 outputs() { kubectl -n flux-system get secret otel-hosts-outputs -o jsonpath="{.data.$1}" | base64 -d; }
-# Windows PowerShell
+aws ssm start-session --target $(outputs rhel_instance_id)      # then sudo -i for root
 aws ssm start-session --target $(outputs windows_instance_id)
-# RHEL, SSH: forward local port 2222 to the VM's 22, then in another terminal ssh -p 2222 ec2-user@localhost
-aws ssm start-session --target $(outputs rhel_instance_id) \
-  --document-name AWS-StartPortForwardingSession --parameters portNumber=22,localPortNumber=2222
 ```
 
 ### Cost

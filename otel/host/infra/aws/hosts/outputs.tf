@@ -29,8 +29,3 @@ output "association_ids" {
   description = "The deployment's State Manager associations, upload-packages.sh --deploy runs them now"
   value       = join(",", concat(aws_ssm_association.rhel[*].association_id, aws_ssm_association.windows[*].association_id))
 }
-
-output "access_association_ids" {
-  description = "The association that sets ec2-user's SSH key, see access.tf"
-  value       = join(",", aws_ssm_association.access_rhel[*].association_id)
-}

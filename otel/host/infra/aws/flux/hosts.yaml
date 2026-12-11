@@ -37,10 +37,6 @@ spec:
         - region
         - owner_email
         - eks_cluster_name
-    # SSH to the RHEL VM, ssh_public_key, optional, see Logging in to the VMs in otel/host/README.md
-    - kind: Secret
-      name: ${appName}-hosts-access
-      optional: true
   vars:
     # The EKS cluster's ingress domain, the forwarder's endpoints are otel-forwarder-<name>.<domain>, substituted by the
     # infra Kustomization from the cluster-config ConfigMap
@@ -69,4 +65,3 @@ spec:
       - rhel_private_ip
       - windows_instance_id
       - windows_private_ip
-      - access_association_ids

@@ -82,21 +82,3 @@ variable "deploy_schedule" {
   type        = string
   default     = "rate(30 minutes)"
 }
-
-# SSH to the RHEL VM, from the <app>-hosts-access Secret in flux-system, see Logging in to the VMs in otel/host/README.md
-
-variable "ssh_public_key" {
-  description = "The public key ec2-user's authorized_keys has on the RHEL VM, empty for no SSH access"
-  type        = string
-  default     = ""
-  validation {
-    condition     = var.ssh_public_key == "" || can(regex("^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+( .*)?$", trimspace(var.ssh_public_key)))
-    error_message = "ssh_public_key must be one OpenSSH public key, e.g. the contents of ~/.ssh/id_ed25519.pub."
-  }
-}
-
-variable "access_cidrs" {
-  description = "Addresses allowed to connect to SSH, 22, directly, e.g. a VPN's. Not needed with SSM port forwarding"
-  type        = list(string)
-  default     = []
-}
