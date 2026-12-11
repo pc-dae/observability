@@ -87,7 +87,7 @@ flowchart LR
 
 ### First deployment
 
-1. Deploy the forwarder and the VMs' Terraform to the EKS cluster, see [Planned aws-eks-voters and mac-k8s changes](#planned-aws-eks-voters-and-mac-k8s-changes). The bucket is created with the VMs.
+1. Deploy the forwarder and the VMs' Terraform to the EKS cluster, see [aws-eks-voters and mac-k8s changes](#aws-eks-voters-and-mac-k8s-changes). The bucket is created with the VMs.
 2. Build and upload the packages, and the CA certificate that issued the forwarder ingress's certificates, the cluster repository's `resources/CA.cer`, with AWS credentials for the account, e.g. the cluster repository's `.envrc`:
 
    ```bash
@@ -120,17 +120,21 @@ aws ssm start-session --target <instance id>
 #   Windows: Get-Service otelcol-contrib; Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\otelcol-contrib
 ```
 
-In Grafana, the hosts' metrics have `cluster="voters-vms"`, the environment's `hostGroup`, and the Synthetic Probes dashboard shows an indicator per VM.
+In Grafana, the hosts' metrics have `cluster="voters-vms"`, the environment's `hostGroup`, and the Synthetic Probes dashboard shows an indicator per VM. Their logs have `service_name="otel-collector"` and the host in `host_name`, structured metadata, not a label, and no cluster label:
+
+```logql
+{service_name="otel-collector"} | host_name=~"ip-10-0-.*|EC2AMAZ-.*"
+```
 
 ### Cost
 
 Estimated from eu-west-1 on-demand list prices, check them before creating the VMs. The RHEL VM, a t3.small with RHEL's licence, is about $0.05 an hour, the Windows VM, a t3.medium with Windows' licence, about $0.065, and their 70 GiB of gp3 volumes about $0.01. With S3 and SSM, which cost next to nothing at this scale, about $0.13 an hour, about $3 for a day. Set `rhel_enabled` or `windows_enabled` false to remove a VM, deleting the Terraform object destroys everything, the bucket included.
 
-### Planned aws-eks-voters and mac-k8s changes
+### aws-eks-voters and mac-k8s changes
 
-Not made yet, the VMs are created when they are.
+Made on 10 December 2026, mac-k8s e60b8d5 and aws-eks-voters 7f923d6.
 
-1. **mac-k8s, private infra source:** the `<app>-infra-source` GitRepository in flux-system has no `secretRef`, so an app's infra must be in a public repository, and this one is private. In `local-cluster/resourcesets/apps.yaml`, when the app has a `sourceSecret`, add a copy of the secret to flux-system and a patch to the `<app>-infra-source` Kustomization:
+1. **mac-k8s, private infra source:** the `<app>-infra-source` GitRepository in flux-system had no `secretRef`, so an app's infra had to be in a public repository, and this one is private. In `local-cluster/resourcesets/apps.yaml`, when the app has a `sourceSecret`, a copy of the secret is added to flux-system and a patch to the `<app>-infra-source` Kustomization:
 
    ```yaml
    <<- if $sourceSecret >>
@@ -160,8 +164,8 @@ Not made yet, the VMs are created when they are.
    <<- end >>
    ```
 
-2. **mac-k8s, tf-runner permissions:** `terraform/aws/eks/tf-runner.tf` gives the tf-runner role `AmazonEC2FullAccess`, `AmazonRDSFullAccess`, the state bucket and Route 53. The hosts' Terraform also needs to create the IAM role, instance profile and policy, the S3 bucket and the SSM documents and associations. Add a policy with `iam:CreateRole`, `DeleteRole`, `GetRole`, `TagRole`, `UntagRole`, `ListRolePolicies`, `ListAttachedRolePolicies`, `ListInstanceProfilesForRole`, `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`, `AttachRolePolicy`, `DetachRolePolicy`, `CreateInstanceProfile`, `DeleteInstanceProfile`, `GetInstanceProfile`, `TagInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `PassRole`, on `arn:aws:iam::<account>:role/otel-hosts-*` and `instance-profile/otel-hosts-*`; `s3:*` on `arn:aws:s3:::otel-hosts-*` and its objects; `ssm:CreateDocument`, `UpdateDocument`, `DeleteDocument`, `DescribeDocument`, `GetDocument`, `ListDocumentVersions`, `UpdateDocumentDefaultVersion`, `DescribeDocumentPermission`, `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource`, `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation` and `DescribeAssociation`; and `eks:DescribeCluster`, which it has. Then run `setup.sh --target eks` to apply the EKS Terraform.
-3. **aws-eks-voters, `target-cluster/apps/inputs/apps.yaml`:** add the forwarder release and the infra to the `otel` app. The forwarder writes to this cluster's Mimir and Loki, and its own metrics there, as there is no New Relic target. Its endpoints are Ingresses with certificates from `local-ca-issuer`:
+2. **mac-k8s, tf-runner permissions:** `terraform/aws/eks/tf-runner.tf` gives the tf-runner role `AmazonEC2FullAccess`, `AmazonRDSFullAccess`, the state bucket and Route 53. The hosts' Terraform also needs to create the IAM role, instance profile and policy, the S3 bucket and the SSM documents and associations. Its `otel-hosts` policy has `iam:CreateRole`, `DeleteRole`, `GetRole`, `TagRole`, `UntagRole`, `ListRolePolicies`, `ListAttachedRolePolicies`, `ListInstanceProfilesForRole`, `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`, `AttachRolePolicy`, `DetachRolePolicy`, `CreateInstanceProfile`, `DeleteInstanceProfile`, `GetInstanceProfile`, `TagInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `PassRole`, on `arn:aws:iam::<account>:role/otel-hosts-*` and `instance-profile/otel-hosts-*`; `s3:*` on `arn:aws:s3:::otel-hosts-*` and its objects; `ssm:CreateDocument`, `UpdateDocument`, `DeleteDocument`, `DescribeDocument`, `GetDocument`, `ListDocumentVersions`, `UpdateDocumentDefaultVersion`, `DescribeDocumentPermission`, `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource`, `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation` and `DescribeAssociation`; and `eks:DescribeCluster`, which it has. tofu-controller on the kind cluster applies the EKS Terraform from mac-k8s main.
+3. **aws-eks-voters, `target-cluster/apps/inputs/apps.yaml`:** the forwarder release and the infra in the `otel` app. The forwarder writes to this cluster's Mimir and Loki, and its own metrics there, as there is no New Relic target. Its endpoints are Ingresses with certificates from `local-ca-issuer`:
 
    ```yaml
          - name: otel
@@ -227,5 +231,37 @@ The forwarder can be deployed before the VMs, it costs three 2 GiB volumes. With
 - The RHEL and Windows configurations, with the defaults and the aws-eks-voters environment, pass `otelcol-contrib validate` 0.162.0, the Windows ones with journald in place of the Event Log receivers. The aws-eks-voters RHEL configuration also passes 0.164.0.
 - The RPM installs in RHEL 9's UBI image only after otelcol-contrib 0.162.0, with the files' owners and modes as in the spec. The MSI's tables have the major upgrade, `C:\ProgramData\otelcol-host\config.yaml` and the x64 template.
 - `deploy-rhel.sh` ran in a systemd RHEL 9 UBI container, with the instance metadata stubbed: it installed otelcol-contrib 0.162.0 from GitHub and config 1.0.0, the collector was healthy and used the host configuration, a second run changed nothing, and it upgraded and rolled back the config, 1.0.0 to 1.0.1 and back, and the collector, 0.162.0 to 0.164.0 and back. The collector reached the EKS ingress at `otel-forwarder-loki.<dnsSuffix>` with the CA certificate, which answered 404 as the forwarder isn't deployed. The script is the same after going through the SSM document.
-- `deploy-windows.ps1` parses in PowerShell, it hasn't run on Windows.
-- `tofu validate`, and `tofu plan` against the account, without creating anything: 13 resources, the VMs in the private subnet `voters-private-eu-west-1c`, `RHEL-9.8.0_HVM-20261021-x86_64-0-Hourly2-GP3` and `Windows_Server-2022-English-Full-Base-2026.12.09`.
+- `tofu validate`, and `tofu plan` against the account: 13 resources, the VMs in the private subnet `voters-private-eu-west-1c`, `RHEL-9.8.0_HVM-20261021-x86_64-0-Hourly2-GP3` and `Windows_Server-2022-English-Full-Base-2026.12.09`.
+
+### In aws-eks-voters, 10 December 2026
+
+tofu-controller created the bucket, role, security group, SSM documents and associations and both VMs, which registered with SSM. The associations then:
+
+| Run | RHEL | Windows |
+| --- | --- | --- |
+| First deployment, otelcol-contrib 0.162.0, config 1.0.0 | Success | Success |
+| Config 1.0.0 to 1.0.1 | Success | Success |
+| otelcol-contrib 0.162.0 to 0.164.0 | Success | Success, the service's environment set again after the MSI upgrade |
+
+After the upgrades, both collectors were healthy on 0.164.0 with config 1.0.1, and:
+
+- **Metrics:** Mimir had the host metrics of both VMs, by `k8s_node_name`, 223 series for RHEL and 153 for Windows, and their canary markers with `synthetic_endpoint`.
+- **Probes:** the prober discovered both VMs and probed each one, in 2 minutes 24 probes of RHEL and 20 of Windows were `ok`, with one Windows timeout.
+- **Logs:** both VMs' collectors sent logs to the forwarder, which sent them to Loki without failures. In 30 minutes Loki had 468 journald records from RHEL and 3 Event Log records from Windows, which only reads new events.
+
+Fixed on the way:
+
+- The forwarder's container port name was longer than Kubernetes' 15 characters, it is now `forward-vm`.
+- The forwarder read `proxy-config`, which EKS doesn't have; it now reads it on OpenShift only.
+- The security group's description had an apostrophe, which AWS refuses.
+- RHEL's minimal image has no `cmp`, the script compares sha256 sums; `rpm -q` prints "not installed" with status 1, read by an `installed_version` helper.
+- journald's receiver had `/var/log/journal`, which the image doesn't have; it now uses journald's default.
+- Windows PowerShell gives a binary download's `Content` as bytes, the MSI's checksum is now read from a downloaded file.
+- The prober's CA bundle `subPath` named a missing key, mounting an empty directory, so every probe failed with status 0. It is now the item's path, prober chart 0.4.1.
+
+The RHEL collector's first exports got HTTP 421 from the ingress controller, before the forwarder's Ingresses and certificates were ready. They stopped after that, and the persistent queue kept the data.
+
+### Follow-ups
+
+- **Log cluster label:** the host logs have no cluster label, so they can only be told apart from the node collectors' by `host_name`. Setting `k8s.cluster.name` to `hostGroup` in the logs' `resource` processor would give them an indexed `k8s_cluster_name`, at the cost of another config package version.
+- **Mimir 504s:** the kind cluster's collectors get occasional HTTP 504 from Traefik in front of Mimir, when a distributor's Kafka write stalls. The exporter retries them and nothing is lost.
