@@ -1,0 +1,67 @@
+# The host collectors' test VMs, a RHEL 9 and a Windows Server 2022 instance in the EKS cluster's private subnets, the
+# S3 bucket the config packages are uploaded to, and the SSM State Manager associations that install otelcol-contrib
+# and the config packages on them, see Deploying to AWS in otel/host/README.md.
+# To upgrade the VMs change collector_version or config_version below and push, the associations run again when their
+# parameters change
+apiVersion: infra.contrib.fluxcd.io/v1alpha2
+kind: Terraform
+metadata:
+  name: ${appName}-hosts
+  namespace: flux-system
+spec:
+  interval: 30m
+  retryInterval: 2m
+  approvePlan: auto
+  # The plan is written to the tfplan-default-<name> ConfigMap
+  storeReadablePlan: human
+  # Deleting this object destroys the VMs, the bucket and the associations
+  destroyResourcesOnDeletion: true
+  path: ./otel/host/infra/aws/hosts
+  sourceRef:
+    kind: GitRepository
+    name: ${appName}
+    namespace: flux-system
+  backendConfig:
+    customConfiguration: |
+      backend "s3" {
+        bucket         = "${tf_state_bucket}"
+        key            = "${appName}-infra/hosts/terraform.tfstate"
+        region         = "${region}"
+        dynamodb_table = "${tf_lock_table}"
+        encrypt        = true
+      }
+  varsFrom:
+    - kind: ConfigMap
+      name: tf-config
+      varsKeys:
+        - region
+        - owner_email
+        - eks_cluster_name
+  vars:
+    # The EKS cluster's ingress domain, the forwarder's endpoints are otel-forwarder-<name>.<domain>, substituted by the
+    # infra Kustomization from the cluster-config ConfigMap
+    - name: ingress_domain
+      value: "${dnsSuffix}"
+    # The config packages' environment, otel/host/collector/environments/<environment>.yaml, they are uploaded to
+    # s3://<bucket>/<environment>/ by otel/host/collector/upload-packages.sh
+    - name: environment
+      value: aws-eks-voters
+    # The otelcol-contrib release installed from GitHub, and the config packages' version, change them to upgrade
+    - name: collector_version
+      value: "0.164.0" # v0.163.0 has no otelcol-contrib packages
+    - name: config_version
+      value: "1.0.2"
+    # Set false to remove a VM, e.g. to save costs
+    - name: rhel_enabled
+      value: true
+    - name: windows_enabled
+      value: true
+  # The bucket and the VMs, for upload-packages.sh and checking the VMs
+  writeOutputsToSecret:
+    name: ${appName}-hosts-outputs
+    outputs:
+      - packages_bucket
+      - rhel_instance_id
+      - rhel_private_ip
+      - windows_instance_id
+      - windows_private_ip

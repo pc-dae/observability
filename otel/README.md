@@ -1,5 +1,5 @@
 > **Confidentiality:** Internal
-> **Document Status:** DRAFT - REVIEWED BY AI
+> **Document Status:** DRAFT - UNREVIEWED
 
 # OpenTelemetry collectors
 
@@ -8,8 +8,8 @@
 | `node/collector`, `otel-node` | DaemonSet | Container logs, host metrics, kubelet stats and cAdvisor on each node |
 | `cluster/collector`, `otel-cluster` | StatefulSet | kube-state-metrics, the control plane, Kubernetes cluster metrics and events |
 | `gateway/collector`, `otel-gateway` | StatefulSet | Receives from the node and cluster collectors, and exports to the targets |
-| `forwarder/collector`, `otel-forwarder` | StatefulSet | Forwards from gateways in `mode: forward` to New Relic and Splunk, and receives Loki and VictoriaMetrics data on ports 4322 and 4323 before sending it to those targets |
-| `host/config`, `host-config` | Virtual machines | Host metrics and logs outside Kubernetes, sent to the forwarder (`mode: forward`), to the targets (`mode: direct`) or both |
+| `forwarder/collector`, `otel-forwarder` | StatefulSet | Forwards from gateways and host collectors in `mode: forward` to New Relic and Splunk, and receives Loki and Prometheus format metrics on ports 4322 and 4323 before sending them to Loki, VictoriaMetrics and Mimir |
+| `host/config`, `host-config` | Virtual machines | Host metrics and logs outside Kubernetes, sent to the forwarder (`mode: forward`), to the targets (`mode: direct`) or both. `host/collector` packages it as RPM and MSI config packages for the upstream otelcol-contrib packages, see [host/README.md](host/README.md) |
 
 Each Kubernetes collector chart, in `collector`, deploys the collector and depends on a chart in `config`, e.g. `node/config` (`node-config`), which defines the collector's configuration, `collector.yaml`, as a named template. The helpers the configurations share are in [obs-lib](../lib/obs-lib/README.md). `bin/lib.sh` renders `host/config` into the virtual machine's `config.yaml`.
 
@@ -74,7 +74,17 @@ Enable the targets in the `targets` values of each chart. The gateway exports to
 | `newrelic` | enabled | Metrics and Kubernetes events, after the New Relic specific processing. Set `endpoint` in otel-gateway |
 | `splunk` | enabled | Container logs, when `logging.enabled` is also true (otel-gateway). Set `endpoint` and `index` in otel-gateway |
 | `victoriametrics` | disabled | Prometheus format metrics: kube-state-metrics, cAdvisor, kubelet `/metrics`, node-exporter, API server, CoreDNS, VictoriaMetrics, Loki and the collectors' own metrics |
+| `mimir` | disabled | otel-gateway only, the same Prometheus format metrics as `victoriametrics`, sent to Mimir by a separate pipeline using OTLP, see [Mimir](#mimir) |
 | `loki` | disabled | Container logs and Kubernetes events |
+
+### Mimir
+
+otel-gateway's `targets.mimir` sends the metrics the node and cluster collectors send for VictoriaMetrics to Mimir as well, so Grafana can query either. Its `metrics/mimir` pipeline is separate from `metrics/victoriametrics`, each gets its own copy of the metrics and has its own persistent sending queue, so one backend being slow or down doesn't hold up the other.
+
+- Enable `targets.mimir` in otel-gateway. Keep `targets.victoriametrics` enabled in otel-node and otel-cluster, it makes them send the metrics to the gateway. In otel-gateway, `targets.victoriametrics` can be disabled to send them to Mimir only.
+- The gateway sends OTLP, `otlp_http/mimir`, to `targets.mimir.endpoint`, by default the mimir chart's `http://mimir-gateway.mimir.svc/otlp`. Mimir converts the metrics to Prometheus format, so the gateway does less work than for VictoriaMetrics' `prometheus_remote_write` exporter. The mimir chart's `otel_metric_suffixes_enabled` names them as that exporter does, so the dashboards work with both. VictoriaMetrics' series also have `otel_scope_name` and `otel_scope_version` labels, Mimir's don't, no dashboard uses them.
+- `targets.mimir` has the same `auth` and `tls` settings as the other remote targets, its default secret is `mimir-auth`. The queue is sized from `metrics.mimir.MiBPerMinute` and its PVC is `otel-mimir-storage`.
+- In `mode: forward` the gateway sends the metrics to the forwarder's victoriametrics endpoint, and the forwarder's `targets.mimir` writes them to Mimir, as well as, or instead of, its `targets.victoriametrics`.
 
 ### VictoriaMetrics and Loki metrics
 
@@ -87,6 +97,20 @@ When `targets.victoriametrics` is enabled, otel-cluster also scrapes the Victori
 | `loki` | `loki` | `loki` | `app.kubernetes.io/name=loki` | 3100 |
 
 A backend is only scraped when its target is enabled and its `inCluster` setting in the otel-cluster values is true, the default. Change `namespace` if the charts are deployed elsewhere, or set `enabled: false` to stop a scrape.
+
+The victoria-metrics chart's `mode: cluster` and the mimir chart need more entries. Loki's `mode: distributed` pods keep the `app.kubernetes.io/name=loki` label and port 3100, so the `loki` entry scrapes them all:
+
+```yaml
+backends:
+  victoria-metrics:
+    enabled: false # No vmsingle in cluster mode
+  vmstorage: {enabled: true, target: victoriametrics, namespace: victoria-metrics, podLabel: app.kubernetes.io/name, podLabelValue: vmstorage, port: 8482}
+  vminsert: {enabled: true, target: victoriametrics, namespace: victoria-metrics, podLabel: app.kubernetes.io/name, podLabelValue: vminsert, port: 8480}
+  vmselect: {enabled: true, target: victoriametrics, namespace: victoria-metrics, podLabel: app.kubernetes.io/name, podLabelValue: vmselect, port: 8481}
+  mimir: {enabled: true, target: victoriametrics, namespace: mimir, podLabel: app.kubernetes.io/name, podLabelValue: mimir, port: 8080}
+```
+
+The Mimir entry's target is `victoriametrics` because otel-cluster sends these metrics to the gateway with the others, which writes them to VictoriaMetrics, Mimir or both.
 
 ### VictoriaMetrics and Loki on another cluster
 
@@ -188,7 +212,9 @@ targets:
 
 To send to New Relic as well, leave `targets.newrelic` enabled and provide the `newrelic-key` secret.
 
-In `mode: forward`, the gateway sends Loki and VictoriaMetrics data to the forwarder over OTLP/HTTP at `<otelNamespace>-forwarder-loki.<mceDnsSuffix>` and `<otelNamespace>-forwarder-victoriametrics.<mceDnsSuffix>`. The forwarder sends it on to the Loki and VictoriaMetrics endpoints in its own `targets`, with the same `auth` and `tls` settings as the gateway's. Set `mceDnsSuffix` in forward mode, the gateway and forwarder charts fail to render without it.
+In `mode: forward`, the gateway sends Loki and VictoriaMetrics data to the forwarder over OTLP/HTTP at `<otelNamespace>-forwarder-loki.<mceDnsSuffix>` and `<otelNamespace>-forwarder-victoriametrics.<mceDnsSuffix>`. The forwarder sends it on to the Loki, VictoriaMetrics and Mimir endpoints in its own `targets`, with the same `auth` and `tls` settings as the gateway's. Set `mceDnsSuffix` in forward mode, the gateway and forwarder charts fail to render without it.
+
+On OpenShift the forwarder's endpoints are Routes. On other clusters, e.g. EKS, they are Ingresses, `ingress.className`, `ingress.annotations`, e.g. a cert-manager issuer, and `ingress.tls`. The forwarder's own metrics go to the gateway unless `selfMetrics.toGateway` is false, for a forwarder without a gateway, then it scrapes them into its VictoriaMetrics and Mimir pipelines, labelled with `clusterName`.
 
 ## Checking changes
 

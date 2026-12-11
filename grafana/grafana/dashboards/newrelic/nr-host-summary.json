@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -38,10 +34,10 @@
           "uid": "${ds}"
         },
         "query": {
-          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "query": "label_values(system_cpu_utilization_ratio, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(k8s_node_cpu_usage, cluster)",
+        "definition": "label_values(system_cpu_utilization_ratio, cluster)",
         "refresh": 2,
         "sort": 1
       },
@@ -1354,7 +1350,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(20, sum by (device, direction) (rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}[$__rate_interval])))",
+          "expr": "sum by (device, direction) (rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}[$__rate_interval])) and topk(20, avg_over_time((sum by (device, direction) (rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\"}[$__rate_interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{device}} {{direction}}",
           "range": true,
           "instant": false

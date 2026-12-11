@@ -84,11 +84,17 @@ spec:
     port: 4327
     protocol: TCP
     targetPort: 4327
-  {{- if .Values.targets.victoriametrics.enabled }}
+  {{- if or .Values.targets.victoriametrics.enabled (dig "mimir" "enabled" false .Values.targets) }}
   - name: vm-metrics
     port: 4329
     protocol: TCP
     targetPort: 4329
+  {{- end }}
+  {{- if .Values.canary }}
+  - name: synthetic
+    port: 4330
+    protocol: TCP
+    targetPort: 4330
   {{- end }}
   selector:
     app: gateway-collector

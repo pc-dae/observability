@@ -28,6 +28,27 @@ dashboards:
       title: New Relic Comparison
       exclude: []
 
+# Data source URLs and Mimir, set on the provisioned data sources of the same uid under grafana.datasources by
+# templates/release.yaml, unless the data source already has a url. The URLs assume the victoria-metrics, mimir and
+# loki charts are deployed in namespaces of the same names. Change them to match each chart's mode:
+#   victoriametrics, mode single:     http://vmsingle-vm.victoria-metrics.svc:8428
+#   victoriametrics, mode cluster:    http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus
+#   loki, mode monolithic:            http://loki.loki.svc:3100
+#   loki, mode distributed:           http://loki-gateway.loki.svc
+# The Prometheus type dashboards have a data source variable, with no current value, so they show the default data
+# source, datasources.default, and can be switched to VictoriaMetrics or Mimir. The New Relic Comparison dashboards'
+# queries are PromQL, so they work with both, see ../newrelic-comparison/README.md.
+datasources:
+  # uid of the default data source, e.g. mimir, it must be provisioned, i.e. not disabled
+  default: victoriametrics
+  victoriametrics:
+    url: http://vmsingle-vm.victoria-metrics.svc:8428
+  mimir:
+    enabled: false # Set to true when the otel gateway's targets.mimir is enabled
+    url: http://mimir-gateway.mimir.svc/prometheus
+  loki:
+    url: http://loki.loki.svc:3100
+
 # The upstream grafana chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm release is called
 # <release name>-upstream unless releaseName is set.
 upstream:
@@ -53,7 +74,8 @@ grafana:
     userKey: admin-user
     passwordKey: admin-password
 
-  # Datasource URLs assume the victoria-metrics and loki charts are deployed in namespaces of the same names.
+  # The urls are set from datasources above, the Mimir data source is removed unless datasources.mimir.enabled is true.
+  # isDefault is set on the data source whose uid is datasources.default.
   datasources:
     datasources.yaml:
       apiVersion: 1
@@ -62,16 +84,20 @@ grafana:
           uid: victoriametrics
           type: prometheus
           access: proxy
-          url: http://vmsingle-vm.victoria-metrics.svc:8428
-          isDefault: true
           jsonData:
             prometheusType: Prometheus
+            timeInterval: 30s
+        - name: Mimir
+          uid: mimir
+          type: prometheus
+          access: proxy
+          jsonData:
+            prometheusType: Mimir
             timeInterval: 30s
         - name: Loki
           uid: loki
           type: loki
           access: proxy
-          url: http://loki.loki.svc:3100
           jsonData:
             maxLines: 1000
 

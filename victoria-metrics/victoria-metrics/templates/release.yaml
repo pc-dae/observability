@@ -11,9 +11,48 @@ each one's spec.
 victoria-metrics-k8s-stack:, so existing overrides of the upstream paths keep working and win over the local settings;
 the local settings fill in the rest. The local defaults are not repeated in the upstream values in values.yaml, so
 changing a local setting takes effect. */}}
+{{- if not (has .Values.mode (list "single" "cluster")) }}
+{{- fail (printf "mode %q is not one of single, cluster" .Values.mode) }}
+{{- end }}
+{{- if eq .Values.mode "single" }}
 {{- $storage := dict "resources" (dict "requests" (dict "storage" .Values.scaling.storage)) }}
 {{- $spec := dict "resources" (deepCopy .Values.resources) "retentionPeriod" .Values.retention.period "storage" $storage }}
 {{- $values = merge $values (dict "vmsingle" (dict "spec" $spec)) }}
+{{- else }}
+{{- /* Cluster mode: a VMCluster instead of the VMSingle, the upstream chart allows only one of them. The extraArgs
+match the VMSingle's: vminsert keeps OTLP metric names in Prometheus form, vmselect runs fewer concurrent queries so
+each gets more of its memory limit. With replicationFactor above 1, vmselect deduplicates the copies of each sample
+read from the vmstorage nodes, as the VictoriaMetrics docs require. The same merge as above, so values set under
+victoria-metrics-k8s-stack.vmcluster win. */}}
+{{- $c := .Values.scaling.cluster }}
+{{- $selectArgs := dict "search.maxConcurrentRequests" "4" }}
+{{- if gt (int $c.replicationFactor) 1 }}
+{{- $_ := set $selectArgs "dedup.minScrapeInterval" "1ms" }}
+{{- end }}
+{{- $spec := dict
+      "retentionPeriod" .Values.retention.period
+      "replicationFactor" (int $c.replicationFactor)
+      "vmstorage" (dict
+        "replicaCount" (int $c.vmstorage.replicas)
+        "resources" (deepCopy $c.vmstorage.resources)
+        "storage" (dict "volumeClaimTemplate" (dict "spec" (dict "resources" (dict "requests" (dict "storage" $c.vmstorage.storage))))))
+      "vminsert" (dict
+        "replicaCount" (int $c.vminsert.replicas)
+        "resources" (deepCopy $c.vminsert.resources)
+        "extraArgs" (dict "opentelemetry.usePrometheusNaming" "false"))
+      "vmselect" (dict
+        "replicaCount" (int $c.vmselect.replicas)
+        "resources" (deepCopy $c.vmselect.resources)
+        "extraArgs" $selectArgs
+        "storage" (dict "volumeClaimTemplate" (dict "spec" (dict "resources" (dict "requests" (dict "storage" $c.vmselect.cacheStorage))))))
+}}
+{{- $values = merge $values (dict "vmcluster" (dict "spec" $spec)) }}
+{{- include "obs.set" (dict "values" $values "path" (list "vmcluster" "enabled") "value" true) }}
+{{- include "obs.set" (dict "values" $values "path" (list "vmsingle" "enabled") "value" false) }}
+{{- /* The VMCluster's Ingress and Routes come from templates/ingress.yaml and templates/route.yaml */}}
+{{- include "obs.set" (dict "values" $values "path" (list "vmsingle" "ingress" "enabled") "value" false) }}
+{{- include "obs.append" (dict "values" $values "path" (list "vmcluster" "spec" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- end }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "image" "registry") "value" .) }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}

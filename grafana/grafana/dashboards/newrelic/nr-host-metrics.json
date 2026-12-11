@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -41,10 +37,10 @@
         "sort": 1,
         "regex": "",
         "query": {
-          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "query": "label_values(system_cpu_utilization_ratio, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+        "definition": "label_values(system_cpu_utilization_ratio, cluster)"
       },
       {
         "name": "host",
@@ -103,7 +99,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$__rate_interval]))",
           "legendFormat": "Memory free bytes (bytes)",
           "range": true,
           "instant": false
@@ -159,7 +155,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval]))",
           "legendFormat": "Memory used bytes (bytes)",
           "range": true,
           "instant": false
@@ -215,7 +211,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "(1 - avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$__interval]))) * 100",
+          "expr": "(1 - avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",type!=\"squashfs\"}[$__rate_interval]))) * 100",
           "legendFormat": "Free Disk %",
           "range": true,
           "instant": false
@@ -271,7 +267,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"read\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"read\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Read ops/s",
           "range": true,
           "instant": false
@@ -327,7 +323,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"write\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\",direction=\"write\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Write ops/s",
           "range": true,
           "instant": false
@@ -383,7 +379,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network in (bytes/s)",
           "range": true,
           "instant": false
@@ -439,7 +435,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network in (packets/s)",
           "range": true,
           "instant": false
@@ -495,7 +491,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_dropped_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"receive\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network in dropped (packets/s)",
           "range": true,
           "instant": false
@@ -551,7 +547,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network out (bytes/s)",
           "range": true,
           "instant": false
@@ -607,7 +603,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network out (packets/s)",
           "range": true,
           "instant": false
@@ -663,7 +659,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__interval] offset -1m))",
+          "expr": "sum(rate(system_network_packets_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!=\"lo\",direction=\"transmit\"}[$__rate_interval] offset -1m))",
           "legendFormat": "Network out (packets/s)",
           "range": true,
           "instant": false

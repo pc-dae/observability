@@ -1,0 +1,154 @@
+{{- /*
+Workers are a StatefulSet so each pod has a stable ordinal: pod <name>-N reads the
+shard-N key from the mounted assignments ConfigMap. The manager scales this
+StatefulSet to ceil(total endpoints / shardSize). replicas is deliberately NOT set in
+this template: the manager owns it, and omitting the field lets Helm's/Flux's 3-way
+merge leave the manager's value alone instead of resetting it on every reconcile. The
+StatefulSet defaults to 1 replica on first create; the manager takes over from there.
+The headless Service satisfies the StatefulSet serviceName requirement (workers do not
+receive traffic).
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "synthetic-prober.worker.fullname" . }}
+  labels:
+    {{- include "synthetic-prober.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: {{ include "synthetic-prober.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: worker
+  ports:
+    - name: health
+      port: 8080
+      targetPort: health
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "synthetic-prober.worker.fullname" . }}
+  labels:
+    {{- include "synthetic-prober.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  annotations:
+    # The manager owns the replica count; ignore it so re-applying the chart does not
+    # fight the manager's scaling (e.g. under Argo CD / Flux).
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+    helm.sh/resource-policy: keep
+spec:
+  serviceName: {{ include "synthetic-prober.worker.fullname" . }}
+  # replicas intentionally omitted - the manager owns it (see the comment above).
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "synthetic-prober.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "synthetic-prober.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        # Workers read the URL overrides at start, restart them when they change
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "synthetic-prober.worker.fullname" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with include "corp.imagePullSecrets" . }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: worker
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: PROBE_INTERVAL
+              value: {{ .Values.worker.interval | quote }}
+            - name: PROBE_TIMEOUT
+              value: {{ .Values.worker.timeout | quote }}
+            - name: SHARD_REFRESH_INTERVAL
+              value: {{ .Values.worker.refreshInterval | quote }}
+            - name: PROBE_URL_TEMPLATE
+              value: {{ .Values.worker.urlTemplate | quote }}
+            - name: ASSIGNMENT_DIR
+              value: /etc/synthetic-prober/assignments
+            - name: PROBE_URL_OVERRIDE_FILE
+              value: /etc/synthetic-prober/urls.txt
+            - name: LISTEN_ADDR
+              value: :8080
+            {{- if .Values.customCA.enabled }}
+            - name: SSL_CERT_FILE
+              value: /etc/pki/tls/certs/ca-bundle.crt
+            {{- end }}
+            {{- if include "corp.proxyEnabled" . }}
+            {{- include "corp.proxyEnv" . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+          volumeMounts:
+            - name: assignments
+              mountPath: /etc/synthetic-prober/assignments
+              readOnly: true
+            - name: config
+              mountPath: /etc/synthetic-prober/urls.txt
+              subPath: urls.txt
+              readOnly: true
+            {{- if .Values.customCA.enabled }}
+            - name: custom-ca
+              mountPath: /etc/pki/tls/certs/ca-bundle.crt
+              subPath: ca-bundle.crt # The item path in the custom-ca volume, not the ConfigMap key
+              readOnly: true
+            {{- end }}
+            {{- with include "corp.caVolumeMounts" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "synthetic-prober.fullname" . }}
+        - name: assignments
+          configMap:
+            name: {{ include "synthetic-prober.assignments.name" . }}
+            # The manager creates this ConfigMap on its first reconcile, so tolerate
+            # its absence until then.
+            optional: true
+        {{- with include "corp.caVolumes" . }}{{ . | nindent 8 }}{{- end }}
+        {{- if .Values.customCA.enabled }}
+        - name: custom-ca
+          configMap:
+            name: {{ .Values.customCA.configMapName }}
+            items:
+              - key: {{ .Values.customCA.key }}
+                path: ca-bundle.crt
+        {{- end }}

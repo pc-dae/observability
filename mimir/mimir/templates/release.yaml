@@ -1,0 +1,66 @@
+{{- /*
+The upstream mimir-distributed chart, with the global.corp mirror and image pull secret added to
+.Values.mimir-distributed. The chart has no global image registry, so each image is set to its mirror path, see
+corp.image. Mimir doesn't access the internet, so the proxy and custom-ca are not used.
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy (index .Values "mimir-distributed") }}
+{{- /* Map the stable local settings onto their upstream paths. merge keeps values already set under
+mimir-distributed:, so existing overrides of the upstream paths keep working and win over the local settings; the
+local settings fill in the rest. The local defaults are not repeated in the upstream values in values.yaml, so
+changing a local setting takes effect. */}}
+{{- $local := dict
+      "minio" (dict "persistence" (dict "size" .Values.storage.minio.size))
+      "kafka" (dict "persistence" (dict "size" .Values.storage.kafka.size))
+      "ingester" (dict "persistentVolume" (dict "size" .Values.storage.ingester.size))
+      "mimir" (dict "structuredConfig" (dict "limits" (dict "compactor_blocks_retention_period" .Values.retention.period)))
+}}
+{{- range $component, $resources := .Values.resources }}
+{{- $_ := set $local $component (merge (get $local $component | default dict) (dict "resources" (deepCopy $resources))) }}
+{{- end }}
+{{- $values = merge $values $local }}
+{{- /* merge would replace an explicit replicas: 0, so check the key is absent instead */}}
+{{- range $component, $replicas := .Values.scaling }}
+{{- if not (hasKey (get $values $component | default dict) "replicas") }}
+{{- include "obs.set" (dict "values" $values "path" (list $component "replicas") "value" $replicas) }}
+{{- end }}
+{{- end }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "image" "repository") "value" (include "corp.image" (list $ (dig "image" "repository" "docker.io/grafana/mimir" $values)))) }}
+{{- include "obs.set" (dict "values" $values "path" (list "gateway" "nginx" "image" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "kafka" "image" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "rollout_operator" "image" "registry") "value" .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "minio" "image" "repository") "value" (include "corp.image" (list $ (dig "minio" "image" "repository" "pgsty/silo" $values)))) }}
+{{- include "obs.set" (dict "values" $values "path" (list "minio" "mcImage" "repository") "value" (include "corp.image" (list $ (dig "minio" "mcImage" "repository" "pgsty/silo" $values)))) }}
+{{- include "obs.set" (dict "values" $values "path" (list "memcached" "image" "repository") "value" (include "corp.image" (list $ (dig "memcached" "image" "repository" "memcached" $values)))) }}
+{{- include "obs.set" (dict "values" $values "path" (list "memcachedExporter" "image" "repository") "value" (include "corp.image" (list $ (dig "memcachedExporter" "image" "repository" "prom/memcached-exporter" $values)))) }}
+{{- end }}
+{{- /* The Mimir, nginx and Kafka pods take a list of secret names, as does global.imagePullSecrets, used by the minio
+subchart and the chart's make-minio-buckets Job. The rollout-operator subchart takes a list of {name: <secret>} */}}
+{{- $names := list }}
+{{- range $corp.pullSecrets }}{{- $names = append $names .name }}{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "image" "pullSecrets") "items" $names) }}
+{{- include "obs.append" (dict "values" $values "path" (list "kafka" "image" "pullSecrets") "items" $names) }}
+{{- include "obs.append" (dict "values" $values "path" (list "global" "imagePullSecrets") "items" $names) }}
+{{- include "obs.append" (dict "values" $values "path" (list "rollout_operator" "imagePullSecrets") "items" $corp.pullSecrets) }}
+{{- /* On OpenShift the upstream chart's fixed runAsUser, runAsGroup and fsGroup are outside the namespace's allowed
+range, so remove them and let the restricted-v2 SCC assign them, as the upstream chart's comments suggest. A null
+value deletes the upstream default. */}}
+{{- if has .Values.clusterType (list "crc" "osc") }}
+{{- range $path := list (list "rbac" "podSecurityContext") (list "rollout_operator" "podSecurityContext") (list "kafka" "securityContext") }}
+{{- range list "fsGroup" "runAsGroup" "runAsUser" }}
+{{- if not (hasKey (dig (index $path 0) (index $path 1) dict $values) .) }}
+{{- include "obs.set" (dict "values" $values "path" (append $path .) "value" nil) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- include "obs.set" (dict "values" $values "path" (list "minio" "securityContext" "enabled") "value" false) }}
+{{- end }}
+{{- /* On osc there is no local-ca-issuer, so the cert-manager Ingress yields no Route. Disable the upstream gateway
+Ingress and render an edge Route (templates/route.yaml) served by the cluster default wildcard cert instead. */}}
+{{- if has .Values.clusterType (list "osc") }}
+{{- include "obs.set" (dict "values" $values "path" (list "gateway" "ingress" "enabled") "value" false) }}
+{{- end }}
+{{- $upstream := index .Values.upstream "mimir-distributed" }}
+{{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values) }}

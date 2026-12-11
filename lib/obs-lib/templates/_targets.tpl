@@ -1,15 +1,15 @@
 {{/*
-Helpers for the optional authentication and TLS settings of the victoriametrics and loki targets, used when they are
-on another cluster. Each takes a dict with name, the target key, and root, the chart context.
+Helpers for the optional authentication and TLS settings of the victoriametrics, mimir and loki targets, used when they
+are on another cluster. Each takes a dict with name, the target key, and root, the chart context.
 */}}
 
 {{/*
-The enabled victoriametrics and loki targets, as a space separated list.
+The enabled victoriametrics, mimir and loki targets, as a space separated list. Only the gateway has a mimir target.
 */}}
 {{- define "otel.remoteTargets" -}}
 {{- $names := list }}
-{{- range $name := list "victoriametrics" "loki" }}
-{{- if (index $.Values.targets $name).enabled }}
+{{- range $name := list "victoriametrics" "mimir" "loki" }}
+{{- if dig $name "enabled" false $.Values.targets }}
 {{- $names = append $names $name }}
 {{- end }}
 {{- end }}

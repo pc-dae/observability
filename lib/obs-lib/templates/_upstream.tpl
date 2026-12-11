@@ -48,10 +48,16 @@ spec:
   releaseName: {{ .name }}
   install:
     crds: CreateReplace
+    {{- if $upstream.disableWait }}
+    disableWait: true
+    {{- end }}
     remediation:
       retries: -1
   upgrade:
     crds: CreateReplace
+    {{- if $upstream.disableWait }}
+    disableWait: true
+    {{- end }}
     remediation:
       retries: -1
       remediateLastFailure: true

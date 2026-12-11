@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -121,7 +117,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "expr": "avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])) and topk(10, avg_over_time((avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
           "range": true,
           "instant": false
@@ -177,7 +173,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "expr": "avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])) and topk(10, avg_over_time((avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
           "range": true,
           "instant": false
@@ -233,7 +229,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"receive\"}[$__rate_interval])))",
+          "expr": "sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"receive\"}[$__rate_interval])) and topk(10, avg_over_time((sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"receive\"}[$__rate_interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
           "range": true,
           "instant": false
@@ -289,7 +285,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"transmit\"}[$__rate_interval])))",
+          "expr": "sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"transmit\"}[$__rate_interval])) and topk(10, avg_over_time((sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",direction=\"transmit\"}[$__rate_interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
           "range": true,
           "instant": false
@@ -345,7 +341,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))",
+          "expr": "avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])) and topk(10, avg_over_time((avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
           "range": true,
           "instant": false
@@ -514,7 +510,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval]))) * 100",
+          "expr": "(avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])) and topk(10, avg_over_time((avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\"}[$__interval])))[$__range:$__interval] @ end()))) * 100",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}",
           "range": true,
           "instant": false
@@ -570,7 +566,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",k8s_container_name!=\"\"}[$__interval])))",
+          "expr": "avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",k8s_container_name!=\"\"}[$__interval])) and topk(10, avg_over_time((avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",k8s_namespace_name=~\"$namespace\",k8s_container_name!=\"\"}[$__interval])))[$__range:$__interval] @ end()))",
           "legendFormat": "{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}",
           "range": true,
           "instant": false

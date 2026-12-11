@@ -46,6 +46,8 @@ def busiest_process(name, label, by):
 HOST = 'cluster="$cluster",k8s_node_name="$host"'
 
 
+HOST_CLUSTER = query_variable('cluster', 'Cluster', 'label_values(system_cpu_utilization_ratio, cluster)')
+
 VARIABLES = {
     'cluster': query_variable('cluster', 'Cluster', 'label_values(k8s_node_cpu_usage, cluster)'),
     'host': query_variable('host', 'Host', 'label_values(system_cpu_utilization_ratio{cluster="$cluster"}, k8s_node_name)'),
@@ -99,9 +101,29 @@ def description(nr, vm):
     return text
 
 
+def promql(expr):
+    """The test's MetricsQL as PromQL, so the dashboards work with Mimir as well as VictoriaMetrics. The tests keep
+    their MetricsQL, which run-tests.py compares with New Relic exactly."""
+    sel = r'([a-z_]+\{[^}]*\}\[[^\]]+\])'
+    # The last increase, irate times the samples' interval
+    expr = re.sub(r'irate\(' + sel + r'\) \* scrape_interval\(\1\)', r'idelta(\1)', expr)
+    # The increase over the window, per second when divided by the window
+    expr = re.sub(r'rollup_increase\(' + sel + r', "\w+"\)\) / \$window', r'rate(\1))', expr)
+    expr = re.sub(r'rollup_increase\(' + sel + r', "\w+"\)', r'increase(\1)', expr)
+    # The last increase over one minute, PromQL needs two samples in the window and the hosts send one a minute
+    expr = re.sub(r'increase\(' + sel.replace(r'\[[^\]]+\]', r'\[1m\]') + r'\)',
+                  lambda m: f'idelta({m.group(1)[:-4]}[2m])', expr)
+    # MetricsQL's implicit subquery
+    return re.sub(r'\)\[(\$window|\$__range|\$__interval)\]', r')[\1:]', expr)
+
+
 def grafana_expr(expr, kind):
-    """The test's MetricsQL with Grafana's interval: the step for a chart, the time range for a stat or table."""
-    return expr.replace('[$window]', '[$__interval]' if kind == 'timeseries' else '[$__range]').replace('$window', '$__range')
+    """The test's query with Grafana's interval: the rate interval for a chart, which has at least two of the hosts'
+    one minute samples, and the time range for a stat or table."""
+    expr = promql(expr)
+    if kind == 'timeseries':
+        return expr.replace('[$window', '[$__rate_interval').replace('$window', '($__rate_interval_ms / 1000)')
+    return expr.replace('[$window', '[$__range').replace('$window', '$__range_s')
 
 
 def panel_json(nr, vm, pid, x, y, w, h):
@@ -158,9 +180,11 @@ def dashboard_json(page, title, purpose):
         needed |= {'namespace', 'pod'}
     if needed & {'net_if', 'mount_point', 'process_pid', 'read_process_pid', 'write_process_pid', 'fd_process_pid', 'threads_process_pid'}:
         needed.add('host')
-    variables = [{'name': 'ds', 'label': 'Data source', 'type': 'datasource', 'query': 'prometheus',
-                  'current': {'text': 'VictoriaMetrics', 'value': 'victoriametrics'}, 'hide': 0}]
-    variables += [VARIABLES[v] for v in ORDER if v in needed]
+    # No current data source, so Grafana's default, datasources.default, is selected
+    variables = [{'name': 'ds', 'label': 'Data source', 'type': 'datasource', 'query': 'prometheus', 'hide': 0}]
+    # A host dashboard's clusters have hosts: Kubernetes nodes, or VMs with the host collectors
+    cluster = HOST_CLUSTER if 'host' in needed else VARIABLES['cluster']
+    variables += [cluster if v == 'cluster' else VARIABLES[v] for v in ORDER if v in needed]
     return {
         'uid': 'nr-' + page.replace('_', '-'), 'title': f'New Relic / {title}',
         'description': f'{purpose}, the panels are the metrics tests\' MetricsQL, each description has the NRQL',

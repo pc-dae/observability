@@ -17,9 +17,19 @@
 {{- $vmProtocol := default "prometheus_remote_write" .Values.targets.victoriametrics.protocol }}
 {{- $vmUsesPersistentStorage := and $vm (eq $vmProtocol "otlp") }}
 {{- $loki := .Values.targets.loki.enabled }}
+{{- $mimir := dig "mimir" "enabled" false .Values.targets }}
+{{- $mimirMiBPerMinute := float64 (dig "mimir" "MiBPerMinute" $metricsMiBPerMinute $metrics) }}
+{{- /* Prometheus format metrics, received on the forwarder-victoriametrics endpoint, written to VictoriaMetrics, Mimir
+or both */}}
+{{- $promMetrics := or $vm $mimir }}
+{{- /* The forwarder's own metrics go to the gateway's otlp/nodes receiver, only in its New Relic pipeline, or to the
+Prometheus format targets */}}
+{{- $selfToGateway := ne (toString (dig "toGateway" true (default dict .Values.selfMetrics))) "false" }}
 {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
 {{- if $splunk }}{{- $_ := set $queueGaugeExporters "splunk_hec" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $nr }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}{{- end }}
+{{- if $mimir }}{{- $_ := set $queueGaugeExporters "otlp_http/mimir" $mimirMiBPerMinute }}{{- end }}
+{{- if not $selfToGateway }}{{- $_ := unset $queueGaugeExporters "otlp_http/metrics" }}{{- end }}
 {{- if $loki }}{{- $_ := set $queueGaugeExporters "otlp_http/loki" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage | float64) }}{{- end }}
 {{- if $vm }}
 {{- if eq $vmProtocol "otlp" }}{{- $_ := set $queueGaugeExporters "otlp_http/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- else }}{{- $_ := set $queueGaugeExporters "prometheus_remote_write/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- end }}
@@ -193,6 +203,16 @@ processors:
     limit_percentage: 75
     spike_limit_percentage: 15
 
+  {{- if and $promMetrics .Values.clusterName }}
+  # The cluster label the dashboards filter on, for the forwarder's own metrics, the hosts set their own
+  transform/cluster:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["cluster"], {{ .Values.clusterName | quote }}) where datapoint.attributes["cluster"] == nil
+  {{- end }}
+
 exporters:
   nop: {}
   {{- if $splunk }}
@@ -306,6 +326,26 @@ exporters:
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
+  {{- if $mimir }}
+  # Mimir converts OTLP to Prometheus format, see the otel gateway's otlp_http/mimir exporter
+  otlp_http/mimir:
+    endpoint: {{ .Values.targets.mimir.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "mimir" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $metrics.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" $mimirMiBPerMinute "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default 12 $metrics.consumers }}
+      storage: file_storage/metrics
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $metrics.initialInterval }}
+      max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
+  {{- if $selfToGateway }}
   otlp_http/metrics:
     endpoint: "http://gateway-collector.{{ .Values.otelNamespace }}.svc.cluster.local:4322"
     tls:
@@ -322,6 +362,7 @@ exporters:
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
       max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
 
 service:
   telemetry:
@@ -352,6 +393,7 @@ service:
     {{- end }}
     
   pipelines:
+    {{- if $selfToGateway }}
     metrics/self:
       receivers:
         - prometheus
@@ -363,8 +405,10 @@ service:
         - batch/metrics
       exporters:
         - otlp_http/metrics
+    {{- end }}
 
     {{- if not (default false .Values.test.receive_fail) }} # Used for testing failures
+    {{- if $nr }}
     metrics/forwarder:
       receivers:
         - otlp/forward_metrics
@@ -373,7 +417,9 @@ service:
         - batch/metrics
       exporters:
         - otlp_http/newrelic
+    {{- end }}
 
+    {{- if $splunk }}
     logs/forwarder:
       receivers:
         - otlp/forward_logs
@@ -382,7 +428,9 @@ service:
         - batch/logs
       exporters:
         - splunk_hec
+    {{- end }}
 
+    {{- if $nr }}
     logs/newrelic:
       receivers:
         - otlp/newrelic_logs
@@ -391,6 +439,7 @@ service:
         - batch/logs
       exporters:
         - otlp_http/newrelic
+    {{- end }}
 
     {{- if $loki }}
     logs/loki:
@@ -407,8 +456,14 @@ service:
     metrics/victoriametrics:
       receivers:
         - otlp/victoriametrics
+        {{- if not $selfToGateway }}
+        - prometheus
+        {{- end }}
       processors:
         - memory_limiter
+        {{- if and $promMetrics .Values.clusterName }}
+        - transform/cluster
+        {{- end }}
         - batch/metrics
       exporters:
         {{- if eq $vmProtocol "otlp" }}
@@ -416,6 +471,24 @@ service:
         {{- else }}
         - prometheus_remote_write/victoriametrics
         {{- end }}
+    {{- end }}
+
+    {{- if $mimir }}
+    # Separate from the victoriametrics pipeline, so a slow or failing VictoriaMetrics doesn't hold up Mimir
+    metrics/mimir:
+      receivers:
+        - otlp/victoriametrics
+        {{- if not $selfToGateway }}
+        - prometheus
+        {{- end }}
+      processors:
+        - memory_limiter
+        {{- if .Values.clusterName }}
+        - transform/cluster
+        {{- end }}
+        - batch/metrics
+      exporters:
+        - otlp_http/mimir
     {{- end }}
     {{- end }}
 {{- end }}

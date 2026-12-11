@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -227,7 +223,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__range]))) or vector(0)",
+          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__range:]))) or vector(0)",
           "legendFormat": "Nodes Unavailable",
           "range": false,
           "instant": true
@@ -1184,7 +1180,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__interval]))) or vector(0)",
+          "expr": "count(count by (k8s_node_name) (max_over_time(((kube_node_status_condition{cluster=\"$cluster\",condition=\"Ready\",status=\"false\"} or kube_node_status_condition{cluster=\"$cluster\",condition=~\"MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable\",status=\"true\"} or kube_node_status_condition{cluster=\"$cluster\",status=\"unknown\"}) == 1)[$__interval:]))) or vector(0)",
           "legendFormat": "Nodes Unavailable",
           "range": true,
           "instant": false

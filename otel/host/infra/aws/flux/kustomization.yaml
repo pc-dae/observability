@@ -1,0 +1,9 @@
+# The host collectors' test VMs and their deployment, applied by tofu-controller on the EKS cluster, see Deploying to AWS
+# in otel/host/README.md. Deployed by the <app>-infra Kustomization, which the mac-k8s apps ResourceSet creates from
+# the otel app's infra in the cluster repository's target-cluster/apps/inputs/apps.yaml, from the app's source branch.
+# It substitutes appName, sourceBranch, the EKS cluster's tf-config ConfigMap settings, e.g. region, tf_state_bucket,
+# tf_lock_table and eks_cluster_name, and its cluster-config settings, e.g. dnsSuffix
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - hosts.yaml

@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -137,7 +133,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(increase(container_cpu_usage_seconds_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval])) / $__range",
+          "expr": "sum(increase(container_cpu_usage_seconds_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__rate_interval])) / ($__rate_interval_ms / 1000)",
           "legendFormat": "CPU usage seconds",
           "range": true,
           "instant": false
@@ -193,7 +189,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(max_over_time(container_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval]))",
+          "expr": "max(max_over_time(container_cpu_usage{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__rate_interval]))",
           "legendFormat": "CPU utilization",
           "range": true,
           "instant": false
@@ -249,7 +245,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval]))",
+          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__rate_interval]))",
           "legendFormat": "Memory usage bytes",
           "range": true,
           "instant": false
@@ -305,7 +301,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__interval])) * 100 / max(max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\",resource=\"memory\"}[$__interval]))",
+          "expr": "max(max_over_time(container_memory_working_set_bytes{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__rate_interval])) * 100 / max(max_over_time(kube_pod_container_resource_limits{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\",resource=\"memory\"}[$__rate_interval]))",
           "legendFormat": "Memory utilization",
           "range": true,
           "instant": false
@@ -361,7 +357,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval]))",
+          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__rate_interval]))",
           "legendFormat": "Storage usage",
           "range": true,
           "instant": false
@@ -417,7 +413,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval])) / max(max_over_time(container_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__interval])) * 1000",
+          "expr": "max(max_over_time(container_filesystem_usage_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__rate_interval])) / max(max_over_time(container_filesystem_capacity_bytes{cluster=\"$cluster\",k8s_namespace_name=\"$namespace\",k8s_pod_name=\"$pod\",k8s_container_name=\"$container\"}[$__rate_interval])) * 1000",
           "legendFormat": "Storage utilization",
           "range": true,
           "instant": false
@@ -473,7 +469,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(irate(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__range]) * scrape_interval(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__range]))",
+          "expr": "sum(idelta(kube_pod_container_status_restarts_total{cluster=\"$cluster\",namespace=\"$namespace\",pod=\"$pod\",container=\"$container\"}[$__range]))",
           "legendFormat": "Restart count",
           "range": false,
           "instant": true

@@ -1,0 +1,30 @@
+{{- if and .Values.canary (eq (include "otel.platform" .) "openshift") }}
+{{- $cr := .Values.canaryRoute | default dict }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: otel-gateway-metrics
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    haproxy.router.openshift.io/balance: roundrobin
+    haproxy.router.openshift.io/disable_cookies: "true"
+    {{- if $cr.allowlist }}
+    # Source IPs/CIDRs (space-separated) allowed to reach the probe endpoint, matched against the source
+    # IP the router sees. Set it to the prober cluster's egress IP; empty means no IP restriction.
+    haproxy.router.openshift.io/ip_allowlist: {{ $cr.allowlist | quote }}
+    {{- end }}
+    {{- if $cr.rateLimitHttp }}
+    haproxy.router.openshift.io/rate-limit-connections: "true"
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: {{ $cr.rateLimitHttp | quote }}
+    {{- end }}
+spec:
+  host: {{ printf "otel-gateway-metrics.apps.%s" .Values.clusterName | quote }}
+  path: /
+  to:
+    kind: Service
+    name: gateway-collector
+  port:
+    targetPort: 4330
+  tls:
+    termination: edge
+{{- end }}

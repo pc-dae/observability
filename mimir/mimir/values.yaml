@@ -1,0 +1,148 @@
+# crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
+clusterType: osc
+
+# The upstream mimir-distributed chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm release is
+# called <release name>-upstream unless releaseName is set.
+upstream:
+  mimir-distributed:
+    chart: mimir-distributed
+    version: 6.2.3
+    repository: https://grafana.github.io/helm-charts
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 15m # The ingesters and store-gateways start one zone at a time
+
+# Stable local settings, mapped onto the upstream values by templates/release.yaml. If one of the upstream paths is also
+# set under mimir-distributed:, the upstream value wins.
+
+# Replicas of each component, mapped to mimir-distributed.<component>.replicas. The ingesters and store-gateways are
+# spread over three zones, zone-a, zone-b and zone-c, see zoneAwareReplication in README.md, so use a multiple of 3.
+# Every write goes to an ingester in each zone, one zone can be lost without losing data or availability.
+scaling:
+  distributor: 2
+  ingester: 3
+  querier: 2
+  query_frontend: 2
+  query_scheduler: 2
+  store_gateway: 3
+  compactor: 1
+  gateway: 2 # The nginx gateway, set mimir-distributed.gateway.autoscaling.enabled: true to scale it with an HPA instead
+
+# Resources of each component, mapped to mimir-distributed.<component>.resources, e.g.
+#   resources:
+#     ingester:
+#       requests: {cpu: 500m, memory: 2Gi}
+#       limits: {memory: 4Gi}
+# Components not listed keep the upstream chart's resources.
+resources: {}
+
+# Persistent volume sizes. MinIO holds the blocks, the long term store, so size it for the retention period. Kafka keeps
+# the last 24 hours of writes, mimir-distributed.kafka.logRetentionHours. Each ingester keeps the last few hours of
+# samples before they are uploaded to MinIO.
+storage:
+  minio:
+    size: 50Gi # mimir-distributed.minio.persistence.size
+  kafka:
+    size: 10Gi # mimir-distributed.kafka.persistence.size
+  ingester:
+    size: 10Gi # mimir-distributed.ingester.persistentVolume.size
+  # storageClass: gp3 # Uses the cluster default storage class when not set, set it with the upstream values
+
+# Mimir duration, for example 14d, 30d or 12h. 14d matches the victoria-metrics chart. Mapped to
+# mimir-distributed.mimir.structuredConfig.limits.compactor_blocks_retention_period, 0 keeps the blocks forever.
+retention:
+  period: "14d"
+
+# Values for the upstream mimir-distributed chart, see
+# https://github.com/grafana/mimir/tree/main/operations/helm/charts/mimir-distributed
+# The corporate environment settings in global.corp are added to them, see templates/release.yaml
+# The entry point is the nginx gateway, http://mimir-gateway.<namespace>.svc, the otel gateway pushes OTLP to
+# /otlp/v1/metrics and Grafana queries /prometheus.
+mimir-distributed:
+  fullnameOverride: mimir
+
+  mimir:
+    structuredConfig:
+      # Single tenant, no X-Scope-OrgID header required, every series is stored as tenant "anonymous"
+      multitenancy_enabled: false
+      # Don't report anonymous usage statistics to grafana.com, Mimir has no proxy settings
+      usage_stats:
+        enabled: false
+      limits: # compactor_blocks_retention_period is set from retention.period
+        # Name OTLP metrics as the otel gateway's prometheus_remote_write exporter does for VictoriaMetrics, adding
+        # the unit and _total suffixes, so the same dashboards work with both data sources.
+        otel_metric_suffixes_enabled: true
+        # Accept samples up to 10 minutes older than the newest one of their series, i.e. retried by the otel gateway
+        out_of_order_time_window: 10m
+        # kube-state-metrics and the k8s receivers add more labels than the default of 30
+        max_label_names_per_series: 60
+        # The defaults, 150k series and 10k samples a second, are too small for a cluster's metrics
+        max_global_series_per_user: 3000000
+        ingestion_rate: 200000
+        ingestion_burst_size: 2000000
+
+  # Ingest storage: the distributors write to Kafka and the ingesters read from it. One Kafka broker, see README.md
+  kafka:
+    enabled: true
+    persistence:
+      enabled: true # size is set from storage.kafka.size
+
+  # Object storage for the blocks. One MinIO pod with two drives, see README.md to use S3 instead.
+  minio:
+    enabled: true
+
+  # Zone-aware ingesters and store-gateways need the rollout-operator to restart one zone at a time
+  rollout_operator:
+    enabled: true
+
+  # Grafana only queries, alerting and recording rules are not deployed
+  alertmanager:
+    enabled: false
+  ruler:
+    enabled: false
+  overrides_exporter:
+    enabled: false
+
+  # The memcached caches need several GiB of memory, enable them for large or busy clusters, see README.md
+  chunks-cache:
+    enabled: false
+  index-cache:
+    enabled: false
+  metadata-cache:
+    enabled: false
+  results-cache:
+    enabled: false
+
+  gateway:
+    enabled: true
+    ingress:
+      enabled: false
+      # ingressClassName: nginx
+      # annotations:
+      #   cert-manager.io/cluster-issuer: local-ca-issuer
+      # hosts:
+      #   - host: mimir.<dnsSuffix>
+      #     paths:
+      #       - path: /
+      #         pathType: Prefix # Required, the upstream chart leaves it empty
+      # tls:
+      #   - secretName: mimir-tls
+      #     hosts:
+      #       - mimir.<dnsSuffix>
+
+  metaMonitoring:
+    serviceMonitor:
+      enabled: false
+    grafanaAgent:
+      enabled: false
+  continuous_test:
+    enabled: false
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md. Mimir doesn't access the internet with these values, so only the mirror and image pull secret are used.
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false
+    certs: false

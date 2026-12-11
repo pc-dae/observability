@@ -1,0 +1,44 @@
+{{- /* The forwarder's endpoints on Kubernetes clusters, e.g. EKS, OpenShift uses the Routes. The same host names as
+the Routes, the gateways and hosts send to <otelNamespace>-forwarder-<name>.<mceDnsSuffix> */}}
+{{- if ne (include "otel.platform" .) "openshift" }}
+{{- $endpoints := list (dict "name" "logs" "port" 4319) (dict "name" "metrics" "port" 4320) }}
+{{- if .Values.targets.newrelic.enabled }}{{- $endpoints = append $endpoints (dict "name" "newrelic-logs" "port" 4321 "host" (printf "%s-newrelic-logs" .Values.otelNamespace)) }}{{- end }}
+{{- if .Values.targets.loki.enabled }}{{- $endpoints = append $endpoints (dict "name" "loki" "port" 4322) }}{{- end }}
+{{- if or .Values.targets.victoriametrics.enabled (dig "mimir" "enabled" false .Values.targets) }}{{- $endpoints = append $endpoints (dict "name" "victoriametrics" "port" 4323) }}{{- end }}
+{{- $mceDnsSuffix := required "mceDnsSuffix is required, the ingress domain of the forwarder's host names" .Values.mceDnsSuffix }}
+{{- range $endpoints }}
+{{- $name := printf "%s-forwarder-%s" $.Values.otelNamespace .name }}
+{{- $host := printf "%s.%s" (ternary .host $name (hasKey . "host")) $mceDnsSuffix }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.otelNamespace }}
+  {{- with $.Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $.Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: forwarder-collector
+                port:
+                  number: {{ .port }}
+  {{- if $.Values.ingress.tls }}
+  tls:
+    - secretName: {{ $name }}-tls
+      hosts:
+        - {{ $host | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

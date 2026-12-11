@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -41,10 +37,10 @@
         "sort": 1,
         "regex": "",
         "query": {
-          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "query": "label_values(system_cpu_utilization_ratio, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+        "definition": "label_values(system_cpu_utilization_ratio, cluster)"
       },
       {
         "name": "host",
@@ -188,7 +184,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=~\"user|system\"}[$__interval])) * 100",
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=~\"user|system\"}[$__rate_interval])) * 100",
           "legendFormat": "Process CPU %",
           "range": true,
           "instant": false
@@ -244,7 +240,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"user\"}[$__interval])) * 100",
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"user\"}[$__rate_interval])) * 100",
           "legendFormat": "Process CPU user %",
           "range": true,
           "instant": false
@@ -300,7 +296,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"system\"}[$__interval])) * 100",
+          "expr": "sum(last_over_time(process_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\",state=\"system\"}[$__rate_interval])) * 100",
           "legendFormat": "Process CPU system %",
           "range": true,
           "instant": false
@@ -356,7 +352,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(process_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__interval]))",
+          "expr": "avg(avg_over_time(process_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__rate_interval]))",
           "legendFormat": "Process memory resident",
           "range": true,
           "instant": false
@@ -412,7 +408,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(process_memory_virtual_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__interval]))",
+          "expr": "avg(avg_over_time(process_memory_virtual_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$process_pid\"}[$__rate_interval]))",
           "legendFormat": "Process memory virtual",
           "range": true,
           "instant": false
@@ -468,7 +464,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$__range:1m] offset -1m))",
+          "expr": "sum(deriv(idelta(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[2m])[$__rate_interval:1m] offset -1m))",
           "legendFormat": "Process I/O read bytes",
           "range": true,
           "instant": false
@@ -524,7 +520,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[1m])[$__range:1m] offset -1m))",
+          "expr": "sum(deriv(idelta(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[2m])[$__rate_interval:1m] offset -1m))",
           "legendFormat": "Process I/O read count",
           "range": true,
           "instant": false
@@ -580,7 +576,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval]))",
+          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__rate_interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__rate_interval]))",
           "legendFormat": "Process I/O total read bytes",
           "range": true,
           "instant": false
@@ -636,7 +632,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__interval]))",
+          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__rate_interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$read_process_pid\",direction=\"read\"}[$__rate_interval]))",
           "legendFormat": "Process I/O total read count",
           "range": true,
           "instant": false
@@ -692,7 +688,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(deriv(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$__range:1m] offset -1m))",
+          "expr": "sum(deriv(idelta(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[2m])[$__rate_interval:1m] offset -1m))",
           "legendFormat": "Process I/O write bytes",
           "range": true,
           "instant": false
@@ -748,7 +744,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(deriv(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[1m])[$__range:1m] offset -1m))",
+          "expr": "sum(deriv(idelta(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[2m])[$__rate_interval:1m] offset -1m))",
           "legendFormat": "Process I/O write count",
           "range": true,
           "instant": false
@@ -804,7 +800,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval]))",
+          "expr": "sum(increase(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__rate_interval])) / sum(count_over_time(process_disk_io_bytes_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__rate_interval]))",
           "legendFormat": "Process I/O total write bytes",
           "range": true,
           "instant": false
@@ -860,7 +856,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__interval]))",
+          "expr": "sum(increase(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__rate_interval])) / sum(count_over_time(process_disk_operations_total{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$write_process_pid\",direction=\"write\"}[$__rate_interval]))",
           "legendFormat": "Process I/O total write count",
           "range": true,
           "instant": false
@@ -916,7 +912,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$fd_process_pid\"}[$__interval]))",
+          "expr": "avg(avg_over_time(process_open_file_descriptors{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$fd_process_pid\"}[$__rate_interval]))",
           "legendFormat": "Process I/O File descriptor count",
           "range": true,
           "instant": false
@@ -972,7 +968,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$threads_process_pid\"}[$__interval]))",
+          "expr": "avg(avg_over_time(process_threads{cluster=\"$cluster\",k8s_node_name=\"$host\",process_pid=\"$threads_process_pid\"}[$__rate_interval]))",
           "legendFormat": "Process threads",
           "range": true,
           "instant": false

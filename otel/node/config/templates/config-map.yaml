@@ -533,7 +533,8 @@ processors:
         - 'IsMatch(metric.name, "^otel_queue_(configured_mib_per_min|headroom_pct|ceiling_mib_per_min)$") and not IsMatch(attributes["exporter"], {{ $queueGaugeExporterPattern | quote }})'
 
   # node_usage
-  {{- if $nr }}
+  {{- /* Processors used by the New Relic pipelines, and some by the VictoriaMetrics and logs pipelines, so they are defined
+  whatever the targets, unused processors are allowed */}}
   transform/prepare_aggregation:
     metric_statements:
       - context: resource
@@ -888,7 +889,7 @@ processors:
         - system.disk.io_time
       match_type: strict
 
-  {{- end }} # End nr
+  # End of the New Relic, VictoriaMetrics and logs processors
 
   # Logs
   {{- if .Values.auditLogging }}
@@ -1234,6 +1235,9 @@ connectors:
   forward/hostmetrics: {}
   forward/nr_all: {}
   forward/nr: {}
+  {{- end }}
+  {{- if or $nr $vmOtlp }}
+  # The kubeletstats metrics, for the New Relic pipelines and node_usage_victoriametrics
   forward/kubeletstats: {}
   {{- end }}
 
@@ -1259,7 +1263,7 @@ service:
     - health_check
 
   pipelines:
-    {{- if $nr }}
+    {{- if or $nr $vmOtlp }}
     metrics/kubeletstats:
       receivers:
         - kubeletstats
@@ -1273,7 +1277,9 @@ service:
         {{- if .Values.pipelines.kubeletstats.debug }}
         - file/kubeletstats
         {{- end }}
+    {{- end }}
 
+    {{- if $nr }}
     metrics/hostmetrics:
       receivers:
         - hostmetrics

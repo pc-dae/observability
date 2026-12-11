@@ -1,0 +1,7 @@
+# Windows settings for ../../config, the otelcol-contrib MSI runs the collector as LocalSystem, see README.md
+windows: true
+paths:
+  storage: 'C:\ProgramData\otelcol-host\storage'
+  debug: 'C:\ProgramData\otelcol-host\debug'
+forwarder:
+  caFile: 'C:\ProgramData\otelcol-host\ca.crt' # Written by the deployment, not the MSI, see README.md

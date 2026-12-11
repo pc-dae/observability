@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -41,10 +37,10 @@
         "sort": 1,
         "regex": "",
         "query": {
-          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "query": "label_values(system_cpu_utilization_ratio, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+        "definition": "label_values(system_cpu_utilization_ratio, cluster)"
       },
       {
         "name": "host",
@@ -103,7 +99,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__interval]))) * 100",
+          "expr": "(1 - avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__rate_interval]))) * 100",
           "legendFormat": "CPU %",
           "range": true,
           "instant": false
@@ -159,7 +155,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "Load average 1m",
           "range": true,
           "instant": false
@@ -215,7 +211,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "Load average 5m",
           "range": true,
           "instant": false
@@ -271,7 +267,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "Load average 15m",
           "range": true,
           "instant": false
@@ -327,7 +323,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__rate_interval]))",
           "legendFormat": "Memory used %",
           "range": true,
           "instant": false
@@ -383,7 +379,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"user\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"user\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU user %",
           "range": true,
           "instant": false
@@ -439,7 +435,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"system\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"system\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU system %",
           "range": true,
           "instant": false
@@ -495,7 +491,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"wait\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"wait\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU wait %",
           "range": true,
           "instant": false
@@ -551,7 +547,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"steal\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"steal\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU steal %",
           "range": true,
           "instant": false
@@ -607,7 +603,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_cpu_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"idle\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU idle %",
           "range": true,
           "instant": false
@@ -663,7 +659,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__rate_interval]))",
           "legendFormat": "Disk free bytes",
           "range": true,
           "instant": false
@@ -719,7 +715,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(1 - avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "expr": "avg(1 - avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval])) * 100",
           "legendFormat": "Disk free %",
           "range": true,
           "instant": false
@@ -775,7 +771,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) + avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval])) + avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__rate_interval]))",
           "legendFormat": "Disk total bytes",
           "range": true,
           "instant": false
@@ -831,7 +827,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_filesystem_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval]))",
           "legendFormat": "Disk used bytes",
           "range": true,
           "instant": false
@@ -887,7 +883,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(system_filesystem_utilization_ratio{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval])) * 100",
           "legendFormat": "Disk used %",
           "range": true,
           "instant": false
@@ -943,7 +939,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(rate(system_disk_io_time_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\"}[$__interval])) * 100",
+          "expr": "avg(rate(system_disk_io_time_seconds_total{cluster=\"$cluster\",k8s_node_name=\"$host\",device!~\"loop.*\"}[$__rate_interval])) * 100",
           "legendFormat": "Disk utilization %",
           "range": true,
           "instant": false
@@ -999,7 +995,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval])) * 100 / sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__rate_interval]))",
           "legendFormat": "Memory free %",
           "range": true,
           "instant": false
@@ -1055,7 +1051,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"used|slab_unreclaimable|inactive\"}[$__rate_interval]))",
           "legendFormat": "Memory bytes free",
           "range": true,
           "instant": false
@@ -1111,7 +1107,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval]))",
           "legendFormat": "Memory bytes used",
           "range": true,
           "instant": false
@@ -1167,7 +1163,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__interval]))",
+          "expr": "sum(avg_over_time(system_memory_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state!~\"slab_unreclaimable|inactive\"}[$__rate_interval]))",
           "legendFormat": "Memory bytes total",
           "range": true,
           "instant": false
@@ -1223,7 +1219,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__rate_interval]))",
           "legendFormat": "Swap free bytes",
           "range": true,
           "instant": false
@@ -1279,7 +1275,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval]))",
           "legendFormat": "Swap used bytes",
           "range": true,
           "instant": false
@@ -1335,7 +1331,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__interval])) + avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__interval]))",
+          "expr": "avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"used\"}[$__rate_interval])) + avg(avg_over_time(system_paging_usage_bytes{cluster=\"$cluster\",k8s_node_name=\"$host\",state=\"free\"}[$__rate_interval]))",
           "legendFormat": "Swap total bytes",
           "range": true,
           "instant": false

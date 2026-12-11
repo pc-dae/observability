@@ -8,7 +8,7 @@ logLevel: info
 otelNamespace: otel # Our test clusters use otel-test namespace
 
 # Destinations for telemetry, the gateway exports to them, the node and cluster collectors only send data needed by enabled targets.
-# VictoriaMetrics and Loki are deployed by the victoria-metrics and loki charts in this repository.
+# VictoriaMetrics, Mimir and Loki are deployed by the victoria-metrics, mimir and loki charts in this repository.
 targets:
   newrelic:
     enabled: true
@@ -17,7 +17,7 @@ targets:
     enabled: true # Splunk exporter, logs are only sent to it when logging.enabled is also true
     endpoint: https://splunk-hec.kuberenetes.local.internal
     index: main
-  # The VictoriaMetrics and Loki endpoints default to the services on this cluster, set them to the URLs of the
+  # The VictoriaMetrics, Mimir and Loki endpoints default to the services on this cluster, set them to the URLs of the
   # services on the other cluster when they are deployed there.
   # auth and tls are optional, for endpoints on another cluster. The secrets and ConfigMaps must exist in otelNamespace.
   #   auth.type: none, basic (secret keys username and password) or bearer (secret key token), read from auth.secretName
@@ -57,6 +57,23 @@ targets:
       clientCertSecret: ""
       serverName: ""
       insecureSkipVerify: false
+  # The same Prometheus format metrics as victoriametrics, sent to Mimir using OTLP by a separate pipeline, so Grafana
+  # can query either. The node and cluster collectors only send these metrics when their targets.victoriametrics is
+  # enabled, so leave it enabled there to use Mimir without VictoriaMetrics. Only supported when mode is direct.
+  # The exporter adds /v1/metrics to the endpoint. With the mimir chart's VictoriaMetrics compatible naming, the
+  # dashboards work with both data sources.
+  mimir:
+    enabled: false
+    endpoint: http://mimir-gateway.mimir.svc/otlp
+    auth:
+      type: none
+      secretName: mimir-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
   loki:
     enabled: false # Container logs and Kubernetes events, sent using OTLP
     endpoint: http://loki.loki.svc:3100/otlp
@@ -83,6 +100,28 @@ platforms:
 # collectors on the cluster, e.g. the New Relic agent, to compare them. Use the same value in otel-node.
 hostSuffix: ""
 configVersion: v0.0.0 # Used to track configuration changes, defaults to this to prevent errors if not set.
+# Synthetic probe endpoint: the otlp/synthetic receiver on port 4330, its Service port and the otel-gateway-metrics
+# Route, and the synthetic.canary attribute the synthetic prober discovers clusters by. Off unless enabled per cluster.
+canary: false
+# Hardening for the canary otel-gateway-metrics Route (only rendered when canary is true).
+canaryRoute:
+  # Requests/second allowed at the router. The prober sends ~1 request / 5s per cluster, so 10/s is
+  # generous headroom while still capping abuse. Set to 0/empty to disable the rate limit.
+  rateLimitHttp: 10
+  # Space-separated IPs/CIDRs allowed to reach the route, matched against the source IP the router sees
+  # (the prober cluster's egress IP). Empty = no IP restriction (rate limit only).
+  # NOTE: for a same-cluster prober the router sees the pod IP via hairpin, not the cluster egress CIDR,
+  # so an egress-CIDR allowlist locks the local prober out. Leave empty for same-cluster probing; the
+  # egress CIDR only works for remote probers. Verify the source IP the router actually sees
+  # (IngressController access log) before setting this.
+  allowlist: ""
+# The canary endpoint's Ingress on Kubernetes clusters, e.g. kind and EKS, OpenShift clusters use the Route above. Its
+# rateLimitHttp and allowlist are applied as ingress-nginx annotations when className is nginx.
+canaryIngress:
+  host: "" # Required when canary is true, e.g. otel-gateway-metrics.<ingress domain>
+  className: nginx
+  annotations: {} # e.g. cert-manager.io/cluster-issuer: local-ca-issuer
+  tlsSecretName: "" # TLS is terminated at the ingress when set, the gateway's receiver is HTTP
 auditLogging: true # Set to true on management clusters or CRC to process auditlogs 
 selfScrapeInterval: 60s
 storage: # Not currently used, uses default storage class
@@ -280,7 +319,7 @@ logging: # Log exporter setting
   enabled: true
 
 # Persistent queue/WAL stores are sized from enabled exporter rates and storageOverheadPct, rounded up to Gi.
-# Logs, metrics, VictoriaMetrics, and Loki have separate PVC-backed stores.
+# Logs, metrics, VictoriaMetrics, Mimir and Loki have separate PVC-backed stores.
 logs: # Log exporter setting
   MiBPerMinute: 1.0666666666666667 # 64Mi / 60m shared default; per-exporter overrides may be set below.
   loki: # Dedicated persistent queue store settings
@@ -312,6 +351,10 @@ metrics: # Metrics exporter settings
     # Sizes either the OTLP sending queue or the PRW WAL store. remote_write_queue.queue_size remains item-based.
     MiBPerMinute: 2.1333333333333333 # 128Mi / 60m
     queueSize: 20000 # In-memory prometheusremotewrite queue; it does not support persistent sending queues in v0.162.0.
+    storage:
+      size: 5Gi
+  mimir: # Dedicated persistent queue store settings, sizes the otlp_http/mimir sending queue
+    MiBPerMinute: 2.1333333333333333 # 128Mi / 60m
     storage:
       size: 5Gi
   consumers: 8
@@ -357,6 +400,8 @@ pipelines:
   k8s_events_newrelic:
     debug: false
   victoriametrics:
+    debug: false
+  mimir:
     debug: false
   loki:
     debug: false
