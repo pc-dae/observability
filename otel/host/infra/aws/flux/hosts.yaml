@@ -37,6 +37,11 @@ spec:
         - region
         - owner_email
         - eks_cluster_name
+    # Logging in to the VMs, ssh_public_key and windows_admin_password, optional, see Logging in to the VMs in
+    # otel/host/README.md
+    - kind: Secret
+      name: ${appName}-hosts-access
+      optional: true
   vars:
     # The EKS cluster's ingress domain, the forwarder's endpoints are otel-forwarder-<name>.<domain>, substituted by the
     # infra Kustomization from the cluster-config ConfigMap
@@ -50,7 +55,7 @@ spec:
     - name: collector_version
       value: "0.164.0" # v0.163.0 has no otelcol-contrib packages
     - name: config_version
-      value: "1.0.1"
+      value: "1.0.2"
     # Set false to remove a VM, e.g. to save costs
     - name: rhel_enabled
       value: true
@@ -65,3 +70,4 @@ spec:
       - rhel_private_ip
       - windows_instance_id
       - windows_private_ip
+      - access_association_ids

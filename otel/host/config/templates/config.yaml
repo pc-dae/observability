@@ -481,11 +481,16 @@ processors:
 
   # logs pipeline
 
+  # The hosts' group as the logs' cluster, as the metrics' cluster label, Loki indexes k8s.cluster.name as the
+  # k8s_cluster_name label. Loki's limits_config.otlp_config indexes host.name, see the loki chart
   resource:
     attributes:
       - key: service.name
         value: otel-collector
         action: insert
+      - key: k8s.cluster.name
+        value: {{ .Values.hostGroup | quote }}
+        action: upsert
 
   batch/metrics:
     timeout: {{ default "2s" $metrics.batch.timeout }}
