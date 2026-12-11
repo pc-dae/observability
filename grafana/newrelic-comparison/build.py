@@ -15,10 +15,19 @@ from panels import DASHBOARDS, nrql_text  # noqa: E402
 DS = {'type': 'prometheus', 'uid': '${ds}'}
 SIZES = {'stat': (4, 4), 'timeseries': (12, 8), 'table': (24, 8)}
 
+
+def cluster_variable(metric):
+    query = f'label_values({metric}, cluster)'
+    return {'name': 'cluster', 'label': 'Cluster', 'type': 'query', 'datasource': DS,
+            'query': {'query': query, 'refId': 'cluster'}, 'definition': query, 'refresh': 2, 'sort': 1}
+
+
+# The Kubernetes dashboards' clusters have nodes, the host dashboards' clusters have hosts: Kubernetes nodes, or VMs
+# with the host collectors, whose cluster is their hostGroup
+HOST_CLUSTER = cluster_variable('system_cpu_utilization_ratio')
+
 VARIABLES = {
-    'cluster': {'name': 'cluster', 'label': 'Cluster', 'type': 'query', 'datasource': DS,
-                'query': {'query': 'label_values(k8s_node_cpu_usage, cluster)', 'refId': 'cluster'},
-                'definition': 'label_values(k8s_node_cpu_usage, cluster)', 'refresh': 2, 'sort': 1},
+    'cluster': cluster_variable('k8s_node_cpu_usage'),
     'host': {'name': 'host', 'label': 'Host', 'type': 'query', 'datasource': DS,
              'query': {'query': 'label_values(system_cpu_utilization_ratio{cluster="$cluster"}, k8s_node_name)', 'refId': 'host'},
              'definition': 'label_values(system_cpu_utilization_ratio{cluster="$cluster"}, k8s_node_name)', 'refresh': 2, 'sort': 1},
@@ -106,9 +115,10 @@ def dashboard_json(dashboard):
             panels.append(panel_json(panel, pid, x, y, w, h))
             pid, x, row_h = pid + 1, x + w, max(row_h, h)
         y += row_h
-    variables = [{'name': 'ds', 'label': 'Data source', 'type': 'datasource', 'query': 'prometheus',
-                  'current': {'text': 'VictoriaMetrics', 'value': 'victoriametrics'}, 'hide': 0}]
-    variables += [VARIABLES[v] for v in dashboard['variables']]
+    # No current data source, so Grafana's default, datasources.default, is selected
+    variables = [{'name': 'ds', 'label': 'Data source', 'type': 'datasource', 'query': 'prometheus', 'hide': 0}]
+    host = 'host' in dashboard['variables']
+    variables += [HOST_CLUSTER if v == 'cluster' and host else VARIABLES[v] for v in dashboard['variables']]
     return {
         'uid': dashboard['uid'], 'title': dashboard['title'], 'description': dashboard['description'],
         'tags': ['newrelic-comparison', 'opentelemetry'], 'timezone': 'browser', 'editable': True,

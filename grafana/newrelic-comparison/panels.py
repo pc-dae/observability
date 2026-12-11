@@ -35,6 +35,12 @@ NODE_UNAVAILABLE_SELECTOR = (
     ' or kube_node_status_condition{{cluster="$cluster",status="unknown"}}) == 1')
 
 
+def top_avg(k, expr):
+    """The k series of expr with the highest average over the dashboard's time range, MetricsQL's topk_avg in PromQL,
+    so the panel works with Mimir as well as VictoriaMetrics."""
+    return f'{expr} and topk({k}, avg_over_time(({expr})[$__range:$__interval] @ end()))'
+
+
 def pods_in_phase(window, by=''):
     """MetricsQL counting the pods in each phase, the latest k8s.pod.phase in the window."""
     group = f' by ({by})' if by else ''
@@ -64,7 +70,7 @@ CLUSTER = {
              'targets': [('Memory Usage', 'avg(avg_over_time(node_memory_usage_percentage{cluster="$cluster"}[$__range])) * 100')]},
             {'title': 'Nodes unavailable', 'type': 'stat', 'unit': 'short',
              'nrql': f"SELECT {NODE_UNAVAILABLE_NRQL} AS 'Nodes Unavailable' FROM Metric WHERE {C} AND metricName = 'kube_node_status_condition' AND k8s.node.name IS NOT NULL",
-             'targets': [('Nodes Unavailable', 'count(count by (k8s_node_name) (max_over_time((' + NODE_UNAVAILABLE_SELECTOR.format() + ')[$__range]))) or vector(0)')]},
+             'targets': [('Nodes Unavailable', 'count(count by (k8s_node_name) (max_over_time((' + NODE_UNAVAILABLE_SELECTOR.format() + ')[$__range:]))) or vector(0)')]},
             {'title': 'Nodes', 'type': 'stat', 'unit': 'short',
              'nrql': f"SELECT uniqueCount(k8s.node.name) AS 'Nodes' FROM Metric WHERE {C} AND metricName = 'k8s.node.cpu.usage'",
              'targets': [('Nodes', 'count(count by (k8s_node_name) (last_over_time(k8s_node_cpu_usage{cluster="$cluster"}[$__range])))')]},
@@ -129,7 +135,7 @@ CLUSTER = {
              'facets': [('host.name', 'k8s_node_name')]},
             {'title': 'Nodes unavailable', 'type': 'timeseries', 'unit': 'short',
              'nrql': f"SELECT {NODE_UNAVAILABLE_NRQL} AS 'Nodes Unavailable' FROM Metric WHERE {C} AND metricName = 'kube_node_status_condition' AND k8s.node.name IS NOT NULL TIMESERIES",
-             'targets': [('Nodes Unavailable', 'count(count by (k8s_node_name) (max_over_time((' + NODE_UNAVAILABLE_SELECTOR.format() + ')[$__interval]))) or vector(0)')]},
+             'targets': [('Nodes Unavailable', 'count(count by (k8s_node_name) (max_over_time((' + NODE_UNAVAILABLE_SELECTOR.format() + ')[$__interval:]))) or vector(0)')]},
             {'title': 'Nodes', 'type': 'table', 'unit': 'short',
              'nrql': f"SELECT average(node.cpu.usage.percentage) * 100 AS 'CPU %', average(node.memory.usage.percentage) * 100 AS 'Memory %', "
                      f"average(k8s.node.cpu.usage) AS 'CPU cores', average(k8s.node.memory.working_set) AS 'Memory working set', "
@@ -276,7 +282,7 @@ HOST = {
              'note': GOLDEN_NETWORK_NOTE},
             {'title': 'Network traffic by device (bytes/s)', 'type': 'timeseries', 'unit': 'Bps',
              'nrql': f"SELECT rate(sum(system.network.io), 1 second) FROM Metric WHERE {H} AND device != 'lo' FACET device, direction LIMIT 20 TIMESERIES",
-             'targets': [('{{device}} {{direction}}', 'topk_avg(20, sum by (device, direction) (rate(system_network_io_bytes_total{cluster="$cluster",k8s_node_name="$host",device!="lo"}[$__rate_interval])))')],
+             'targets': [('{{device}} {{direction}}', top_avg(20, 'sum by (device, direction) (rate(system_network_io_bytes_total{cluster="$cluster",k8s_node_name="$host",device!="lo"}[$__rate_interval]))'))],
              'facets': [('device', 'device'), ('direction', 'direction')]},
             {'title': 'Network packets (per second)', 'type': 'timeseries', 'unit': 'pps',
              'nrql': f"SELECT rate(sum(system.network.packets), 1 second) FROM Metric WHERE {H} AND device != 'lo' FACET direction TIMESERIES",
@@ -310,23 +316,23 @@ WORKLOADS = {
         ('Pods', [
             {'title': 'Top 10 pods by CPU usage (cores)', 'type': 'timeseries', 'unit': 'short',
              'nrql': f"SELECT average(k8s.pod.cpu.usage) FROM Metric WHERE {C} FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', f'topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{{cluster="$cluster",{NS}}}[$__interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', top_avg(10, f'avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_cpu_usage{{cluster="$cluster",{NS}}}[$__interval]))'))],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name')]},
             {'title': 'Top 10 pods by memory working set', 'type': 'timeseries', 'unit': 'bytes',
              'nrql': f"SELECT average(k8s.pod.memory.working_set) FROM Metric WHERE {C} FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', f'topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{{cluster="$cluster",{NS}}}[$__interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', top_avg(10, f'avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_memory_working_set_bytes{{cluster="$cluster",{NS}}}[$__interval]))'))],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name')]},
             {'title': 'Top 10 pods by network received (bytes/s)', 'type': 'timeseries', 'unit': 'Bps',
              'nrql': f"SELECT rate(sum(k8s.pod.network.io), 1 second) FROM Metric WHERE {C} AND direction = 'receive' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', f'topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{{cluster="$cluster",{NS},direction="receive"}}[$__rate_interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', top_avg(10, f'sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{{cluster="$cluster",{NS},direction="receive"}}[$__rate_interval]))'))],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name')]},
             {'title': 'Top 10 pods by network transmitted (bytes/s)', 'type': 'timeseries', 'unit': 'Bps',
              'nrql': f"SELECT rate(sum(k8s.pod.network.io), 1 second) FROM Metric WHERE {C} AND direction = 'transmit' FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', f'topk_avg(10, sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{{cluster="$cluster",{NS},direction="transmit"}}[$__rate_interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', top_avg(10, f'sum by (k8s_namespace_name, k8s_pod_name) (rate(k8s_pod_network_io_bytes_total{{cluster="$cluster",{NS},direction="transmit"}}[$__rate_interval]))'))],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name')]},
             {'title': 'Top 10 pods by filesystem usage', 'type': 'timeseries', 'unit': 'bytes',
              'nrql': f"SELECT average(k8s.pod.filesystem.usage) FROM Metric WHERE {C} FACET k8s.namespace.name, k8s.pod.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', f'topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{{cluster="$cluster",{NS}}}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{{cluster="$cluster",{NS}}}[$__interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}', top_avg(10, f'avg by (k8s_namespace_name, k8s_pod_name) (avg_over_time(k8s_pod_filesystem_capacity_bytes{{cluster="$cluster",{NS}}}[$__interval]) - avg_over_time(k8s_pod_filesystem_available_bytes{{cluster="$cluster",{NS}}}[$__interval]))'))],
              'note': 'otel-node sends New Relic k8s.pod.filesystem.usage as capacity - available, the usage of the node\'s filesystem the pod uses, '
                      'see metricsgeneration/filesystem_usage. VictoriaMetrics has kubelet\'s value, the pod\'s writable layer, as k8s_pod_filesystem_usage_bytes',
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name')]},
@@ -337,11 +343,11 @@ WORKLOADS = {
         ('Containers', [
             {'title': 'Top 10 containers by CPU limit utilisation (%)', 'type': 'timeseries', 'unit': 'percent',
              'nrql': f"SELECT average(k8s.container.cpu_limit_utilization) * 100 FROM Metric WHERE {C} FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}', f'topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{{cluster="$cluster",{NS}}}[$__interval]))) * 100')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}', '(' + top_avg(10, f'avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(k8s_container_cpu_limit_utilization_ratio{{cluster="$cluster",{NS}}}[$__interval]))') + ') * 100')],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name'), ('k8s.container.name', 'k8s_container_name')]},
             {'title': 'Top 10 containers by memory working set', 'type': 'timeseries', 'unit': 'bytes',
              'nrql': f"SELECT average(container.memory.working_set) FROM Metric WHERE {C} FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT 10 TIMESERIES",
-             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}', f'topk_avg(10, avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{{cluster="$cluster",{NS},k8s_container_name!=""}}[$__interval])))')],
+             'targets': [('{{k8s_namespace_name}}/{{k8s_pod_name}}/{{k8s_container_name}}', top_avg(10, f'avg by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (avg_over_time(container_memory_working_set_bytes{{cluster="$cluster",{NS},k8s_container_name!=""}}[$__interval]))'))],
              'facets': [('k8s.namespace.name', 'k8s_namespace_name'), ('k8s.pod.name', 'k8s_pod_name'), ('k8s.container.name', 'k8s_container_name')]},
             {'title': 'Container restarts', 'type': 'table', 'unit': 'short',
              'nrql': f"SELECT latest(k8s.container.restarts) AS 'Restarts' FROM Metric WHERE {C} AND k8s.container.restarts > 0 FACET k8s.namespace.name, k8s.pod.name, k8s.container.name LIMIT MAX",

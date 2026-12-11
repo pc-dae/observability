@@ -41,11 +41,6 @@
         "label": "Datasource",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "selected": false,
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0,
         "refresh": 1,
         "regex": "",

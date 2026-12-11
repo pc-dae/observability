@@ -35,8 +35,9 @@ dashboards:
 #   victoriametrics, mode cluster:    http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus
 #   loki, mode monolithic:            http://loki.loki.svc:3100
 #   loki, mode distributed:           http://loki-gateway.loki.svc
-# The Prometheus type dashboards have a data source variable, so they show VictoriaMetrics or Mimir. The New Relic
-# Comparison dashboards use MetricsQL functions Mimir doesn't have, they only work with VictoriaMetrics.
+# The Prometheus type dashboards have a data source variable, with no current value, so they show the default data
+# source, datasources.default, and can be switched to VictoriaMetrics or Mimir. The New Relic Comparison dashboards'
+# queries are PromQL, so they work with both, see ../newrelic-comparison/README.md.
 datasources:
   # uid of the default data source, e.g. mimir, it must be provisioned, i.e. not disabled
   default: victoriametrics

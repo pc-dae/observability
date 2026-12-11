@@ -23,10 +23,6 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
-        "current": {
-          "text": "VictoriaMetrics",
-          "value": "victoriametrics"
-        },
         "hide": 0
       },
       {
@@ -41,10 +37,10 @@
         "sort": 1,
         "regex": "",
         "query": {
-          "query": "label_values(k8s_node_cpu_usage, cluster)",
+          "query": "label_values(system_cpu_utilization_ratio, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(k8s_node_cpu_usage, cluster)"
+        "definition": "label_values(system_cpu_utilization_ratio, cluster)"
       },
       {
         "name": "host",
@@ -524,7 +520,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(node_cpu_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval])) * 100",
           "legendFormat": "CPU Usage / allocatable %",
           "range": true,
           "instant": false
@@ -580,7 +576,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(last_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "max(last_over_time(system_cpu_load_average_5m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "5mins",
           "range": true,
           "instant": false
@@ -591,7 +587,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(last_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "max(last_over_time(system_cpu_load_average_1m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "1mins",
           "range": true,
           "instant": false
@@ -602,7 +598,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max(last_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval]))",
+          "expr": "max(last_over_time(system_cpu_load_average_15m{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval]))",
           "legendFormat": "15mins",
           "range": true,
           "instant": false
@@ -658,7 +654,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__interval])) * 100",
+          "expr": "avg(avg_over_time(node_memory_usage_percentage{cluster=\"$cluster\",k8s_node_name=\"$host\"}[$__rate_interval])) * 100",
           "legendFormat": "Memory Usage",
           "range": true,
           "instant": false

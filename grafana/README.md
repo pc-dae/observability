@@ -19,7 +19,7 @@ The Grafana chart now lives in the grafana-community repository; the copy in the
 
 The URLs assume the [victoria-metrics](../victoria-metrics/README.md), [mimir](../mimir/README.md) and [loki](../loki/README.md) charts are deployed in namespaces of the same names. If they aren't, or a chart's mode changes, set the URLs under `datasources`. `templates/release.yaml` sets them on the data sources of the same uid under `grafana.datasources`, unless a data source there already has a `url`.
 
-The Prometheus dashboards have a data source variable, so they show VictoriaMetrics or Mimir. The New Relic Comparison dashboards use MetricsQL functions Mimir doesn't have, so they only work with VictoriaMetrics.
+The Prometheus dashboards have a data source variable with no current value, so they open with Grafana's default data source, `datasources.default`, e.g. Mimir, and can be switched to VictoriaMetrics or Mimir. The New Relic Comparison dashboards' queries are PromQL, so they work with both: `build_pages.py` converts the metrics tests' MetricsQL, see [newrelic-comparison](newrelic-comparison/README.md).
 
 ## Dashboards
 
@@ -33,6 +33,7 @@ To stop a file from loading, list its name, without `.json`, under the folder's 
 | Kubernetes | Kubernetes / System / API Server, CoreDNS | Yes | [dotdc/grafana-dashboards-kubernetes](https://github.com/dotdc/grafana-dashboards-kubernetes) | Apache 2.0 |
 | Kubernetes | Node Exporter Full | Yes | [rfmoz/grafana-dashboards](https://github.com/rfmoz/grafana-dashboards) | LGPL 3.0 |
 | Kubernetes | Kubernetes / Logs, Kubernetes / Events (Loki) | Yes | This repository | |
+| Kubernetes | Hosts / Logs (Loki), the logs of the VMs with the [host collectors](../otel/host/README.md), by host group and host | Yes | This repository | |
 | VictoriaMetrics | VictoriaMetrics - single-node, operator | Yes | [VictoriaMetrics/VictoriaMetrics](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/dashboards) | Apache 2.0 |
 | VictoriaMetrics | VictoriaMetrics - vmagent | No, it needs vmagent, which is disabled in the victoria-metrics chart | [VictoriaMetrics/VictoriaMetrics](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/dashboards) | Apache 2.0 |
 | Loki | Loki - ingestion and performance | Yes | This repository | |
