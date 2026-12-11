@@ -130,32 +130,29 @@ Earlier logs have neither label, only `service_name="otel-collector"` and `host_
 
 ### Logging in to the VMs
 
-SSH to the RHEL VM as `ec2-user`, with your key, and RDP to the Windows VM as `Administrator`, with your password. They are in private subnets, so connect through SSM port forwarding, which needs no inbound rule, or directly from `access_cidrs`, e.g. a VPN's, which opens 22 and 3389 to them.
+- **Windows:** PowerShell in an SSM session, `aws ssm start-session --target <windows instance id>`.
+- **RHEL:** a shell in an SSM session, as `ssm-user`, or SSH as `ec2-user` with your key. The VM is in a private subnet, so connect through SSM port forwarding, which needs no inbound rule, or directly from `access_cidrs`, e.g. a VPN's, which opens 22 to it.
 
-Set them in the `otel-hosts-access` Secret in flux-system, on the cluster that runs the Terraform object, the EKS cluster. It is optional, without it the VMs have neither:
+For SSH, put your public key in the `otel-hosts-access` Secret in flux-system, on the cluster that runs the Terraform object, the EKS cluster. It is optional, without it the VM has no key:
 
 ```bash
 kubectl -n flux-system create secret generic otel-hosts-access \
-  --from-file=ssh_public_key=$HOME/.ssh/id_ed25519.pub \
-  --from-literal=windows_admin_password='<at least 14 characters, three of upper, lower, digits and symbols>'
+  --from-file=ssh_public_key=$HOME/.ssh/id_ed25519.pub
 flux -n flux-system reconcile terraform otel-hosts   # or wait for the 30 minute interval
 ```
 
-To change them, replace the Secret, e.g. `kubectl create secret ... --dry-run=client -o yaml | kubectl apply -f -`, and reconcile. The Terraform, `infra/aws/hosts/access.tf`, stores the password as the SecureString parameter `/otel-hosts-<cluster>/windows-admin-password`, and adds a State Manager association per VM that writes the key to `/home/ec2-user/.ssh/authorized_keys` and sets the Administrator password from the parameter, when they change and on `deploy_schedule`, without replacing the VMs. The password is also in the Terraform state, in the encrypted state bucket.
+To change it, replace the Secret, e.g. `kubectl create secret ... --dry-run=client -o yaml | kubectl apply -f -`, and reconcile. The Terraform, `infra/aws/hosts/access.tf`, adds a State Manager association that writes the key to `/home/ec2-user/.ssh/authorized_keys`, when it changes and on `deploy_schedule`, without replacing the VM.
 
 Connect, with the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), e.g. `brew install --cask session-manager-plugin`:
 
 ```bash
 outputs() { kubectl -n flux-system get secret otel-hosts-outputs -o jsonpath="{.data.$1}" | base64 -d; }
-# RHEL, then ssh -p 2222 ec2-user@localhost
+# Windows PowerShell
+aws ssm start-session --target $(outputs windows_instance_id)
+# RHEL, SSH: forward local port 2222 to the VM's 22, then in another terminal ssh -p 2222 ec2-user@localhost
 aws ssm start-session --target $(outputs rhel_instance_id) \
   --document-name AWS-StartPortForwardingSession --parameters portNumber=22,localPortNumber=2222
-# Windows, then an RDP client, e.g. Windows App on a Mac, to localhost:13389 as Administrator
-aws ssm start-session --target $(outputs windows_instance_id) \
-  --document-name AWS-StartPortForwardingSession --parameters portNumber=3389,localPortNumber=13389
 ```
-
-`aws ssm start-session --target <id>` without the document is a shell, as `ssm-user` on RHEL and the SSM agent's account on Windows.
 
 ### Cost
 
@@ -195,7 +192,7 @@ Made on 10 December 2026, mac-k8s e60b8d5 and aws-eks-voters 7f923d6.
    <<- end >>
    ```
 
-2. **mac-k8s, tf-runner permissions:** `terraform/aws/eks/tf-runner.tf` gives the tf-runner role `AmazonEC2FullAccess`, `AmazonRDSFullAccess`, the state bucket and Route 53. The hosts' Terraform also needs to create the IAM role, instance profile and policy, the S3 bucket and the SSM documents and associations. Its `otel-hosts` policy has `iam:CreateRole`, `DeleteRole`, `GetRole`, `TagRole`, `UntagRole`, `ListRolePolicies`, `ListAttachedRolePolicies`, `ListInstanceProfilesForRole`, `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`, `AttachRolePolicy`, `DetachRolePolicy`, `CreateInstanceProfile`, `DeleteInstanceProfile`, `GetInstanceProfile`, `TagInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `PassRole`, on `arn:aws:iam::<account>:role/otel-hosts-*` and `instance-profile/otel-hosts-*`; `s3:*` on `arn:aws:s3:::otel-hosts-*` and its objects; `ssm:CreateDocument`, `UpdateDocument`, `DeleteDocument`, `DescribeDocument`, `GetDocument`, `ListDocumentVersions`, `UpdateDocumentDefaultVersion`, `DescribeDocumentPermission`, `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource`, `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation` and `DescribeAssociation`; and `eks:DescribeCluster`, which it has. For [logging in](#logging-in-to-the-vms) it also has `ssm:PutParameter`, `GetParameter`, `GetParameters` and `DeleteParameter` on `arn:aws:ssm:*:*:parameter/otel-hosts-*`, and `ssm:DescribeParameters`. tofu-controller on the kind cluster applies the EKS Terraform from mac-k8s main.
+2. **mac-k8s, tf-runner permissions:** `terraform/aws/eks/tf-runner.tf` gives the tf-runner role `AmazonEC2FullAccess`, `AmazonRDSFullAccess`, the state bucket and Route 53. The hosts' Terraform also needs to create the IAM role, instance profile and policy, the S3 bucket and the SSM documents and associations. Its `otel-hosts` policy has `iam:CreateRole`, `DeleteRole`, `GetRole`, `TagRole`, `UntagRole`, `ListRolePolicies`, `ListAttachedRolePolicies`, `ListInstanceProfilesForRole`, `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`, `AttachRolePolicy`, `DetachRolePolicy`, `CreateInstanceProfile`, `DeleteInstanceProfile`, `GetInstanceProfile`, `TagInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile` and `PassRole`, on `arn:aws:iam::<account>:role/otel-hosts-*` and `instance-profile/otel-hosts-*`; `s3:*` on `arn:aws:s3:::otel-hosts-*` and its objects; `ssm:CreateDocument`, `UpdateDocument`, `DeleteDocument`, `DescribeDocument`, `GetDocument`, `ListDocumentVersions`, `UpdateDocumentDefaultVersion`, `DescribeDocumentPermission`, `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource`, `CreateAssociation`, `UpdateAssociation`, `DeleteAssociation` and `DescribeAssociation`; and `eks:DescribeCluster`, which it has. tofu-controller on the kind cluster applies the EKS Terraform from mac-k8s main.
 3. **aws-eks-voters, `target-cluster/apps/inputs/apps.yaml`:** the forwarder release and the infra in the `otel` app. The forwarder writes to this cluster's Mimir and Loki, and its own metrics there, as there is no New Relic target. Its endpoints are Ingresses with certificates from `local-ca-issuer`:
 
    ```yaml

@@ -115,15 +115,15 @@ resource "aws_security_group" "host" {
     description = "otlp/synthetic receiver"
   }
 
-  # SSH and RDP from access_cidrs, SSM port forwarding needs no rule, see access.tf
+  # SSH from access_cidrs, SSM port forwarding needs no rule, see access.tf
   dynamic "ingress" {
-    for_each = length(var.access_cidrs) > 0 ? { ssh = 22, rdp = 3389 } : {}
+    for_each = length(var.access_cidrs) > 0 ? [22] : []
     content {
       from_port   = ingress.value
       to_port     = ingress.value
       protocol    = "tcp"
       cidr_blocks = var.access_cidrs
-      description = upper(ingress.key)
+      description = "SSH"
     }
   }
 

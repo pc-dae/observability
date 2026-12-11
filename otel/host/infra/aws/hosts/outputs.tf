@@ -31,6 +31,6 @@ output "association_ids" {
 }
 
 output "access_association_ids" {
-  description = "The associations that set the SSH key and the Administrator password, see access.tf"
-  value       = join(",", concat(aws_ssm_association.access_rhel[*].association_id, aws_ssm_association.access_windows[*].association_id))
+  description = "The association that sets ec2-user's SSH key, see access.tf"
+  value       = join(",", aws_ssm_association.access_rhel[*].association_id)
 }

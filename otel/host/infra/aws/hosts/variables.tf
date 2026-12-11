@@ -83,7 +83,7 @@ variable "deploy_schedule" {
   default     = "rate(30 minutes)"
 }
 
-# Access to the VMs, from the <app>-hosts-access Secret in flux-system, see Logging in to the VMs in otel/host/README.md
+# SSH to the RHEL VM, from the <app>-hosts-access Secret in flux-system, see Logging in to the VMs in otel/host/README.md
 
 variable "ssh_public_key" {
   description = "The public key ec2-user's authorized_keys has on the RHEL VM, empty for no SSH access"
@@ -95,19 +95,8 @@ variable "ssh_public_key" {
   }
 }
 
-variable "windows_admin_password" {
-  description = "The Windows VM's Administrator password, for RDP, empty to leave it unset"
-  type        = string
-  default     = ""
-  sensitive   = true
-  validation {
-    condition     = var.windows_admin_password == "" || length(var.windows_admin_password) >= 14
-    error_message = "windows_admin_password must have at least 14 characters, with three of upper case, lower case, digits and symbols."
-  }
-}
-
 variable "access_cidrs" {
-  description = "Addresses allowed to connect to SSH, 22, and RDP, 3389, directly, e.g. a VPN's. Not needed with SSM port forwarding"
+  description = "Addresses allowed to connect to SSH, 22, directly, e.g. a VPN's. Not needed with SSM port forwarding"
   type        = list(string)
   default     = []
 }

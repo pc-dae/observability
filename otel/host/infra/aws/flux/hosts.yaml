@@ -37,8 +37,7 @@ spec:
         - region
         - owner_email
         - eks_cluster_name
-    # Logging in to the VMs, ssh_public_key and windows_admin_password, optional, see Logging in to the VMs in
-    # otel/host/README.md
+    # SSH to the RHEL VM, ssh_public_key, optional, see Logging in to the VMs in otel/host/README.md
     - kind: Secret
       name: ${appName}-hosts-access
       optional: true
