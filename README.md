@@ -10,6 +10,19 @@ The charts support corporate environments, with a mirror registry, an image pull
 
 For initial setup and usage instructions see [User Guide](./docs/user-guide.md)
 
+## CI
+
+The [CI workflow](.github/workflows/ci.yaml) runs on pull requests and pushes. [`bin/ci-changes.sh`](bin/ci-changes.sh) works out what a change touches, and CI runs the checks for it:
+
+| Check | Script | Runs when these change |
+| --- | --- | --- |
+| Renders the otel-cluster and otel-node charts, validates their configs with `otelcol-contrib validate` and tests the VictoriaMetrics pipelines' label processors | [`bin/ci-otel-collectors.sh`](bin/ci-otel-collectors.sh) | `otel/cluster`, `otel/node`, `lib/obs-lib` |
+| Checks the dashboards' JSON, and lints and renders the grafana chart | [`bin/ci-grafana.sh`](bin/ci-grafana.sh) | `grafana/grafana`, `lib/obs-lib` |
+| Checks a changed chart's version is raised by one patch, minor or major step, and its `file://` dependencies' versions match | [`bin/ci-chart-versions.sh`](bin/ci-chart-versions.sh) | any chart |
+| `shellcheck` and `actionlint` | | `bin/ci-*.sh`, `.github/workflows` |
+
+Run a check locally the same way, e.g. `bin/ci-otel-collectors.sh` or `bin/ci-chart-versions.sh origin/main HEAD`. They need `helm`, `yq`, `jq` and `curl`.
+
 ## Comparing New Relic and VictoriaMetrics
 
 The otel collectors send the same metrics to New Relic and VictoriaMetrics. There are three ways to compare them:
