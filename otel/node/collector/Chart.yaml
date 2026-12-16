@@ -1,9 +1,9 @@
 apiVersion: v2
 name: otel-node
-version: 0.2.22
+version: 0.2.23
 dependencies:
   - name: node-config
-    version: 0.2.19
+    version: 0.2.20
     repository: file://../config
   - name: obs-lib
     version: 0.1.8

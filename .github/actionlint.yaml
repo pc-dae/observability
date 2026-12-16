@@ -1,0 +1,4 @@
+# The repository's runner scale sets, for actionlint's runs-on check
+self-hosted-runner:
+  labels:
+    - pc-dae-observability-runners
