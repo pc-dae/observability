@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Kubernetes control-plane process/go self-metrics (process_*, go_*) from VictoriaMetrics, mirroring the New Relic OTEL control-plane test NRQL. Direct-match metric names; NRQL job_label -> PromQL label `job` (apiserver/controller-manager/scheduler), NRQL service.instance.id -> PromQL `instance`, k8s.cluster.name -> cluster. Sources: tests/common/k8s-control-plane.sh (apiserver), tests/tks/k8s-mgt-control-plane.sh (controller-manager, scheduler).",
+  "description": "Kubernetes control-plane process/go self-metrics (process_*, go_*) from VictoriaMetrics, mirroring the New Relic OTEL control-plane test NRQL. Direct-match metric names; NRQL job_label (apiserver/controller-manager/scheduler) -> PromQL label `job` (apiserver/kube-controller-manager/kube-scheduler, the kubernetes-mixin names, set by the otel-cluster collector), NRQL service.instance.id -> PromQL `instance`, k8s.cluster.name -> cluster. Sources: tests/common/k8s-control-plane.sh (apiserver), tests/tks/k8s-mgt-control-plane.sh (controller-manager, scheduler).",
   "editable": false,
   "graphTooltip": 0,
   "panels": [
@@ -37,7 +37,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "On HyperShift hosted clusters (osc), apiserver/controller-manager/scheduler metrics may be absent — the control plane runs on the management cluster. Empty panels here are expected on osc; these mirror NR tests that target management/standalone clusters.",
+        "content": "On HyperShift hosted clusters (osc), apiserver/kube-controller-manager/kube-scheduler metrics may be absent — the control plane runs on the management cluster. Empty panels here are expected on osc; these mirror NR tests that target management/standalone clusters.",
         "mode": "markdown"
       },
       "pluginVersion": "11.0.0",
@@ -49,7 +49,7 @@
         "type": "prometheus",
         "uid": "$ds"
       },
-      "description": "Mirrors the three control-plane suites' average(process_resident_memory_bytes)/1024/1024 FACET service.instance.id (-> PromQL instance). Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: process_resident_memory_bytes (direct-match), job filter apiserver|controller-manager|scheduler.",
+      "description": "Mirrors the three control-plane suites' average(process_resident_memory_bytes)/1024/1024 FACET service.instance.id (-> PromQL instance). Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: process_resident_memory_bytes (direct-match), job filter apiserver|kube-controller-manager|kube-scheduler.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -145,7 +145,7 @@
         "type": "prometheus",
         "uid": "$ds"
       },
-      "description": "Mirrors the control-plane suites' average(go_goroutines) FACET service.instance.id. Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: go_goroutines (direct-match), job filter apiserver|controller-manager|scheduler.",
+      "description": "Mirrors the control-plane suites' average(go_goroutines) FACET service.instance.id. Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: go_goroutines (direct-match), job filter apiserver|kube-controller-manager|kube-scheduler.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -241,7 +241,7 @@
         "type": "prometheus",
         "uid": "$ds"
       },
-      "description": "Mirrors the control-plane suites' average(go_threads) FACET service.instance.id. Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: go_threads (direct-match), job filter apiserver|controller-manager|scheduler.",
+      "description": "Mirrors the control-plane suites' average(go_threads) FACET service.instance.id. Sources: k8s-control-plane.sh, k8s-mgt-control-plane.sh. VM metric: go_threads (direct-match), job filter apiserver|kube-controller-manager|kube-scheduler.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -337,7 +337,7 @@
         "type": "prometheus",
         "uid": "$ds"
       },
-      "description": "Shows which of the 3 control-plane jobs (apiserver/controller-manager/scheduler) are present in VM. VM metric: process_resident_memory_bytes (direct-match), counted by distinct `job`. On HyperShift hosted clusters this may be 0.",
+      "description": "Shows which of the 3 control-plane jobs (apiserver/kube-controller-manager/kube-scheduler) are present in VM. VM metric: process_resident_memory_bytes (direct-match), counted by distinct `job`. On HyperShift hosted clusters this may be 0.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -394,7 +394,7 @@
             "uid": "$ds"
           },
           "editorMode": "code",
-          "expr": "count(group by (job) (process_resident_memory_bytes{cluster=\"$cluster\", job=~\"apiserver|controller-manager|scheduler\"}))",
+          "expr": "count(group by (job) (process_resident_memory_bytes{cluster=\"$cluster\", job=~\"apiserver|kube-controller-manager|kube-scheduler\"}))",
           "legendFormat": "control-plane jobs",
           "range": true,
           "refId": "A"
@@ -443,7 +443,7 @@
         "type": "query"
       },
       {
-        "allValue": "apiserver|controller-manager|scheduler",
+        "allValue": "apiserver|kube-controller-manager|kube-scheduler",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -464,16 +464,16 @@
           },
           {
             "selected": false,
-            "text": "controller-manager",
-            "value": "controller-manager"
+            "text": "kube-controller-manager",
+            "value": "kube-controller-manager"
           },
           {
             "selected": false,
-            "text": "scheduler",
-            "value": "scheduler"
+            "text": "kube-scheduler",
+            "value": "kube-scheduler"
           }
         ],
-        "query": "apiserver,controller-manager,scheduler",
+        "query": "apiserver,kube-controller-manager,kube-scheduler",
         "type": "custom"
       }
     ]

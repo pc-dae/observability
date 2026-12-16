@@ -186,6 +186,18 @@ The kube-state-metrics, cAdvisor and control plane scrapes are shared between th
 
 Every collector scrapes its own metrics at `127.0.0.1:8888`, so a `pod` label keeps each collector's series separate in VictoriaMetrics.
 
+The VictoriaMetrics pipelines label the control plane and kubelet series as the [kubernetes-mixin](https://github.com/kubernetes-monitoring/kubernetes-mixin) alert rules and dashboards select them. These labels reach VictoriaMetrics and Mimir, not New Relic:
+
+| Scrape | `job` and `metrics_path` labels in VictoriaMetrics and Mimir | Processor |
+| --- | --- | --- |
+| otel-cluster's `kubernetes-apiserver` | `job="apiserver"` | `transform/prometheus_job_names` |
+| otel-cluster's `controller-manager` | `job="kube-controller-manager"` | `transform/prometheus_job_names` |
+| otel-cluster's `scheduler` | `job="kube-scheduler"` | `transform/prometheus_job_names` |
+| otel-node's kubelet `/metrics` | `job="kubelet", metrics_path="/metrics"` | a static label on the scrape |
+| otel-node's cAdvisor | `job="kubelet", metrics_path="/metrics/cadvisor"` | `transform/prometheus_metrics_path` |
+
+The scrapes' `job_name`s are unchanged, so New Relic's `job_label` attribute and the `drop_metrics` lists still use `kubernetes-apiserver`, `controller-manager` and `scheduler`. `bin/ci-otel-collectors.sh`, run by CI, checks the processors are only in the VictoriaMetrics pipelines and runs them on sample metrics.
+
 ## Corporate environments
 
 Set `global.corp` to use a mirror registry, an image pull secret, a proxy and additional root CAs, see [obs-lib](../lib/obs-lib/README.md). All the charts pull their images from the mirror with the image pull secret. The gateway and forwarder collectors also use the proxy and trust the root CAs when they send to the targets, instead of the OpenShift (`osc`) proxy settings. `customCA` is unchanged. pc-dae-gitops sets them from the `cluster-config` ConfigMap.

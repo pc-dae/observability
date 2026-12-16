@@ -1,0 +1,24 @@
+{{- $alerts := coll.Slice -}}
+{{- range .Alerts -}}
+{{- $alerts = coll.Append (coll.Dict
+      "status" .Status
+      "fingerprint" .Fingerprint
+      "labels" .Labels
+      "annotations" .Annotations
+      "startsAt" .StartsAt
+      "endsAt" .EndsAt
+      "generatorURL" .GeneratorURL
+      "dashboardURL" .DashboardURL
+      "panelURL" .PanelURL
+      "silenceURL" .SilenceURL
+      "valueString" .ValueString) $alerts -}}
+{{- end -}}
+{{- coll.Dict
+      "event_type" "grafana-alert"
+      "client_payload" (coll.Dict
+        "source" "grafana"
+        "group" .GroupKey
+        "receiver" .Receiver
+        "status" .Status
+        "alerts" $alerts)
+    | data.ToJSON -}}

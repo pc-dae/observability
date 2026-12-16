@@ -1,0 +1,108 @@
+# CI: runs the checks for what a change touches, see bin/ci-changes.sh, on pull requests, pushes to main and pushes to
+# any other branch, so a branch is checked before it has a pull request. A push checks what it changed, a pull request
+# what it changes against its base. The charts are published by bin/push-chart.sh, there's no CD workflow yet.
+# Its jobs run on the repository's runner scale set, pc-dae-observability-runners, which has no publishing credentials:
+# they run the change's own code.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A pull request's runs and its branch's push runs are in separate groups, so a push doesn't cancel the pull request's.
+# Each push to main has its own group and isn't cancelled
+concurrency:
+  group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    runs-on: pc-dae-observability-runners
+    outputs:
+      otel: ${{ steps.changes.outputs.otel }}
+      grafana: ${{ steps.changes.outputs.grafana }}
+      charts: ${{ steps.changes.outputs.charts }}
+      scripts: ${{ steps.changes.outputs.scripts }}
+      workflows: ${{ steps.changes.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bin/ci-changes.sh "${BASE}" "${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+
+  otel:
+    needs: changes
+    if: needs.changes.outputs.otel == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render, validate and test the otel-cluster and otel-node collector configs
+        run: bin/ci-otel-collectors.sh
+
+  grafana:
+    needs: changes
+    if: needs.changes.outputs.grafana == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      # For grafana/payload-test, which renders the alert payload with Grafana's alerting library
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: grafana/payload-test/go.mod
+          cache-dependency-path: grafana/payload-test/go.sum
+      - name: Check the dashboards, the grafana chart and its alert payload
+        run: bin/ci-grafana.sh
+
+  charts:
+    needs: changes
+    if: needs.changes.outputs.charts == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: A changed chart's version is raised, and its file dependencies' versions match
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bin/ci-chart-versions.sh "${BASE}" "${GITHUB_SHA}"
+
+  scripts:
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      # From its project's release, the runner image has no shellcheck
+      - name: Install shellcheck
+        env:
+          SHELLCHECK_VERSION: v0.10.0
+        run: |
+          mkdir -p "${HOME}/.local/bin"
+          curl -sSfL -o "${RUNNER_TEMP}/shellcheck.tar.xz" \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.$(uname -m).tar.xz"
+          python3 -c 'import sys, tarfile; t = tarfile.open(sys.argv[1]); m = t.getmember(sys.argv[2]); m.name = "shellcheck"; t.extract(m, sys.argv[3])' \
+            "${RUNNER_TEMP}/shellcheck.tar.xz" "shellcheck-${SHELLCHECK_VERSION}/shellcheck" "${HOME}/.local/bin"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: shellcheck the CI scripts
+        run: shellcheck bin/ci-*.sh
+
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.7
+        run: |
+          case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+          curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz" |
+            tar -xz -C "${RUNNER_TEMP}" actionlint
+          "${RUNNER_TEMP}/actionlint" -color

@@ -914,6 +914,17 @@ processors:
           - resource.attributes["service.name"] == "otelcol-agent-self"
         statements:
           - set(datapoint.attributes["pod"], "${env:K8S_POD_NAME}")
+  # The control plane's job label as the kubernetes-mixin alert rules and dashboards select it, service.name becomes
+  # job in VictoriaMetrics and Mimir. The scrape job_names stay as they are for New Relic, its job_label and
+  # filter/kubernetes_controller_newrelic
+  transform/prometheus_job_names:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(resource.attributes["service.name"], "apiserver") where resource.attributes["service.name"] == "kubernetes-apiserver"
+          - set(resource.attributes["service.name"], "kube-controller-manager") where resource.attributes["service.name"] == "controller-manager"
+          - set(resource.attributes["service.name"], "kube-scheduler") where resource.attributes["service.name"] == "scheduler"
   {{- if $vmOtlp }}
   # Promote Kubernetes resource attributes to datapoint attributes so prometheusremotewrite keeps them
   # as labels (PRW drops resource attributes). container.id is intentionally omitted to limit churn.
@@ -1246,6 +1257,7 @@ service:
         - transform/victoriametrics_node_label
         {{- end }}
         - transform/victoriametrics
+        - transform/prometheus_job_names
         - batch/metrics
       exporters:
         - otlp_http/victoriametrics

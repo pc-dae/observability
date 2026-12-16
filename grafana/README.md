@@ -153,6 +153,59 @@ To set the password yourself, create a Secret with the keys `admin-user` and `ad
 
 Persistence is off, because the dashboards and datasources are provisioned from the chart. Enable `grafana.persistence` to keep dashboards created in the UI.
 
+## Alerts to GitHub
+
+`alerting.github` sends Grafana's alerts to the configuration repository of the cluster each alert is about, as a GitHub [`repository_dispatch`](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event) event. That repository's alerts workflow calls pc-dae-gitops/mac-k8s's `alert-issues` workflow, which opens an issue labelled `alert` and `claude` for each alert, comments while it fires and closes it when it resolves. It's off by default, so a cluster that doesn't set it sees no change.
+
+When it's on, `templates/release.yaml` renders two of the upstream chart's alerting provisioning files:
+
+- `contactpoints.yaml`: one webhook contact point per entry in `repositories`, named and with uid `github-<name>`. Each posts to `<apiUrl>/repos/<repository>/dispatches`, with at most `maxAlerts` alerts per notification.
+- `policies.yaml`: the notification policy. Alerts whose `cluster` label is one of an entry's `clusters`, or matches its `clusterRegex`, go to that entry's contact point. Alerts that match no route go to `default`'s contact point, e.g. a rule's No data and Error alerts, which have no `cluster` label. This policy tree replaces the organisation's.
+
+```yaml
+alerting:
+  github:
+    enabled: true
+    tokenSecret:
+      name: github-alerts # Secret in the release namespace, e.g. created by an ExternalSecret from Vault
+      key: token
+    repositories:
+      - name: aws-eks-voters
+        repository: pc-dae-gitops/aws-eks-voters
+        clusters: [voters]
+      - name: prod-env
+        repository: pc-dae-gitops/prod-env
+        clusterRegex: prod-.* # Grafana anchors it
+    default: aws-eks-voters
+```
+
+A configuration repository's grafana app sets these from its cluster-config, e.g. `name: ${GitHubRepo}`, `repository: ${GitHubOrg}/${GitHubRepo}` and `clusters: [${clusterName}]`.
+
+**The token** is a fine-grained token with Contents read and write on the configuration repositories only, which `repository_dispatch` needs. It's passed to Grafana from `tokenSecret` as the `GITHUB_ALERTS_TOKEN` environment variable, and the contact points refer to it as `$GITHUB_ALERTS_TOKEN`. Grafana expands that when it reads the provisioning files, so the token is never in values or ConfigMaps.
+
+**The grouping and timings** are `groupBy`, `groupWait`, `groupInterval` and `repeatInterval`:
+
+- `groupWait` is how long a new alert waits before it's sent, after the rule's pending period.
+- `repeatInterval` is how often a firing alert gets a "still firing" comment.
+- `groupInterval` is how soon a change in a group, such as a new or resolved alert, is sent.
+
+`groupBy` must include `cluster`, so that each notification is for one repository.
+
+Rendering fails in these cases:
+
+- `repositories` is empty, or has two entries with the same name.
+- A `repository` isn't `<owner>/<repo>`.
+- `default` isn't one of the entries' names.
+- `groupBy` lacks `cluster`.
+- `grafana.alerting` already sets `contactpoints.yaml` or `policies.yaml`.
+
+**The payload** is [`files/github-dispatch-payload.tmpl`](grafana/files/github-dispatch-payload.tmpl), a Grafana notification template that needs Grafana 12 or later. It renders `event_type: grafana-alert` and a `client_payload` with `source`, `group`, `receiver`, `status` and `alerts`. Each alert has `status`, `fingerprint`, `labels`, `annotations`, `startsAt`, `endsAt`, `generatorURL`, `dashboardURL`, `panelURL`, `silenceURL` and `valueString`. GitHub allows at most 10 `client_payload` keys. mac-k8s's `alert_issues.py` parses this shape, so keep it. Two layers expand the file before Grafana's notifier renders it, so the chart escapes it for both:
+
+- The upstream chart runs `tpl` on alerting files, so `{{` becomes `{{"{{"}}`.
+- Grafana expands `$VAR` in provisioning files, so `$` becomes `$$`.
+
+[`payload-test`](payload-test/payload_test.go) checks the payload. [`bin/ci-grafana-alerting.sh`](../bin/ci-grafana-alerting.sh) renders this chart and then the upstream chart. The test then expands the resulting `contactpoints.yaml` the way Grafana's provisioning does, and renders each contact point's payload with Grafana's own alerting library, `github.com/grafana/alerting`. It covers a firing alert, a grouped resolve and an alert with no cluster label, and compares the results with [`payload-test/testdata`](payload-test/testdata), the payloads mac-k8s's `alert-issues` tests parse.
+
 ## Chart dependencies
 
 The chart doesn't list the upstream grafana chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `grafana:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.grafana`.

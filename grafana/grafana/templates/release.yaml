@@ -31,6 +31,82 @@ datasources.<uid>.enabled is false, and make the one whose uid is datasources.de
 {{- end }}
 {{- include "obs.set" (dict "values" $values "path" (list "datasources" "datasources.yaml" "datasources") "value" $kept) }}
 {{- end }}
+{{- /* alerting.github: a webhook contact point per configuration repository and a notification policy routing each
+cluster to its repository, as the upstream chart's alerting provisioning files. Two layers expand the payload
+template's text before Grafana's webhook notifier renders it, so it is escaped for both:
+- the upstream chart runs tpl on each alerting file, so "{{" becomes {{"{{"}}
+- Grafana expands $VAR environment variables in provisioning files, and $$ to $, so "$" becomes "$$" */}}
+{{- $github := .Values.alerting.github }}
+{{- if $github.enabled }}
+{{- if not $github.repositories }}
+{{- fail "alerting.github.repositories must list at least one configuration repository when alerting.github.enabled is true" }}
+{{- end }}
+{{- if not (has "cluster" $github.groupBy) }}
+{{- fail (printf "alerting.github.groupBy must include cluster, so each notification is for one repository, it is %v" $github.groupBy) }}
+{{- end }}
+{{- if not $github.tokenSecret.name }}
+{{- fail "alerting.github.tokenSecret.name must name the Secret holding the GitHub token" }}
+{{- end }}
+{{- range (list "contactpoints.yaml" "policies.yaml") }}
+{{- if hasKey ($values.alerting | default dict) . }}
+{{- fail (printf "grafana.alerting.%s is set, alerting.github provisions it, turn one of them off" .) }}
+{{- end }}
+{{- end }}
+{{- $payload := $.Files.Get "files/github-dispatch-payload.tmpl" | replace "$" "$$" | replace "{{" "{{\"{{\"}}" }}
+{{- $apiUrl := trimSuffix "/" $github.apiUrl }}
+{{- $receivers := list }}
+{{- $routes := list }}
+{{- $names := list }}
+{{- range $github.repositories }}
+{{- if not (and .name .repository) }}
+{{- fail (printf "each alerting.github.repositories entry needs a name and a repository, got %v" .) }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" .repository) }}
+{{- fail (printf "alerting.github.repositories %s: repository must be <owner>/<repo>, got %s" .name .repository) }}
+{{- end }}
+{{- if has .name $names }}
+{{- fail (printf "alerting.github.repositories has two entries named %s" .name) }}
+{{- end }}
+{{- $names = append $names .name }}
+{{- $contactPoint := printf "github-%s" .name }}
+{{- $settings := dict
+      "url" (printf "%s/repos/%s/dispatches" $apiUrl .repository)
+      "httpMethod" "POST"
+      "maxAlerts" ($github.maxAlerts | int)
+      "authorization_scheme" "Bearer"
+      "authorization_credentials" "$GITHUB_ALERTS_TOKEN"
+      "headers" (dict "Accept" "application/vnd.github+json" "X-GitHub-Api-Version" "2022-11-28")
+      "payload" (dict "template" $payload) }}
+{{- $receivers = append $receivers (dict "orgId" 1 "name" $contactPoint "receivers" (list (dict
+      "uid" $contactPoint "type" "webhook" "disableResolveMessage" false "settings" $settings))) }}
+{{- with .clusters }}
+{{- $matcher := list "cluster" "=" (first .) }}
+{{- if gt (len .) 1 }}
+{{- $quoted := list }}
+{{- range . }}
+{{- $quoted = append $quoted (regexQuoteMeta .) }}
+{{- end }}
+{{- $matcher = list "cluster" "=~" (join "|" $quoted) }}
+{{- end }}
+{{- $routes = append $routes (dict "receiver" $contactPoint "object_matchers" (list $matcher)) }}
+{{- end }}
+{{- with .clusterRegex }}
+{{- $routes = append $routes (dict "receiver" $contactPoint "object_matchers" (list (list "cluster" "=~" .))) }}
+{{- end }}
+{{- end }}
+{{- $default := $github.default | default (first $names) }}
+{{- if not (has $default $names) }}
+{{- fail (printf "alerting.github.default is %s, which is not the name of one of alerting.github.repositories %v" $default $names) }}
+{{- end }}
+{{- $policy := dict "orgId" 1 "receiver" (printf "github-%s" $default) "group_by" $github.groupBy
+      "group_wait" $github.groupWait "group_interval" $github.groupInterval "repeat_interval" $github.repeatInterval }}
+{{- with $routes }}
+{{- $_ := set $policy "routes" . }}
+{{- end }}
+{{- include "obs.set" (dict "values" $values "path" (list "alerting" "contactpoints.yaml") "value" (dict "apiVersion" 1 "contactPoints" $receivers)) }}
+{{- include "obs.set" (dict "values" $values "path" (list "alerting" "policies.yaml") "value" (dict "apiVersion" 1 "policies" (list $policy))) }}
+{{- include "obs.set" (dict "values" $values "path" (list "envValueFrom" "GITHUB_ALERTS_TOKEN") "value" (dict "secretKeyRef" (dict "name" $github.tokenSecret.name "key" ($github.tokenSecret.key | default "token")))) }}
+{{- end }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
 {{- end }}

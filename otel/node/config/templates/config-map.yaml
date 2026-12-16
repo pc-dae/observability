@@ -149,6 +149,9 @@ receivers:
                 - '${env:K8S_NODE_IP}:10250'
               labels:
                 node: '${env:K8S_NODE_NAME}'
+                # Keeps these series apart from prometheus/cadvisor's, which are also job="kubelet", as the
+                # kubernetes-mixin alert rules and dashboards select them, see transform/prometheus_metrics_path
+                metrics_path: /metrics
   {{- end }}
 
   hostmetrics:
@@ -1100,6 +1103,16 @@ processors:
           - resource.attributes["service.name"] == "otelcol-agent-self"
         statements:
           - set(datapoint.attributes["pod"], "${env:K8S_POD_NAME}")
+  # prometheus/cadvisor's series as the kubernetes-mixin alert rules and dashboards select them, apart from the kubelet
+  # /metrics series. The scrape is shared with New Relic, so the label is set here, in the victoriametrics pipeline only
+  transform/prometheus_metrics_path:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        conditions:
+          - resource.attributes["service.name"] == "kubelet" and datapoint.attributes["metrics_path"] == nil
+        statements:
+          - set(datapoint.attributes["metrics_path"], "/metrics/cadvisor")
   {{- if $vmOtlp }}
   # Promote Kubernetes resource attributes to datapoint attributes so prometheusremotewrite keeps them
   # as labels (PRW drops resource attributes). container.id is intentionally omitted to limit churn.
@@ -1483,6 +1496,7 @@ service:
         - transform/victoriametrics_node_label
         {{- end }}
         - transform/victoriametrics
+        - transform/prometheus_metrics_path
         {{- if $vmNodeName }}
         - transform/victoriametrics_node_name
         {{- end }}

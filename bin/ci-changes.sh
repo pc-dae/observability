@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+
+# Works out what a change affects, for the CI workflow, .github/workflows/ci.yaml. Prints name=value lines, for
+# $GITHUB_OUTPUT, each true or false, which checks to run:
+# - otel: the otel-cluster and otel-node collector charts, bin/ci-otel-collectors.sh
+# - grafana: the grafana chart, its dashboards and its alert payload test, bin/ci-grafana.sh
+# - charts: any Helm chart's version, bin/ci-chart-versions.sh
+# - scripts: the CI scripts, shellcheck
+# - workflows: the GitHub workflows, actionlint
+# Usage: bin/ci-changes.sh <base commit> [<head commit>]
+# Version: 1.1
+
+set -euo pipefail
+
+BASE="${1:?usage: ${0} <base commit> [<head commit>]}"
+HEAD="${2:-HEAD}"
+
+# A new branch's push has an all zero base, or a base that isn't in the clone: check everything
+if [[ "${BASE}" =~ ^0+$ ]] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+    files="$(git ls-files)"
+else
+    files="$(git diff --name-only "${BASE}" "${HEAD}")"
+fi
+
+function changed() {
+    if grep -Eq "$1" <<<"${files}"; then echo true; else echo false; fi
+}
+
+echo "otel=$(changed '^(otel/(cluster|node)/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
+echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|lib/obs-lib/|bin/ci-grafana(-alerting)?\.sh)')"
+echo "charts=$(changed '(^|/)(Chart\.yaml|values[^/]*\.yaml|templates/)|^grafana/grafana/|^bin/ci-chart-versions\.sh')"
+echo "scripts=$(changed '^bin/ci-')"
+echo "workflows=$(changed '^\.github/(workflows/|actionlint\.yaml)')"
