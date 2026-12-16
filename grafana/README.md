@@ -157,7 +157,7 @@ Persistence is off, because the dashboards and datasources are provisioned from 
 
 `alerting.github` sends Grafana's alerts to the configuration repository of the cluster each alert is about, as a GitHub [`repository_dispatch`](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event) event. That repository's alerts workflow calls pc-dae-gitops/mac-k8s's `alert-issues` workflow, which opens an issue labelled `alert` and `claude` for each alert, comments while it fires and closes it when it resolves. It's off by default, so a cluster that doesn't set it sees no change.
 
-When it's on, `templates/release.yaml` renders two of the upstream chart's alerting provisioning files:
+When it's on, the chart renders two of Grafana's alerting provisioning files:
 
 - `contactpoints.yaml`: one webhook contact point per entry in `repositories`, named and with uid `github-<name>`. Each posts to `<apiUrl>/repos/<repository>/dispatches`, with at most `maxAlerts` alerts per notification.
 - `policies.yaml`: the notification policy. Alerts whose `cluster` label is one of an entry's `clusters`, or matches its `clusterRegex`, go to that entry's contact point. Alerts that match no route go to `default`'s contact point, e.g. a rule's No data and Error alerts, which have no `cluster` label. This policy tree replaces the organisation's.
@@ -166,9 +166,13 @@ When it's on, `templates/release.yaml` renders two of the upstream chart's alert
 alerting:
   github:
     enabled: true
-    tokenSecret:
-      name: github-alerts # Secret in the release namespace, e.g. created by an ExternalSecret from Vault
-      key: token
+    app:
+      enabled: true
+      appId: "1234567"
+      installationId: "98765432"
+      privateKeySecret:
+        name: github-alerts-app # Secret in the release namespace with the App's private key, e.g. from Vault
+        key: private-key
     repositories:
       - name: aws-eks-voters
         repository: pc-dae-gitops/aws-eks-voters
@@ -181,7 +185,21 @@ alerting:
 
 A configuration repository's grafana app sets these from its cluster-config, e.g. `name: ${GitHubRepo}`, `repository: ${GitHubOrg}/${GitHubRepo}` and `clusters: [${clusterName}]`.
 
-**The token** is a fine-grained token with Contents read and write on the configuration repositories only, which `repository_dispatch` needs. It's passed to Grafana from `tokenSecret` as the `GITHUB_ALERTS_TOKEN` environment variable, and the contact points refer to it as `$GITHUB_ALERTS_TOKEN`. Grafana expands that when it reads the provisioning files, so the token is never in values or ConfigMaps.
+### The token
+
+`repository_dispatch` needs a token with Contents write on the configuration repositories. There are two ways to give Grafana one.
+
+**A GitHub App, `app.enabled: true`**, the way to use. A dedicated App, e.g. `pc-dae-claude-mon`, with only the Contents read and write repository permission, no webhook, installed only on the configuration repositories. Its installation tokens last an hour, so Grafana can't read one when it starts and keep it. Instead:
+
+- `templates/github-app.yaml` renders an [External Secrets Operator](https://external-secrets.io/latest/api/generator/github/) `GithubAccessToken` generator, `<release>-github-alerts`. It mints an installation token from `appId`, `installationId` and the private key in `privateKeySecret`, limited to `contents: write` on the `repositories`' repositories. They must all have the same owner, the installation's.
+- An `ExternalSecret`, `app.secretName`, gets a new token every `app.refreshInterval`, 30 minutes by default. Its template renders the contact points and the policy, with the token, as `github-contactpoints.yaml` and `github-policies.yaml` in a Secret labelled `grafana_alert: "1"`, or `grafana.sidecar.alerts`' `label` and `labelValue` when they're set.
+- The chart turns on the upstream chart's alerts sidecar, `grafana.sidecar.alerts.enabled`. The sidecar writes the Secret's files to `/etc/grafana/provisioning/alerting` and calls Grafana's `/api/admin/provisioning/alerting/reload` whenever the Secret changes. So the contact points always have a token less than an hour old, without Grafana restarting.
+
+Both IDs are numbers. GitHub shows the App ID on the App's settings page and the installation ID at the end of the installation's settings URL, `https://github.com/organizations/<owner>/settings/installations/<installation ID>`. The generator needs the installation ID, it can't look it up.
+
+It needs External Secrets Operator v0.10 or later, and v0.12.1 runs on the clusters. The sidecar must watch Secrets, so `grafana.sidecar.alerts.resource` can't be `configmap`. If you set `grafana.sidecar.alerts.searchNamespace` or `resourceName`, include the release namespace and `secret/<app.secretName>`. Until the ExternalSecret has run once, Grafana has no GitHub contact points or policy, so alert rules provisioned in `grafana.alerting` mustn't name a `github-<name>` contact point.
+
+**A static token, `app.enabled: false`.** A fine-grained token with Contents read and write on the configuration repositories only, in the Secret `tokenSecret` names, e.g. from Vault. The files are the upstream chart's `alerting` provisioning files, `contactpoints.yaml` and `policies.yaml`. The token is passed to Grafana as the `GITHUB_ALERTS_TOKEN` environment variable, and the contact points refer to it as `$GITHUB_ALERTS_TOKEN`, which Grafana expands when it reads them. So the token is never in values or ConfigMaps, but Grafana only reads it when it starts: restart Grafana after rotating it.
 
 **The grouping and timings** are `groupBy`, `groupWait`, `groupInterval` and `repeatInterval`:
 
@@ -198,13 +216,15 @@ Rendering fails in these cases:
 - `default` isn't one of the entries' names.
 - `groupBy` lacks `cluster`.
 - `grafana.alerting` already sets `contactpoints.yaml` or `policies.yaml`.
+- Without the App, `tokenSecret.name` is empty.
+- With the App, `appId` or `installationId` isn't a number, `privateKeySecret` is empty, the repositories have more than one owner, or `grafana.sidecar.alerts.resource` is `configmap`.
 
 **The payload** is [`files/github-dispatch-payload.tmpl`](grafana/files/github-dispatch-payload.tmpl), a Grafana notification template that needs Grafana 12 or later. It renders `event_type: grafana-alert` and a `client_payload` with `source`, `group`, `receiver`, `status` and `alerts`. Each alert has `status`, `fingerprint`, `labels`, `annotations`, `startsAt`, `endsAt`, `generatorURL`, `dashboardURL`, `panelURL`, `silenceURL` and `valueString`. GitHub allows at most 10 `client_payload` keys. mac-k8s's `alert_issues.py` parses this shape, so keep it. Two layers expand the file before Grafana's notifier renders it, so the chart escapes it for both:
 
-- The upstream chart runs `tpl` on alerting files, so `{{` becomes `{{"{{"}}`.
+- A Go template: the upstream chart runs `tpl` on alerting files, with a static token, and External Secrets Operator renders the ExternalSecret's template, with the App. So `{{` becomes `{{"{{"}}`.
 - Grafana expands `$VAR` in provisioning files, so `$` becomes `$$`.
 
-[`payload-test`](payload-test/payload_test.go) checks the payload. [`bin/ci-grafana-alerting.sh`](../bin/ci-grafana-alerting.sh) renders this chart and then the upstream chart. The test then expands the resulting `contactpoints.yaml` the way Grafana's provisioning does, and renders each contact point's payload with Grafana's own alerting library, `github.com/grafana/alerting`. It covers a firing alert, a grouped resolve and an alert with no cluster label, and compares the results with [`payload-test/testdata`](payload-test/testdata), the payloads mac-k8s's `alert-issues` tests parse.
+[`payload-test`](payload-test/payload_test.go) checks the payload. [`bin/ci-grafana-alerting.sh`](../bin/ci-grafana-alerting.sh) renders this chart and then the upstream chart, with a static token and with the App. With the App, the test first renders the ExternalSecret's `github-contactpoints.yaml` template as External Secrets Operator does, with a test token. It then expands the contact points the way Grafana's provisioning does, and renders each contact point's payload with Grafana's own alerting library, `github.com/grafana/alerting`. It covers a firing alert, a grouped resolve and an alert with no cluster label, and compares the results with [`payload-test/testdata`](payload-test/testdata), the payloads mac-k8s's `alert-issues` tests parse. The script also validates the generator and the ExternalSecret with `kubeconform` against External Secrets Operator v0.12.1's CRDs, and checks the upstream chart's alerts sidecar and Grafana's volume mounts.
 
 ## Chart dependencies
 
