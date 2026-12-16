@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # Checks the grafana chart, for CI, see .github/workflows/ci.yaml: every dashboard is valid JSON with a title and a
-# unique uid, and the chart lints and renders.
+# unique uid, the chart lints and renders, and its alerting.github values, bin/ci-grafana-alerting.sh.
 # Usage: bin/ci-grafana.sh
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -38,3 +38,5 @@ helm dependency build "${CHART}" >/dev/null
 helm lint "${CHART}"
 helm template test "${CHART}" >/dev/null
 echo "The grafana chart lints and renders"
+
+"${ROOT}/bin/ci-grafana-alerting.sh"

@@ -177,6 +177,38 @@ grafana:
     limits:
       memory: 2Gi
 
+# Grafana alerting: sends each alert to the configuration repository of the cluster it is about, as a GitHub
+# repository_dispatch event. That repository's alerts workflow raises an issue for the Claude agent, see README.md.
+# templates/release.yaml renders one webhook contact point per repository, and a notification policy routing each
+# cluster label value to its repository, into the upstream chart's alerting provisioning files, contactpoints.yaml and
+# policies.yaml. The policy tree replaces the organisation's. The payload is files/github-dispatch-payload.tmpl.
+alerting:
+  github:
+    enabled: false
+    apiUrl: https://api.github.com # GitHub Enterprise: https://<host>/api/v3
+    # Secret in the release namespace holding a fine-grained token with Contents read and write on the configuration
+    # repositories only, which repository_dispatch needs, e.g. created by an ExternalSecret from Vault. It is passed to
+    # Grafana as the GITHUB_ALERTS_TOKEN environment variable, never put in values.
+    tokenSecret:
+      name: github-alerts
+      key: token
+    # One webhook contact point per configuration repository, named and with uid github-<name>. Alerts whose cluster
+    # label is one of clusters, or matches clusterRegex, a regular expression Grafana anchors, e.g. prod-.*, go there.
+    repositories: []
+    # - name: aws-eks-voters
+    #   repository: pc-dae-gitops/aws-eks-voters
+    #   clusters: [voters]
+    #   clusterRegex: ""
+    # The name of the contact point for alerts that match no route, e.g. a rule's No data and Error alerts, which have
+    # no cluster label. Must be one of repositories. Defaults to the first.
+    default: ""
+    # Must include cluster, so that each notification is for one repository
+    groupBy: [cluster, alertname, namespace]
+    groupWait: 1m # how long a new alert waits before it is sent, after the rule's pending period
+    groupInterval: 5m # how soon a change in a group, a new or resolved alert, is sent
+    repeatInterval: 4h # how often a firing alert is sent again, a "still firing" comment on its issue
+    maxAlerts: 10 # alerts per notification, keeps the repository_dispatch event small
+
 # Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
 # and README.md
 global:
