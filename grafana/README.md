@@ -226,6 +226,53 @@ Rendering fails in these cases:
 
 [`payload-test`](payload-test/payload_test.go) checks the payload. [`bin/ci-grafana-alerting.sh`](../bin/ci-grafana-alerting.sh) renders this chart and then the upstream chart, with a static token and with the App. With the App, the test first renders the ExternalSecret's `github-contactpoints.yaml` template as External Secrets Operator does, with a test token. It then expands the contact points the way Grafana's provisioning does, and renders each contact point's payload with Grafana's own alerting library, `github.com/grafana/alerting`. It covers a firing alert, a grouped resolve and an alert with no cluster label, and compares the results with [`payload-test/testdata`](payload-test/testdata), the payloads mac-k8s's `alert-issues` tests parse. The script also validates the generator and the ExternalSecret with `kubeconform` against External Secrets Operator v0.12.1's CRDs, and checks the upstream chart's alerts sidecar and Grafana's volume mounts.
 
+## Alert rules
+
+`alerting.rules` provisions Grafana-managed alert rules on Kubernetes state, so `alerting.github`, or any other notification policy, has alerts to send. It's off by default, so a cluster that doesn't set it sees no change:
+
+```yaml
+alerting:
+  rules:
+    enabled: true
+    datasource: ""        # uid of the data source the rules query, defaults to datasources.default
+    folder: Kubernetes    # the Grafana folder the rule group is in
+    group: kubernetes
+    interval: 1m          # how often the rules are evaluated
+    noDataState: OK
+    execErrState: Error
+    labels: {}            # added to every rule, e.g. team: platform
+    disabled: []          # rule names to leave out, e.g. [KubeJobFailed]
+```
+
+**They work with VictoriaMetrics, Mimir or both.** The rules are Grafana's, not vmalert's or Mimir's ruler, which are off, so they don't need either backend to evaluate rules. They query one Prometheus type data source, the default, `datasources.default`, unless `datasource` names another. The otel gateway writes the same metric names and labels to both backends, see [Datasources](#datasources), so the same PromQL works on either. Rendering fails if that data source isn't provisioned, e.g. `datasources.mimir.enabled` is false, or isn't a Prometheus one, e.g. `loki`. If the data source gets no metrics, e.g. the default is Mimir but the gateway only writes to VictoriaMetrics, `KubernetesMetricsAbsent` fires.
+
+**The rules** are in [`files/kubernetes-alert-rules.yaml`](grafana/files/kubernetes-alert-rules.yaml), based on the [kubernetes-mixin](https://github.com/kubernetes-monitoring/kubernetes-mixin)'s, on kube-state-metrics' series from otel-cluster and the kubelet's from otel-node:
+
+| Rule | Fires when | For | Severity |
+| --- | --- | --- | --- |
+| KubePodCrashLooping | a container is in CrashLoopBackOff | 15m | warning |
+| KubePodNotReady | a pod not owned by a Job is Pending, Unknown or Failed | 15m | warning |
+| KubeContainerImagePullFailing | a container is in ErrImagePull or ImagePullBackOff | 10m | warning |
+| KubeContainerOOMKilled | a container restarted in the last 10 minutes after it was OOMKilled | 0s | warning |
+| KubeDeploymentReplicasMismatch | a Deployment has fewer available replicas than it wants | 15m | warning |
+| KubeStatefulSetReplicasMismatch | a StatefulSet's ready replicas aren't the replicas it wants | 15m | warning |
+| KubeDaemonSetRolloutStuck | a DaemonSet has fewer ready pods than it should schedule | 15m | warning |
+| KubeJobFailed | a Job failed | 15m | warning |
+| KubeNodeNotReady | a node isn't Ready | 15m | warning |
+| KubePersistentVolumeFillingUp | a volume, not ReadOnlyMany, has less than 3% free | 1m | critical |
+| KubePersistentVolumeClaimPending | a PersistentVolumeClaim is Pending | 15m | warning |
+| KubePersistentVolumeErrors | a PersistentVolume is Failed or Pending | 5m | critical |
+| KubernetesMetricsMissing | a cluster that sent kube-state-metrics' series in the last 3 hours has sent none for 5 minutes | 5m | critical |
+| KubernetesMetricsAbsent | the data source has no kube-state-metrics series from any cluster | 10m | critical |
+
+Each rule is Prometheus style, the way Grafana converts Prometheus rules: its query returns a series for each thing that's wrong, and the rule fires an alert for each, with the series' labels, once it has done so for the rule's pending period. Every query keeps the `cluster` label, so the notification policy routes the alert to the cluster's repository, except `KubernetesMetricsAbsent`'s, which goes to `alerting.github.default`'s. The rules name no contact point, so they rely on the notification policy: with the GitHub App, the contact points may not exist yet when the rules load. Each has `summary`, `description` and `runbook_url` annotations, the runbook being the kubernetes-mixin's, `https://runbooks.prometheus-operator.dev/runbooks/kubernetes/<name in lower case>`, which mac-k8s's `alert_issues.py` links, or this section for the rules the mixin doesn't have.
+
+**No data and errors.** A rule's query returns nothing when all is well, so `noDataState` is `OK`: `Alerting` would make every rule fire whenever nothing is wrong. Missing metrics are caught by `KubernetesMetricsMissing`, for one cluster, e.g. its collectors or kube-state-metrics are down, and `KubernetesMetricsAbsent`, for all of them, e.g. the data source isn't the one the gateway writes to. `KubernetesMetricsMissing` resolves 3 hours after the cluster stops, e.g. one that was removed. `execErrState` is `Error`, so a query that fails, e.g. the data source is down, raises a `DatasourceError` alert. It has no `cluster` label, so it goes to `alerting.github.default`'s repository.
+
+**Adding a rule.** Add it to `files/kubernetes-alert-rules.yaml`, with `name`, `severity`, `for`, `expr`, `summary` and `description`, and `runbook` unless the mixin has one with its name. Its uid is `k8s-<name in lower case>`, at most 40 characters. Add series it should fire for, and some it shouldn't, to the end to end test in [`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh), and raise the chart's version. The rules are rendered into the upstream chart's `grafana.alerting."rules.yaml"`, so rendering fails if that's already set. The upstream chart runs `tpl` on it, so `{{` is escaped as `{{"{{"}}`. Grafana reads a rule's annotations and queries without expanding `$VAR` environment variables, so `$labels` and `$A` aren't escaped.
+
+[`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh) checks them: the rendered `rules.yaml`'s structure and uids, that the rules query the default data source, VictoriaMetrics or Mimir, or `datasource`, that every query keeps `cluster`, and that invalid values fail. `promtool` parses every query and annotation as a Prometheus rule. Then it renders the upstream chart and runs Grafana, the chart's `appVersion`, with its `rules.yaml` and VictoriaMetrics with sample kube-state-metrics and kubelet series for two clusters. It checks through Grafana's API that every rule loads and evaluates without error, fires for the series it should, with the `cluster` label and its description rendered, and for no others.
+
 ## Chart dependencies
 
 The chart doesn't list the upstream grafana chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `grafana:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.grafana`.

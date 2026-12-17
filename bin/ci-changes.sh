@@ -3,12 +3,12 @@
 # Works out what a change affects, for the CI workflow, .github/workflows/ci.yaml. Prints name=value lines, for
 # $GITHUB_OUTPUT, each true or false, which checks to run:
 # - otel: the otel-cluster and otel-node collector charts, bin/ci-otel-collectors.sh
-# - grafana: the grafana chart, its dashboards and its alert payload test, bin/ci-grafana.sh
+# - grafana: the grafana chart, its dashboards, its alert payload test and its alert rules, bin/ci-grafana.sh
 # - charts: any Helm chart's version, bin/ci-chart-versions.sh
 # - scripts: the CI scripts, shellcheck
 # - workflows: the GitHub workflows, actionlint
 # Usage: bin/ci-changes.sh <base commit> [<head commit>]
-# Version: 1.1
+# Version: 1.2
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ function changed() {
 }
 
 echo "otel=$(changed '^(otel/(cluster|node)/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
-echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|lib/obs-lib/|bin/ci-grafana(-alerting)?\.sh)')"
+echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|lib/obs-lib/|bin/ci-grafana(-alerting|-rules)?\.sh)')"
 echo "charts=$(changed '(^|/)(Chart\.yaml|values[^/]*\.yaml|templates/)|^grafana/grafana/|^bin/ci-chart-versions\.sh')"
 echo "scripts=$(changed '^bin/ci-')"
 echo "workflows=$(changed '^\.github/(workflows/|actionlint\.yaml)')"

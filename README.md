@@ -17,11 +17,11 @@ The [CI workflow](.github/workflows/ci.yaml) runs on pull requests and pushes. [
 | Check | Script | Runs when these change |
 | --- | --- | --- |
 | Renders the otel-cluster and otel-node charts, validates their configs with `otelcol-contrib validate` and tests the VictoriaMetrics pipelines' label processors | [`bin/ci-otel-collectors.sh`](bin/ci-otel-collectors.sh) | `otel/cluster`, `otel/node`, `lib/obs-lib` |
-| Checks the dashboards' JSON, lints and renders the grafana chart, checks its `alerting.github` values, validates the GitHub App's External Secrets Operator resources with kubeconform, and renders the alert payload with Grafana's alerting library, with a static token and with the App, see [Alerts to GitHub](grafana/README.md#alerts-to-github) | [`bin/ci-grafana.sh`](bin/ci-grafana.sh), [`bin/ci-grafana-alerting.sh`](bin/ci-grafana-alerting.sh) | `grafana/grafana`, `grafana/payload-test`, `lib/obs-lib` |
+| Checks the dashboards' JSON, lints and renders the grafana chart, checks its `alerting.github` values, validates the GitHub App's External Secrets Operator resources with kubeconform, and renders the alert payload with Grafana's alerting library, with a static token and with the App, see [Alerts to GitHub](grafana/README.md#alerts-to-github). Checks the `alerting.rules` alert rules, parses their PromQL with `promtool`, and runs Grafana and VictoriaMetrics with sample series to check each rule fires for what it should, see [Alert rules](grafana/README.md#alert-rules) | [`bin/ci-grafana.sh`](bin/ci-grafana.sh), [`bin/ci-grafana-alerting.sh`](bin/ci-grafana-alerting.sh), [`bin/ci-grafana-rules.sh`](bin/ci-grafana-rules.sh) | `grafana/grafana`, `grafana/payload-test`, `lib/obs-lib` |
 | Checks a changed chart's version is raised by one patch, minor or major step, and its `file://` dependencies' versions match | [`bin/ci-chart-versions.sh`](bin/ci-chart-versions.sh) | any chart |
 | `shellcheck` and `actionlint` | | `bin/ci-*.sh`, `.github/workflows` |
 
-Run a check locally the same way, e.g. `bin/ci-otel-collectors.sh` or `bin/ci-chart-versions.sh origin/main HEAD`. They need `helm`, `yq`, `jq` and `curl`, and Go for `bin/ci-grafana.sh`.
+Run a check locally the same way, e.g. `bin/ci-otel-collectors.sh` or `bin/ci-chart-versions.sh origin/main HEAD`. They need `helm`, `yq`, `jq` and `curl`, and Go and Python 3 for `bin/ci-grafana.sh`. `bin/ci-grafana-rules.sh` downloads `promtool`, Grafana and VictoriaMetrics from their releases.
 
 ## Comparing New Relic and VictoriaMetrics
 
