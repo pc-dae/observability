@@ -243,6 +243,21 @@ alerting:
     runbookBaseUrl: https://runbooks.prometheus-operator.dev/runbooks/kubernetes # the kubernetes-mixin's runbooks
     labels: {} # added to every rule's labels, e.g. team: platform
     disabled: [] # names of rules to leave out, e.g. [KubeJobFailed]
+    # The resource rules' thresholds: each fires for a container or node using more than percent, a whole number from
+    # 1 to 100, of its limit or capacity, for for
+    resources:
+      containerCPU: # KubeContainerCPUHigh, a container's CPU usage as a share of its CPU limit
+        percent: 75
+        for: 1m # how long the usage must be above percent before the alert fires
+      containerMemory: # KubeContainerMemoryHigh, a container's working set as a share of its memory limit
+        percent: 70
+        for: 1m
+      nodeCPU: # KubeNodeCPUHigh, the share of a node's CPU time that isn't idle
+        percent: 75
+        for: 1m
+      nodeMemory: # KubeNodeMemoryHigh, the share of a node's memory that isn't available
+        percent: 70
+        for: 1m
     # The logs rules' thresholds: each fires for a container that logged more than count lines in window, for for
     logs:
       errors: # KubePodLogErrors, error, critical and fatal lines

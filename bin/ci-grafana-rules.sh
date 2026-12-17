@@ -101,7 +101,8 @@ check "every rule on victoriametrics or loki" "all(${group}.rules[]; .data[0].mo
 check "metrics rules query the default data source, victoriametrics" "all(${group}.rules[] | ${metrics}; .data[0].datasourceUid == \"victoriametrics\" and .data[0].model.datasource.uid == \"victoriametrics\")" "${v}"
 check "the logs rules, and only they, query loki" "[${group}.rules[] | ${logs} | select(.data[0].datasourceUid == \"loki\" and .data[0].model.datasource.uid == \"loki\") | .title] == ${logs_rule_names} and ${logs_rule_count} > 0" "${v}"
 check "logs rules' thresholds, the values' defaults, replace their placeholders" "([${group}.rules[] | ${logs} | select(.title == \"KubePodLogErrors\" and .for == \"5m\" and (.data[0].model.expr | contains(\"[5m])\") and endswith(\") > 10\")) and (.annotations.description | contains(\"in the last 5m, more than 10, for 5m\")))] | length) == 1 and ([${group}.rules[] | ${logs} | select(.title == \"KubePodLogWarnings\" and .for == \"15m\" and (.data[0].model.expr | endswith(\") > 100\")))] | length) == 1" "${v}"
-check "no placeholders left" "[${group}.rules[] | .. | select(type == \"string\") | select(test(\"__(WINDOW|COUNT|FOR)__\"))] | length == 0" "${v}"
+check "resource rules' thresholds, the values' defaults, replace their placeholders" "([${group}.rules[] | select(.title == \"KubeContainerCPUHigh\" and .for == \"1m\" and (.data[0].model.expr | endswith(\") > 0.75\")) and .annotations.summary == \"Container is using more than 75% of its CPU limit.\" and (.annotations.description | contains(\"for more than 1m, above 75%\")))] | length) == 1 and ([${group}.rules[] | select(.title == \"KubeNodeMemoryHigh\" and .for == \"1m\" and (.data[0].model.expr | endswith(\" > 0.7\")))] | length) == 1" "${v}"
+check "no placeholders left" "[${group}.rules[] | .. | select(type == \"string\") | select(test(\"__(WINDOW|COUNT|FOR|PERCENT|RATIO)__\"))] | length == 0" "${v}"
 check "logs rules have a logs_query annotation for their pod's container" "all(${group}.rules[] | ${logs}; .annotations.logs_query | contains(\"k8s_pod_name=\\\"{{\\\"{{\\\"}} \$labels.pod }}\\\"\"))" "${v}"
 check "logs rules relabel k8s_cluster_name as cluster" "all(${group}.rules[] | ${logs}; .data[0].model.expr | contains(\"\\\"cluster\\\", \\\"\$1\\\", \\\"k8s_cluster_name\\\"\"))" "${v}"
 check "condition C, a threshold on B, a math expression on A" "all(${group}.rules[]; .condition == \"C\" and [.data[].refId] == [\"A\", \"B\", \"C\"] and .data[1].model.type == \"math\" and .data[2].model.type == \"threshold\")" "${v}"
@@ -138,6 +139,17 @@ check "errors window, count and for" "${errors}.for == \"2m\" and (${errors}.dat
 check "errors description" "${errors}.annotations.description | contains(\"in the last 10m, more than 3, for 2m\")" "${v}"
 check "warnings count, and the defaults it doesn't set" "${warnings}.for == \"15m\" and (${warnings}.data[0].model.expr | contains(\"[5m])\") and endswith(\") > 500\"))" "${v}"
 
+echo "--- alerting.rules.resources thresholds"
+render "${work}/resources.yaml" --set alerting.rules.enabled=true --set alerting.rules.resources.containerCPU.percent=90 \
+    --set alerting.rules.resources.containerCPU.for=5m --set alerting.rules.resources.containerMemory.percent=5 \
+    --set alerting.rules.resources.nodeCPU.for=10m --set alerting.rules.resources.nodeMemory.percent=100
+v="${work}/resources.yaml"
+rule() { echo "(${group}.rules[] | select(.title == \"$1\"))"; }
+check "container CPU percent and for" "$(rule KubeContainerCPUHigh).for == \"5m\" and ($(rule KubeContainerCPUHigh).data[0].model.expr | endswith(\") > 0.9\")) and ($(rule KubeContainerCPUHigh).annotations.description | contains(\"for more than 5m, above 90%\"))" "${v}"
+check "container memory percent, and the for it doesn't set" "$(rule KubeContainerMemoryHigh).for == \"1m\" and ($(rule KubeContainerMemoryHigh).data[0].model.expr | endswith(\") > 0.05\")) and $(rule KubeContainerMemoryHigh).annotations.summary == \"Container is using more than 5% of its memory limit.\"" "${v}"
+check "node CPU for, and the percent it doesn't set" "$(rule KubeNodeCPUHigh).for == \"10m\" and ($(rule KubeNodeCPUHigh).data[0].model.expr | endswith(\" > 0.75\")) and ($(rule KubeNodeCPUHigh).annotations.description | contains(\"for more than 10m, above 75%\"))" "${v}"
+check "node memory 100%" "$(rule KubeNodeMemoryHigh).data[0].model.expr | endswith(\" > 1\")" "${v}"
+
 echo "--- alerting.rules without the logs rules"
 render "${work}/nologs.yaml" --set alerting.rules.enabled=true --set alerting.rules.logsDatasource=""
 check "logsDatasource \"\" leaves out the logs rules" "(${group}.rules | length) == (${rule_count} - ${logs_rule_count}) and ([${group}.rules[] | ${logs}] | length) == 0" "${work}/nologs.yaml"
@@ -171,6 +183,14 @@ expect_failure "a logs for that isn't a duration" "alerting.rules.logs.warnings.
     --set alerting.rules.logs.warnings.for=10
 expect_failure "a logs count that isn't a whole number" "alerting.rules.logs.errors.count must be a whole number" \
     --set alerting.rules.logs.errors.count=1.5
+expect_failure "a resources percent that isn't a whole number" "alerting.rules.resources.containerCPU.percent must be a whole number from 1 to 100" \
+    --set alerting.rules.resources.containerCPU.percent=87.5
+expect_failure "a resources percent above 100" "alerting.rules.resources.nodeMemory.percent must be a whole number from 1 to 100" \
+    --set alerting.rules.resources.nodeMemory.percent=101
+expect_failure "a resources percent of 0" "alerting.rules.resources.nodeCPU.percent must be a whole number from 1 to 100" \
+    --set alerting.rules.resources.nodeCPU.percent=0
+expect_failure "a resources for that isn't a duration" "alerting.rules.resources.containerMemory.for must be a duration" \
+    --set alerting.rules.resources.containerMemory.for=1
 expect_failure "an unknown rule disabled" "alerting.rules.disabled has KubeNope" --set 'alerting.rules.disabled={KubeNope}'
 expect_failure "an invalid noDataState" "alerting.rules.noDataState must be" --set alerting.rules.noDataState=Firing
 expect_failure "upstream rules set too" "grafana.alerting.rules.yaml is set" --set 'grafana.alerting.rules\.yaml.apiVersion=1'
@@ -183,12 +203,13 @@ curl -sSfL -o "${work}/prometheus.sha256" \
 (cd "${work}" && grep " prometheus-${PROMETHEUS_VERSION}.linux-${arch}.tar.gz\$" prometheus.sha256 |
     sed "s/ prometheus-.*/ prometheus.tar.gz/" | sha256sum -c --quiet)
 tar -xzf "${work}/prometheus.tar.gz" -C "${work}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-${arch}/promtool"
-# The metrics rules, with Grafana's $values.A.Value as Prometheus' $value
+# The metrics rules, with Grafana's $values.A.Value as Prometheus' $value, and a resources rule's thresholds'
+# placeholders replaced by sample values
 # shellcheck disable=SC2016
 yq '{"groups": [{"name": "kubernetes", "rules": [.rules[] | select(.datasource != "logs") | {"alert": .name,
-    "expr": .expr, "for": .for, "labels": {"severity": .severity}, "annotations": {"summary": .summary,
+    "expr": .expr, "for": (.for // "__FOR__"), "labels": {"severity": .severity}, "annotations": {"summary": .summary,
     "description": (.description | sub("[$]values[.]A[.]Value", "$value"))}}]}]}' \
-    "${RULES_FILE}" >"${work}/prometheus-rules.yaml"
+    "${RULES_FILE}" | sed -e 's/__RATIO__/0.75/g' -e 's/__PERCENT__/75/g' -e 's/__FOR__/1m/g' >"${work}/prometheus-rules.yaml"
 "${work}/promtool" check rules "${work}/prometheus-rules.yaml" || fail "promtool check rules"
 
 echo "--- Grafana ${GRAFANA_VERSION} evaluates the rules on VictoriaMetrics ${VM_VERSION} and Loki ${LOKI_VERSION}"
