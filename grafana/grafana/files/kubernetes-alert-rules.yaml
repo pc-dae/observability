@@ -13,6 +13,15 @@
 #   severity: critical or warning, the alert's severity label
 #   for: how long expr must return a series before the alert fires
 #   runbook: the runbook_url, defaults to <alerting.rules.runbookBaseUrl>/<name in lower case>, the kubernetes-mixin's
+#   thresholds: for a logs rule, the alerting.rules.logs values, errors or warnings, that replace __WINDOW__, __COUNT__
+#     and __FOR__ in expr, summary, description and logsQuery, and set its for, which it doesn't have
+#   logsQuery: for a logs rule, the logs_query annotation, the LogQL query for the lines it counts
+#   datasource: metrics, the default, for a PromQL expr on alerting.rules.datasource, or logs, for a LogQL metric query
+#     on alerting.rules.logsDatasource, Loki. A logs rule's expr must label_replace Loki's k8s_cluster_name label to
+#     cluster. The logs rules are left out when alerting.rules.logsDatasource is ""
+#
+# summary and description can use the value of the query, {{ $values.A.Value }}, e.g. {{ humanizePercentage
+# $values.A.Value }}. The CI's promtool check reads it as Prometheus' $value.
 rules:
   - name: KubePodCrashLooping
     severity: warning
@@ -149,6 +158,127 @@ rules:
     description: >-
       Persistent volume {{ $labels.persistentvolume }} in cluster {{ $labels.cluster }} has been
       {{ $labels.phase }} for 5 minutes.
+
+  # Resource usage. CPU and memory are compared with each container's limits, as the kubelet enforces them per
+  # container: CPU above its limit is throttled, memory above it is OOM killed. Containers without a limit aren't
+  # checked, the node rules catch them. The CPU usage is the rate over 2 minutes, the shortest that has two of
+  # cadvisor's samples, scraped every 60s.
+  - name: KubeContainerCPUHigh
+    severity: warning
+    for: 1m
+    expr: >-
+      max by (cluster, namespace, pod, container) (
+        rate(container_cpu_usage_seconds_total{metrics_path="/metrics/cadvisor",container!="",container!="POD"}[2m])
+      )
+      / on (cluster, namespace, pod, container)
+      (max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu"}) > 0)
+      > 0.75
+    summary: Container is using more than 75% of its CPU limit.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its CPU limit for more than a minute,
+      above 75%, and may be throttled.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  - name: KubeContainerMemoryHigh
+    severity: warning
+    for: 1m
+    expr: >-
+      max by (cluster, namespace, pod, container) (
+        container_memory_working_set_bytes{metrics_path="/metrics/cadvisor",container!="",container!="POD"}
+      )
+      / on (cluster, namespace, pod, container)
+      (max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"}) > 0)
+      > 0.7
+    summary: Container is using more than 70% of its memory limit.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its memory limit for more than a
+      minute, above 70%.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  # A node's CPU and memory, from node-exporter, which otel-node scrapes for the metrics backends. CPU is the share of
+  # time not idle, averaged over the node's CPUs, memory is the share of MemTotal not MemAvailable.
+  - name: KubeNodeCPUHigh
+    severity: warning
+    for: 1m
+    expr: >-
+      1 - avg by (cluster, node) (rate(node_cpu_seconds_total{mode="idle"}[2m])) > 0.75
+    summary: Node CPU usage is above 75%.
+    description: >-
+      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
+      CPU for more than a minute, above 75%.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  - name: KubeNodeMemoryHigh
+    severity: warning
+    for: 1m
+    expr: >-
+      1 - max by (cluster, node) (node_memory_MemAvailable_bytes) / max by (cluster, node) (node_memory_MemTotal_bytes)
+      > 0.7
+    summary: Node memory usage is above 70%.
+    description: >-
+      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
+      memory for more than a minute, above 70%.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  # Errors and warnings in pods' logs, in Loki. Loki sets each line's detected_level, from its OTLP severity or, when it
+  # has none, from its content, e.g. level=error or "level":"error". Each rule counts a container's lines over a
+  # window and fires when there are more than a count for a pending period, so a single error, or a short burst,
+  # doesn't fire. thresholds names the alerting.rules.logs values, window, count and for, the template replaces
+  # __WINDOW__, __COUNT__ and __FOR__ with, and sets the rule's for from. Loki's k8s_* labels are relabelled as the
+  # other rules' labels. logsQuery becomes the logs_query annotation, the LogQL query for the lines the alert counted.
+  - name: KubePodLogErrors
+    datasource: logs
+    thresholds: errors
+    severity: warning
+    expr: >-
+      sum by (cluster, namespace, pod, container) (
+        label_replace(label_replace(label_replace(label_replace(
+          sum by (k8s_cluster_name, k8s_namespace_name, k8s_pod_name, k8s_container_name) (
+            count_over_time({k8s_namespace_name=~".+"} | detected_level=~"error|critical|fatal" [__WINDOW__])
+          ),
+          "cluster", "$1", "k8s_cluster_name", "(.*)"),
+          "namespace", "$1", "k8s_namespace_name", "(.*)"),
+          "pod", "$1", "k8s_pod_name", "(.*)"),
+          "container", "$1", "k8s_container_name", "(.*)")
+      ) > __COUNT__
+    summary: Container is logging errors.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} logged {{ $values.A.Value }} error lines in the last __WINDOW__, more than __COUNT__,
+      for __FOR__. Its logs_query annotation shows them in Grafana's Explore, on the Loki data source, or see the
+      Kubernetes Logs dashboard.
+    logsQuery: >-
+      {k8s_cluster_name="{{ $labels.cluster }}", k8s_namespace_name="{{ $labels.namespace }}",
+      k8s_pod_name="{{ $labels.pod }}", k8s_container_name="{{ $labels.container }}"} | detected_level=~"error|critical|fatal"
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  - name: KubePodLogWarnings
+    datasource: logs
+    thresholds: warnings
+    severity: warning
+    expr: >-
+      sum by (cluster, namespace, pod, container) (
+        label_replace(label_replace(label_replace(label_replace(
+          sum by (k8s_cluster_name, k8s_namespace_name, k8s_pod_name, k8s_container_name) (
+            count_over_time({k8s_namespace_name=~".+"} | detected_level=~"warn|warning" [__WINDOW__])
+          ),
+          "cluster", "$1", "k8s_cluster_name", "(.*)"),
+          "namespace", "$1", "k8s_namespace_name", "(.*)"),
+          "pod", "$1", "k8s_pod_name", "(.*)"),
+          "container", "$1", "k8s_container_name", "(.*)")
+      ) > __COUNT__
+    summary: Container is logging many warnings.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} logged {{ $values.A.Value }} warning lines in the last __WINDOW__, more than __COUNT__,
+      for __FOR__. Its logs_query annotation shows them in Grafana's Explore, on the Loki data source, or see the
+      Kubernetes Logs dashboard.
+    logsQuery: >-
+      {k8s_cluster_name="{{ $labels.cluster }}", k8s_namespace_name="{{ $labels.namespace }}",
+      k8s_pod_name="{{ $labels.pod }}", k8s_container_name="{{ $labels.container }}"} | detected_level=~"warn|warning"
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   # A cluster whose metrics stop arriving: its otel collectors, its kube-state-metrics or the path to the data source is
   # broken. It had kube-state-metrics' node metrics in the last 3 hours, but has none now. After 3 hours without them

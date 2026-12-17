@@ -55,9 +55,9 @@ cluster to its repository, see templates/_github.tpl.
 {{- include "obs.set" (dict "values" $values "path" (list "envValueFrom" "GITHUB_ALERTS_TOKEN") "value" (dict "secretKeyRef" (dict "name" $github.tokenSecret.name "key" ($github.tokenSecret.key | default "token")))) }}
 {{- end }}
 {{- end }}
-{{- /* alerting.rules: Grafana-managed alert rules on Kubernetes state, see templates/_rules.tpl. They query
-alerting.rules.datasource, or the default data source, which must be a provisioned Prometheus type one, e.g.
-VictoriaMetrics or Mimir. When no data sources are provisioned here, e.g. they come from the sidecar, it isn't checked. */}}
+{{- /* alerting.rules: Grafana-managed alert rules on Kubernetes state, see templates/_rules.tpl. The metrics rules
+query alerting.rules.datasource, or the default data source, which must be a provisioned Prometheus type one, e.g.
+VictoriaMetrics or Mimir, and the logs rules alerting.rules.logsDatasource, a Loki one. When no data sources are provisioned here, e.g. they come from the sidecar, it isn't checked. */}}
 {{- $rules := .Values.alerting.rules | default dict }}
 {{- if $rules.enabled }}
 {{- if hasKey ($values.alerting | default dict) "rules.yaml" }}
@@ -79,7 +79,23 @@ VictoriaMetrics or Mimir. When no data sources are provisioned here, e.g. they c
 {{- fail (printf "alerting.rules.datasource is %s, a %s data source, the rules need a prometheus one, e.g. victoriametrics or mimir" $uid $type) }}
 {{- end }}
 {{- end }}
-{{- $file := include "grafana.alertRules" (dict "root" . "datasource" $uid) | fromYaml }}
+{{- /* The rules with datasource: logs query alerting.rules.logsDatasource, a Loki one, "" leaves them out */}}
+{{- $logsUid := ternary $rules.logsDatasource "loki" (hasKey $rules "logsDatasource") | default "" }}
+{{- if and $datasources $logsUid }}
+{{- $logsType := "" }}
+{{- range $datasources }}
+{{- if eq (.uid | default "") $logsUid }}
+{{- $logsType = .type | default "" }}
+{{- end }}
+{{- end }}
+{{- if not $logsType }}
+{{- fail (printf "alerting.rules.logsDatasource is %s, which is not a provisioned data source, set it to \"\" to leave out the logs rules" $logsUid) }}
+{{- end }}
+{{- if ne $logsType "loki" }}
+{{- fail (printf "alerting.rules.logsDatasource is %s, a %s data source, the logs rules need a loki one" $logsUid $logsType) }}
+{{- end }}
+{{- end }}
+{{- $file := include "grafana.alertRules" (dict "root" . "datasource" $uid "logsDatasource" $logsUid) | fromYaml }}
 {{- if hasKey $file "Error" }}
 {{- fail (printf "alerting.rules: rendering rules.yaml failed: %s" $file.Error) }}
 {{- end }}
