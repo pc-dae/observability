@@ -1,7 +1,7 @@
 apiVersion: v2
 name: grafana
 description: Grafana with VictoriaMetrics, Mimir and Loki datasources and Kubernetes dashboards for Kind and AWS EKS clusters, the upstream chart is deployed by a Flux HelmRelease
-version: 0.6.0
+version: 0.7.0
 appVersion: "13.2.3"
 dependencies:
   - name: obs-lib

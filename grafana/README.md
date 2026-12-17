@@ -228,13 +228,14 @@ Rendering fails in these cases:
 
 ## Alert rules
 
-`alerting.rules` provisions Grafana-managed alert rules on Kubernetes state, so `alerting.github`, or any other notification policy, has alerts to send. It's off by default, so a cluster that doesn't set it sees no change:
+`alerting.rules` provisions Grafana-managed alert rules on Kubernetes state, resource usage and pods' logs, so `alerting.github`, or any other notification policy, has alerts to send. It's off by default, so a cluster that doesn't set it sees no change:
 
 ```yaml
 alerting:
   rules:
     enabled: true
-    datasource: ""        # uid of the data source the rules query, defaults to datasources.default
+    datasource: ""        # uid of the data source the metrics rules query, defaults to datasources.default
+    logsDatasource: loki  # uid of the Loki data source the logs rules query, "" leaves them out
     folder: Kubernetes    # the Grafana folder the rule group is in
     group: kubernetes
     interval: 1m          # how often the rules are evaluated
@@ -244,9 +245,9 @@ alerting:
     disabled: []          # rule names to leave out, e.g. [KubeJobFailed]
 ```
 
-**They work with VictoriaMetrics, Mimir or both.** The rules are Grafana's, not vmalert's or Mimir's ruler, which are off, so they don't need either backend to evaluate rules. They query one Prometheus type data source, the default, `datasources.default`, unless `datasource` names another. The otel gateway writes the same metric names and labels to both backends, see [Datasources](#datasources), so the same PromQL works on either. Rendering fails if that data source isn't provisioned, e.g. `datasources.mimir.enabled` is false, or isn't a Prometheus one, e.g. `loki`. If the data source gets no metrics, e.g. the default is Mimir but the gateway only writes to VictoriaMetrics, `KubernetesMetricsAbsent` fires.
+**They work with VictoriaMetrics, Mimir or both.** The rules are Grafana's, not vmalert's, Mimir's or Loki's ruler, which are off, so they don't need any backend to evaluate rules. The metrics rules query one Prometheus type data source, the default, `datasources.default`, unless `datasource` names another. The otel gateway writes the same metric names and labels to both backends, see [Datasources](#datasources), so the same PromQL works on either. Rendering fails if that data source isn't provisioned, e.g. `datasources.mimir.enabled` is false, or isn't a Prometheus one, e.g. `loki`. If the data source gets no metrics, e.g. the default is Mimir but the gateway only writes to VictoriaMetrics, `KubernetesMetricsAbsent` fires. The logs rules, `KubePodLogErrors` and `KubePodLogWarnings`, query the Loki data source, `logsDatasource`, which must be a provisioned Loki one. Set it to `""` on a cluster without Loki, otherwise their queries fail and raise `DatasourceError` alerts.
 
-**The rules** are in [`files/kubernetes-alert-rules.yaml`](grafana/files/kubernetes-alert-rules.yaml), based on the [kubernetes-mixin](https://github.com/kubernetes-monitoring/kubernetes-mixin)'s, on kube-state-metrics' series from otel-cluster and the kubelet's from otel-node:
+**The rules** are in [`files/kubernetes-alert-rules.yaml`](grafana/files/kubernetes-alert-rules.yaml), based on the [kubernetes-mixin](https://github.com/kubernetes-monitoring/kubernetes-mixin)'s, on kube-state-metrics' series from otel-cluster, the kubelet's, cadvisor's and node-exporter's from otel-node, and the pods' logs in Loki:
 
 | Rule | Fires when | For | Severity |
 | --- | --- | --- | --- |
@@ -262,16 +263,30 @@ alerting:
 | KubePersistentVolumeFillingUp | a volume, not ReadOnlyMany, has less than 3% free | 1m | critical |
 | KubePersistentVolumeClaimPending | a PersistentVolumeClaim is Pending | 15m | warning |
 | KubePersistentVolumeErrors | a PersistentVolume is Failed or Pending | 5m | critical |
+| KubeContainerCPUHigh | a container uses more than 75% of its CPU limit | 1m | warning |
+| KubeContainerCPUCritical | a container uses more than 90% of its CPU limit | 1m | critical |
+| KubeContainerMemoryHigh | a container's working set is more than 70% of its memory limit | 1m | warning |
+| KubeContainerMemoryCritical | a container's working set is more than 80% of its memory limit | 1m | critical |
+| KubeNodeCPUHigh | a node's CPUs are more than 75% busy, not idle | 1m | warning |
+| KubeNodeCPUCritical | a node's CPUs are more than 90% busy | 1m | critical |
+| KubeNodeMemoryHigh | a node uses more than 70% of its memory, MemTotal less MemAvailable | 1m | warning |
+| KubeNodeMemoryCritical | a node uses more than 80% of its memory | 1m | critical |
+| KubePodLogErrors | a pod logged more than 10 error, critical or fatal lines in 5 minutes | 5m | warning |
+| KubePodLogWarnings | a pod logged more than 100 warning lines in 5 minutes | 15m | warning |
 | KubernetesMetricsMissing | a cluster that sent kube-state-metrics' series in the last 3 hours has sent none for 5 minutes | 5m | critical |
 | KubernetesMetricsAbsent | the data source has no kube-state-metrics series from any cluster | 10m | critical |
 
 Each rule is Prometheus style, the way Grafana converts Prometheus rules: its query returns a series for each thing that's wrong, and the rule fires an alert for each, with the series' labels, once it has done so for the rule's pending period. Every query keeps the `cluster` label, so the notification policy routes the alert to the cluster's repository, except `KubernetesMetricsAbsent`'s, which goes to `alerting.github.default`'s. The rules name no contact point, so they rely on the notification policy: with the GitHub App, the contact points may not exist yet when the rules load. Each has `summary`, `description` and `runbook_url` annotations, the runbook being the kubernetes-mixin's, `https://runbooks.prometheus-operator.dev/runbooks/kubernetes/<name in lower case>`, which mac-k8s's `alert_issues.py` links, or this section for the rules the mixin doesn't have.
 
+**Resource usage.** The container rules compare cadvisor's CPU usage, its rate over 2 minutes, the shortest with two of its samples scraped every 60s, and working set memory with kube-state-metrics' `kube_pod_container_resource_limits`, per container, as the kubelet enforces limits per container: CPU above the limit is throttled, memory above it is OOM killed. Containers without a limit aren't checked, the node rules catch them using too much. The node rules use node-exporter's `node_cpu_seconds_total` and `node_memory_*`, which otel-node scrapes when `platform.<platform>.nodeExporter.enabled` is true. The warning and critical rules overlap, so something above the critical threshold fires both, as the kubernetes-mixin's do. Grafana has no inhibition, so both raise an issue.
+
+**Logs.** Loki sets each line's `detected_level`, from its OTLP severity or, when it has none, from its text, e.g. `level=error` or `"level":"error"`. The logs rules count each pod's error or warning lines over 5 minutes, from Loki's `k8s_cluster_name`, `k8s_namespace_name` and `k8s_pod_name` labels, which they relabel as `cluster`, `namespace` and `pod`, so they route as the other rules do. A rule with `datasource: logs` in the rules file is a LogQL metric query on `logsDatasource`. The thresholds are a starting point: a pod that logs errors as part of normal operation will fire `KubePodLogErrors`, disable a rule with `disabled` if it's too noisy for a cluster.
+
 **No data and errors.** A rule's query returns nothing when all is well, so `noDataState` is `OK`: `Alerting` would make every rule fire whenever nothing is wrong. Missing metrics are caught by `KubernetesMetricsMissing`, for one cluster, e.g. its collectors or kube-state-metrics are down, and `KubernetesMetricsAbsent`, for all of them, e.g. the data source isn't the one the gateway writes to. `KubernetesMetricsMissing` resolves 3 hours after the cluster stops, e.g. one that was removed. `execErrState` is `Error`, so a query that fails, e.g. the data source is down, raises a `DatasourceError` alert. It has no `cluster` label, so it goes to `alerting.github.default`'s repository.
 
-**Adding a rule.** Add it to `files/kubernetes-alert-rules.yaml`, with `name`, `severity`, `for`, `expr`, `summary` and `description`, and `runbook` unless the mixin has one with its name. Its uid is `k8s-<name in lower case>`, at most 40 characters. Add series it should fire for, and some it shouldn't, to the end to end test in [`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh), and raise the chart's version. The rules are rendered into the upstream chart's `grafana.alerting."rules.yaml"`, so rendering fails if that's already set. The upstream chart runs `tpl` on it, so `{{` is escaped as `{{"{{"}}`. Grafana reads a rule's annotations and queries without expanding `$VAR` environment variables, so `$labels` and `$A` aren't escaped.
+**Adding a rule.** Add it to `files/kubernetes-alert-rules.yaml`, with `name`, `severity`, `for`, `expr`, `summary` and `description`, and `runbook` unless the mixin has one with its name, and `datasource: logs` for a LogQL rule. Its uid is `k8s-<name in lower case>`, at most 40 characters. Add series it should fire for, and some it shouldn't, to the end to end test in [`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh), and raise the chart's version. The rules are rendered into the upstream chart's `grafana.alerting."rules.yaml"`, so rendering fails if that's already set. The upstream chart runs `tpl` on it, so `{{` is escaped as `{{"{{"}}`. Grafana reads a rule's annotations and queries without expanding `$VAR` environment variables, so `$labels` and `$A` aren't escaped.
 
-[`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh) checks them: the rendered `rules.yaml`'s structure and uids, that the rules query the default data source, VictoriaMetrics or Mimir, or `datasource`, that every query keeps `cluster`, and that invalid values fail. `promtool` parses every query and annotation as a Prometheus rule. Then it renders the upstream chart and runs Grafana, the chart's `appVersion`, with its `rules.yaml` and VictoriaMetrics with sample kube-state-metrics and kubelet series for two clusters. It checks through Grafana's API that every rule loads and evaluates without error, fires for the series it should, with the `cluster` label and its description rendered, and for no others.
+[`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh) checks them: the rendered `rules.yaml`'s structure and uids, that the metrics rules query the default data source, VictoriaMetrics or Mimir, or `datasource`, and the logs rules `logsDatasource`, that every query keeps `cluster`, and that invalid values fail. `promtool` parses every metrics query and annotation as a Prometheus rule. Then it renders the upstream chart and runs Grafana, the chart's `appVersion`, with its `rules.yaml`, VictoriaMetrics with sample kube-state-metrics, kubelet, cadvisor and node-exporter series for two clusters, and Loki, the loki chart's `appVersion`, with sample pod logs sent with OTLP. It checks through Grafana's API that every rule loads and evaluates without error, fires for the series it should, with the `cluster` label and its description rendered, and for no others.
 
 ## Chart dependencies
 

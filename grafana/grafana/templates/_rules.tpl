@@ -2,8 +2,10 @@
 alerting.rules' Grafana-managed alert rules, as YAML, the contents of Grafana's rules.yaml alerting provisioning file,
 from files/kubernetes-alert-rules.yaml. It fails on invalid alerting.rules values.
 Usage:
-  {{- $rules := include "grafana.alertRules" (dict "root" $ "datasource" "victoriametrics") | fromYaml }}
-datasource is the uid of the Prometheus type data source the rules query, checked by templates/release.yaml.
+  {{- $rules := include "grafana.alertRules" (dict "root" $ "datasource" "victoriametrics" "logsDatasource" "loki") | fromYaml }}
+datasource is the uid of the Prometheus type data source the metrics rules query, and logsDatasource the uid of the
+Loki data source the rules with datasource: logs query, both checked by templates/release.yaml. When logsDatasource
+is "" the logs rules are left out.
 Each rule is Prometheus style, like Grafana's own conversion of Prometheus rules: query A returns a series for each
 thing that is wrong, B is 1 for each of A's series, whatever its value, and the threshold C fires for each. So when A
 returns nothing, all is well, which is why noDataState defaults to OK, and the KubernetesMetricsMissing and
@@ -36,7 +38,11 @@ query models, it reads them raw, so "$", e.g. in $labels or the math expression'
 {{- $base := trimSuffix "/" ($cfg.runbookBaseUrl | default "") }}
 {{- $rules := list }}
 {{- range $defined.rules }}
-{{- if not (has .name ($cfg.disabled | default list)) }}
+{{- if not (has (.datasource | default "metrics") (list "metrics" "logs")) }}
+{{- fail (printf "rule %s has datasource %s, it must be metrics or logs" .name .datasource) }}
+{{- end }}
+{{- $logs := eq (.datasource | default "metrics") "logs" }}
+{{- if and (not (has .name ($cfg.disabled | default list))) (or (not $logs) $.logsDatasource) }}
 {{- $def := . }}
 {{- $rule := dict }}
 {{- range $key := list "expr" "summary" "description" }}
@@ -50,6 +56,11 @@ query models, it reads them raw, so "$", e.g. in $labels or the math expression'
 {{- $query := dict "refId" "A" "relativeTimeRange" (dict "from" 600 "to" 0) "datasourceUid" $.datasource
       "model" (dict "refId" "A" "expr" $rule.expr "instant" true "range" false "editorMode" "code"
         "intervalMs" 1000 "maxDataPoints" 43200 "datasource" (dict "type" "prometheus" "uid" $.datasource)) }}
+{{- if $logs }}
+{{- $query = dict "refId" "A" "relativeTimeRange" (dict "from" 600 "to" 0) "datasourceUid" $.logsDatasource
+      "model" (dict "refId" "A" "expr" $rule.expr "queryType" "instant" "editorMode" "code"
+        "intervalMs" 1000 "maxDataPoints" 43200 "datasource" (dict "type" "loki" "uid" $.logsDatasource)) }}
+{{- end }}
 {{- $math := dict "refId" "B" "datasourceUid" "__expr__"
       "model" (dict "refId" "B" "type" "math" "expression" "is_number($A) || is_nan($A) || is_inf($A)"
         "datasource" (dict "type" "__expr__" "uid" "__expr__")) }}

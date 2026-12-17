@@ -225,13 +225,14 @@ alerting:
     groupInterval: 5m # how soon a change in a group, a new or resolved alert, is sent
     repeatInterval: 4h # how often a firing alert is sent again, a "still firing" comment on its issue
     maxAlerts: 10 # alerts per notification, keeps the repository_dispatch event small
-  # Grafana-managed alert rules on Kubernetes state, from files/kubernetes-alert-rules.yaml, rendered into the upstream
-  # chart's alerting rules.yaml. They query one Prometheus type data source, the default one, datasources.default,
+  # Grafana-managed alert rules on Kubernetes state, resource usage and pods' logs, from files/kubernetes-alert-rules.yaml,
+  # rendered into the upstream chart's alerting rules.yaml. The metrics rules query one Prometheus type data source, the default one, datasources.default,
   # unless datasource is set, so they work with VictoriaMetrics, Mimir or both, whichever Grafana uses. They name no
   # contact point: the notification policy, e.g. alerting.github's, routes them on their cluster label. See README.md.
   rules:
     enabled: false
-    datasource: "" # uid of the data source the rules query, defaults to datasources.default, e.g. mimir
+    datasource: "" # uid of the data source the metrics rules query, defaults to datasources.default, e.g. mimir
+    logsDatasource: loki # uid of the Loki data source the logs rules query, "" leaves them out, e.g. without Loki
     folder: Kubernetes # the Grafana folder the rule group is in, created if it doesn't exist
     group: kubernetes
     interval: 1m # how often the rules are evaluated
