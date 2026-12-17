@@ -1,0 +1,74 @@
+{{- /* alerting.github.app: Grafana's GitHub contact points use a GitHub App installation token, which lasts an hour.
+External Secrets Operator's GithubAccessToken generator mints one from the App's private key, limited to Contents write
+on the configuration repositories. The ExternalSecret renders the contact point and policy provisioning files with it,
+every refreshInterval, into a Secret labelled for the upstream chart's alerts sidecar, which writes them to Grafana's
+alerting provisioning directory and calls Grafana's provisioning reload. See templates/_github.tpl and README.md. */}}
+{{- $github := .Values.alerting.github }}
+{{- if and $github.enabled $github.app.enabled }}
+{{- $app := include "grafana.githubApp" . | fromYaml }}
+{{- $files := include "grafana.githubAlerting" (dict "root" . "credentials" "{{ .token }}") | fromYaml }}
+{{- $name := printf "%s-github-alerts" .Release.Name | trunc 63 | trimSuffix "-" }}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  {{- with trimSuffix "/" $github.apiUrl }}
+  {{- if ne . "https://api.github.com" }}
+  url: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  appID: {{ $app.appId | quote }}
+  installID: {{ $app.installationId | quote }}
+  # repository_dispatch needs Contents write, the token can do nothing else
+  permissions:
+    contents: write
+  # The configuration repositories, all owned by {{ $app.owner }}, the installation's owner
+  repositories:
+    {{- toYaml $app.repositories | nindent 4 }}
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ $github.app.privateKeySecret.name | quote }}
+        key: {{ $github.app.privateKeySecret.key | quote }}
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: {{ $app.secretName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # A new token each refresh, well before the hour it lasts runs out
+  refreshInterval: {{ $github.app.refreshInterval | quote }}
+  target:
+    name: {{ $app.secretName }}
+    creationPolicy: Owner
+    deletionPolicy: Delete
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          {{ $app.label }}: {{ $app.labelValue | quote }}
+      # Grafana's alerting provisioning files, the sidecar writes each key to /etc/grafana/provisioning/alerting.
+      # ESO renders them as Go templates: the credentials are the generator's token, .token, and the payload
+      # template's own opening braces are escaped, see templates/_github.tpl
+      data:
+        github-contactpoints.yaml: |
+          {{- toYaml $files.contactPoints | nindent 10 }}
+        github-policies.yaml: |
+          {{- toYaml $files.policies | nindent 10 }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ $name }}
+{{- end }}

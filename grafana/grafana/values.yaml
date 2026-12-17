@@ -180,15 +180,32 @@ grafana:
 # Grafana alerting: sends each alert to the configuration repository of the cluster it is about, as a GitHub
 # repository_dispatch event. That repository's alerts workflow raises an issue for the Claude agent, see README.md.
 # templates/release.yaml renders one webhook contact point per repository, and a notification policy routing each
-# cluster label value to its repository, into the upstream chart's alerting provisioning files, contactpoints.yaml and
-# policies.yaml. The policy tree replaces the organisation's. The payload is files/github-dispatch-payload.tmpl.
+# cluster label value to its repository, Grafana's alerting provisioning files: the upstream chart's contactpoints.yaml
+# and policies.yaml with tokenSecret, or github-contactpoints.yaml and github-policies.yaml in app.secretName with the
+# GitHub App. The policy tree replaces the organisation's. The payload is files/github-dispatch-payload.tmpl.
 alerting:
   github:
     enabled: false
     apiUrl: https://api.github.com # GitHub Enterprise: https://<host>/api/v3
-    # Secret in the release namespace holding a fine-grained token with Contents read and write on the configuration
-    # repositories only, which repository_dispatch needs, e.g. created by an ExternalSecret from Vault. It is passed to
-    # Grafana as the GITHUB_ALERTS_TOKEN environment variable, never put in values.
+    # The GitHub App the contact points authenticate as, a dedicated one, e.g. pc-dae-claude-mon, with only Contents
+    # read and write, which repository_dispatch needs, installed only on the configuration repositories. External
+    # Secrets Operator's GithubAccessToken generator mints an installation token, which lasts an hour, from its private
+    # key, limited to Contents write on the repositories below. The ExternalSecret renders Grafana's contact point and
+    # policy provisioning files with it into secretName, labelled for the upstream chart's alerts sidecar, which turns
+    # on. The sidecar reloads Grafana's alerting provisioning when the token changes, so there's no restart. Needs
+    # External Secrets Operator v0.10 or later.
+    app:
+      enabled: false
+      appId: "" # the App's numeric App ID
+      installationId: "" # the numeric installation ID of the App on the repositories' owner, the generator needs it
+      privateKeySecret: # Secret in the release namespace holding the App's private key, e.g. created from Vault
+        name: github-alerts-app
+        key: private-key
+      refreshInterval: 30m # how often a new token is minted, it must be well under an hour
+      secretName: grafana-github-alerting # the Secret the ExternalSecret writes the provisioning files to
+    # Without the App: a Secret in the release namespace holding a fine-grained token with Contents read and write on
+    # the configuration repositories only. It is passed to Grafana as the GITHUB_ALERTS_TOKEN environment variable,
+    # never put in values. Grafana reads it when it starts, so a new token needs a restart. Not used with the App.
     tokenSecret:
       name: github-alerts
       key: token

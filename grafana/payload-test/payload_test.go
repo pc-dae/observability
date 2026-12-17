@@ -1,8 +1,11 @@
 // Renders each contact point's custom payload with Grafana's own alerting library, the code Grafana's webhook notifier
-// runs, and checks it is the repository_dispatch request GitHub expects. It reads the contactpoints.yaml provisioning
-// file the grafana chart renders, from the upstream chart's ConfigMap, named by $CONTACT_POINTS, see
-// bin/ci-grafana.sh, and expands environment variables in it the way Grafana's provisioning does, so the test sees
-// what Grafana's notifier sees. Writes the first contact point's rendered requests to $PAYLOAD_OUT/<case>.json when
+// runs, and checks it is the repository_dispatch request GitHub expects. It reads the contact point provisioning file
+// the grafana chart renders, named by $CONTACT_POINTS, see bin/ci-grafana-alerting.sh: with a static token, the
+// upstream chart's ConfigMap's contactpoints.yaml, whose token is the GITHUB_ALERTS_TOKEN environment variable, or,
+// with $CONTACT_POINTS_ENGINE=eso, the GitHub App's ExternalSecret's github-contactpoints.yaml template, which it first
+// renders as External Secrets Operator's v2 template engine does, a Go text/template, with a token from the generator.
+// Then it expands environment variables in it the way Grafana's provisioning does, so the test sees what Grafana's
+// notifier sees. Writes the first contact point's rendered requests to $PAYLOAD_OUT/<case>.json when
 // set. They should match pc-dae-gitops/mac-k8s's .github/actions/alert-issues/testdata/grafana-*.json fixtures, which
 // alert_issues.py's tests parse.
 package payloadtest
@@ -15,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/go-kit/log"
@@ -88,14 +92,21 @@ func TestContactPointPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	switch engine := os.Getenv("CONTACT_POINTS_ENGINE"); engine {
+	case "":
+		t.Setenv("GITHUB_ALERTS_TOKEN", testToken)
+	case "eso":
+		raw = renderExternalSecretTemplate(t, string(raw), map[string]string{"token": testToken})
+	default:
+		t.Fatalf("CONTACT_POINTS_ENGINE %q, want eso or nothing", engine)
+	}
 	var p provisioning
 	if err := yaml.Unmarshal(raw, &p); err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v\n%s", err, raw)
 	}
 	if len(p.ContactPoints) == 0 {
 		t.Fatalf("no contact points in %s", file)
 	}
-	t.Setenv("GITHUB_ALERTS_TOKEN", testToken)
 	for i, cp := range p.ContactPoints {
 		t.Run(cp.Name, func(t *testing.T) {
 			if len(cp.Receivers) != 1 {
@@ -112,7 +123,7 @@ func TestContactPointPayload(t *testing.T) {
 				t.Errorf("%s %s isn't a repository_dispatch request", r.Settings.Method, r.Settings.URL)
 			}
 			if r.Settings.Scheme != "Bearer" || interpolate(r.Settings.Credentials) != testToken {
-				t.Errorf("the credentials should be the GITHUB_ALERTS_TOKEN environment variable, got %s %q",
+				t.Errorf("the credentials should be the token, from GITHUB_ALERTS_TOKEN or the ExternalSecret, got %s %q",
 					r.Settings.Scheme, r.Settings.Credentials)
 			}
 			if r.Settings.MaxAlerts < 1 {
@@ -126,6 +137,22 @@ func TestContactPointPayload(t *testing.T) {
 				interpolate(r.Settings.Payload.Template), out)
 		})
 	}
+}
+
+// renderExternalSecretTemplate renders an ExternalSecret's template.data value the way External Secrets Operator's v2
+// engine does, pkg/template/v2: a Go text/template, failing on a missing key, with the secret data's keys as strings.
+// ESO adds sprig's and its own functions, which the chart's templates don't use.
+func renderExternalSecretTemplate(t *testing.T, text string, data map[string]string) []byte {
+	t.Helper()
+	tmpl, err := template.New("github-contactpoints.yaml").Option("missingkey=error").Parse(text)
+	if err != nil {
+		t.Fatalf("the ExternalSecret's template doesn't parse: %v", err)
+	}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, data); err != nil {
+		t.Fatalf("the ExternalSecret's template doesn't render: %v", err)
+	}
+	return []byte(out.String())
 }
 
 func renderCases(t *testing.T, receiver, target, method string, headers map[string]string, template, out string) {
