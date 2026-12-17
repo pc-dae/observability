@@ -112,6 +112,27 @@ backends:
 
 The Mimir entry's target is `victoriametrics` because otel-cluster sends these metrics to the gateway with the others, which writes them to VictoriaMetrics, Mimir or both.
 
+### Apps' metrics
+
+otel-cluster can also scrape apps' pods that opt in with the usual annotations, for VictoriaMetrics and Mimir, when `targets.victoriametrics` is enabled. It is off by default. Turn it on for the namespaces the apps run in:
+
+```yaml
+podAnnotationScrape:
+  enabled: true
+  namespaces: [voters] # Required when enabled
+  interval: 30s
+```
+
+The `kubernetes-pods` job scrapes the running pods in those namespaces annotated `prometheus.io/scrape: "true"`:
+
+| Annotation | Default | Effect |
+| --- | --- | --- |
+| `prometheus.io/port` | each container port | The port scraped. Set it, otherwise each of the pod's container ports is scraped |
+| `prometheus.io/path` | `/metrics` | The path scraped, e.g. `/actuator/prometheus` for Spring Boot |
+| `prometheus.io/scheme` | `http` | `http` or `https` |
+
+The series have `job="kubernetes-pods"` and `namespace`, `pod` and `app`, the pod's `app` label. The collector's ClusterRole already lists and watches pods in every namespace. `bin/ci-otel-collectors.sh` runs the job's relabelling on targets like the ones Kubernetes discovery gives annotated pods, and checks which are scraped, at which path, and with which labels.
+
 ### VictoriaMetrics and Loki on another cluster
 
 VictoriaMetrics and Loki can run on a different cluster from the one being monitored. On the monitored cluster:

@@ -25,7 +25,13 @@
 {{- $_ := set $backends $job $backend }}
 {{- end }}
 {{- end }}
-{{- $vmScrapes := and $vm (or $platform.coreDNS.enabled (gt (len $backends) 0)) }}
+{{- /* Pods that opt in with the prometheus.io/scrape annotation, in the namespaces listed */}}
+{{- $podScrape := default dict .Values.podAnnotationScrape }}
+{{- $podScrapeEnabled := and $vm $podScrape.enabled }}
+{{- if and $podScrapeEnabled (empty $podScrape.namespaces) }}
+{{- fail "podAnnotationScrape.namespaces must list the namespaces to scrape when podAnnotationScrape.enabled is true" }}
+{{- end }}
+{{- $vmScrapes := and $vm (or $platform.coreDNS.enabled (gt (len $backends) 0) $podScrapeEnabled) }}
 
 extensions:
   health_check:
@@ -377,6 +383,49 @@ receivers:
             - action: replace
               source_labels: [__meta_kubernetes_pod_name]
               target_label: pod
+        {{- end }}
+        {{- if $podScrapeEnabled }}
+        # Pods annotated prometheus.io/scrape: "true", on prometheus.io/port at prometheus.io/path, default /metrics,
+        # with prometheus.io/scheme, default http. Discovery gives a target for each container port, after relabelling
+        # they have the same labels and address, and the scrape manager keeps one of them.
+        - job_name: kubernetes-pods
+          scrape_interval: {{ default "30s" $podScrape.interval }}
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names:
+                  {{- range $podScrape.namespaces }}
+                  - {{ . | quote }}
+                  {{- end }}
+          relabel_configs:
+            - action: keep
+              source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+              regex: "true"
+            - action: drop
+              source_labels: [__meta_kubernetes_pod_phase]
+              regex: Pending|Succeeded|Failed
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+              regex: (.+)
+              target_label: __metrics_path__
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scheme]
+              regex: (https?)
+              target_label: __scheme__
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+              regex: (.+);(\d+)
+              replacement: $$1:$$2
+              target_label: __address__
+            - action: replace
+              source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - action: replace
+              source_labels: [__meta_kubernetes_pod_label_app]
+              target_label: app
         {{- end }}
   {{- end }}
 
