@@ -1,0 +1,180 @@
+# Grafana-managed alert rules on Kubernetes state, provisioned when alerting.rules.enabled is true, see
+# templates/_rules.tpl and README.md#alert-rules. Based on the kubernetes-mixin rules, for the metrics the otel
+# collectors write to VictoriaMetrics and Mimir: kube-state-metrics, from otel-cluster, and the kubelet's /metrics, from
+# otel-node. The gateway labels every series with its cluster.
+#
+# Each rule is Prometheus style: expr returns a series for each thing that is wrong, and nothing when all is well, so the
+# rule fires for each series it returns, once it has done so for the rule's for. Every expr must keep the cluster label,
+# e.g. max by (cluster, namespace, pod) (...), so the notification policy sends the alert to the cluster's repository.
+# Its other labels become the alert's labels, and summary and description can use them, e.g. {{ $labels.pod }}, and the
+# value, {{ $values.A }}. This file is plain text, the template escapes it for the upstream chart's tpl.
+#
+#   name: the rule's title and alertname, and its uid, k8s-<name in lower case>, which must be at most 40 characters
+#   severity: critical or warning, the alert's severity label
+#   for: how long expr must return a series before the alert fires
+#   runbook: the runbook_url, defaults to <alerting.rules.runbookBaseUrl>/<name in lower case>, the kubernetes-mixin's
+rules:
+  - name: KubePodCrashLooping
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, namespace, pod, container) (
+        max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m])
+      ) >= 1
+    summary: Pod is crash looping.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} has been in CrashLoopBackOff for 15 minutes.
+
+  - name: KubePodNotReady
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown|Failed"})
+      * on (cluster, namespace, pod) group_left (owner_kind)
+      topk by (cluster, namespace, pod) (1, max by (cluster, namespace, pod, owner_kind) (kube_pod_owner{owner_kind!="Job"}))
+      > 0
+    summary: Pod has been in a non-ready state for more than 15 minutes.
+    description: >-
+      Pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster {{ $labels.cluster }} has been Pending, Unknown or
+      Failed for 15 minutes.
+
+  - name: KubeContainerImagePullFailing
+    severity: warning
+    for: 10m
+    expr: >-
+      max by (cluster, namespace, pod, container, reason) (
+        kube_pod_container_status_waiting_reason{reason=~"ErrImagePull|ImagePullBackOff"}
+      ) >= 1
+    summary: Container image can't be pulled.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} has been waiting in {{ $labels.reason }} for 10 minutes.
+    runbook: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubecontainerwaiting
+
+  - name: KubeContainerOOMKilled
+    severity: warning
+    for: 0s
+    expr: >-
+      max by (cluster, namespace, pod, container) (
+        (increase(kube_pod_container_status_restarts_total[10m]) >= 1)
+        and ignoring (reason)
+        (max_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[10m]) == 1)
+      )
+    summary: Container was OOM killed.
+    description: >-
+      Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
+      {{ $labels.cluster }} restarted in the last 10 minutes after it ran out of memory, OOMKilled.
+    runbook: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping
+
+  - name: KubeDeploymentReplicasMismatch
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, namespace, deployment) (kube_deployment_spec_replicas)
+      > max by (cluster, namespace, deployment) (kube_deployment_status_replicas_available)
+    summary: Deployment has not matched the expected number of replicas.
+    description: >-
+      Deployment {{ $labels.namespace }}/{{ $labels.deployment }} in cluster {{ $labels.cluster }} has had fewer
+      available replicas than it wants for 15 minutes.
+
+  - name: KubeStatefulSetReplicasMismatch
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, namespace, statefulset) (kube_statefulset_replicas)
+      != max by (cluster, namespace, statefulset) (kube_statefulset_status_replicas_ready)
+    summary: StatefulSet has not matched the expected number of replicas.
+    description: >-
+      StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} in cluster {{ $labels.cluster }} has not had the
+      replicas it wants ready for 15 minutes.
+
+  - name: KubeDaemonSetRolloutStuck
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, namespace, daemonset) (kube_daemonset_status_desired_number_scheduled)
+      > max by (cluster, namespace, daemonset) (kube_daemonset_status_number_ready)
+    summary: DaemonSet rollout is stuck.
+    description: >-
+      DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} in cluster {{ $labels.cluster }} has had fewer ready
+      pods than it should have scheduled for 15 minutes.
+
+  - name: KubeJobFailed
+    severity: warning
+    for: 15m
+    expr: max by (cluster, namespace, job_name) (kube_job_failed) > 0
+    summary: Job failed to complete.
+    description: >-
+      Job {{ $labels.namespace }}/{{ $labels.job_name }} in cluster {{ $labels.cluster }} failed. Removing the failed
+      job clears this alert.
+
+  - name: KubeNodeNotReady
+    severity: warning
+    for: 15m
+    expr: max by (cluster, node) (kube_node_status_condition{condition="Ready",status="true"}) == 0
+    summary: Node is not ready.
+    description: Node {{ $labels.node }} in cluster {{ $labels.cluster }} has been unready for 15 minutes.
+
+  - name: KubePersistentVolumeFillingUp
+    severity: critical
+    for: 1m
+    expr: >-
+      (
+        max by (cluster, namespace, persistentvolumeclaim) (kubelet_volume_stats_available_bytes)
+        / max by (cluster, namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)
+      ) < 0.03
+      unless on (cluster, namespace, persistentvolumeclaim)
+      (max by (cluster, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_access_mode{access_mode="ReadOnlyMany"}) == 1)
+    summary: Persistent volume is filling up.
+    description: >-
+      The volume claimed by {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} in cluster
+      {{ $labels.cluster }} has less than 3% free space.
+
+  - name: KubePersistentVolumeClaimPending
+    severity: warning
+    for: 15m
+    expr: max by (cluster, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_status_phase{phase="Pending"}) == 1
+    summary: PersistentVolumeClaim is pending.
+    description: >-
+      PersistentVolumeClaim {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} in cluster
+      {{ $labels.cluster }} has been Pending, with no volume bound, for 15 minutes.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  - name: KubePersistentVolumeErrors
+    severity: critical
+    for: 5m
+    expr: max by (cluster, persistentvolume, phase) (kube_persistentvolume_status_phase{phase=~"Failed|Pending"}) > 0
+    summary: Persistent volume has issues with provisioning.
+    description: >-
+      Persistent volume {{ $labels.persistentvolume }} in cluster {{ $labels.cluster }} has been
+      {{ $labels.phase }} for 5 minutes.
+
+  # A cluster whose metrics stop arriving: its otel collectors, its kube-state-metrics or the path to the data source is
+  # broken. It had kube-state-metrics' node metrics in the last 3 hours, but has none now. After 3 hours without them
+  # the alert resolves, e.g. for a cluster that was removed.
+  - name: KubernetesMetricsMissing
+    severity: critical
+    for: 5m
+    expr: >-
+      group by (cluster) (max_over_time(kube_node_info[3h]))
+      unless on (cluster) group by (cluster) (kube_node_info)
+    summary: A cluster's Kubernetes metrics have stopped arriving.
+    description: >-
+      Cluster {{ $labels.cluster }} sent kube-state-metrics' metrics in the last 3 hours, but none for at least 5
+      minutes. Check its otel collectors, its kube-state-metrics and the otel gateway's exporter to the metrics data
+      source.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  # No cluster's metrics at all in the data source the rules query, e.g. the default data source is one the otel gateway
+  # doesn't write to. It has no cluster label, so it goes to alerting.github.default's repository.
+  - name: KubernetesMetricsAbsent
+    severity: critical
+    for: 10m
+    expr: absent(kube_node_info)
+    summary: No Kubernetes metrics in the alert rules' data source.
+    description: >-
+      The data source the alert rules query has had no kube-state-metrics metrics from any cluster for 10 minutes, so
+      the other rules can't fire. Check that it is the one the otel gateway writes to, targets.victoriametrics or
+      targets.mimir, and that the gateway is exporting to it.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules

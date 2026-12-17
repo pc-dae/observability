@@ -55,6 +55,36 @@ cluster to its repository, see templates/_github.tpl.
 {{- include "obs.set" (dict "values" $values "path" (list "envValueFrom" "GITHUB_ALERTS_TOKEN") "value" (dict "secretKeyRef" (dict "name" $github.tokenSecret.name "key" ($github.tokenSecret.key | default "token")))) }}
 {{- end }}
 {{- end }}
+{{- /* alerting.rules: Grafana-managed alert rules on Kubernetes state, see templates/_rules.tpl. They query
+alerting.rules.datasource, or the default data source, which must be a provisioned Prometheus type one, e.g.
+VictoriaMetrics or Mimir. When no data sources are provisioned here, e.g. they come from the sidecar, it isn't checked. */}}
+{{- $rules := .Values.alerting.rules | default dict }}
+{{- if $rules.enabled }}
+{{- if hasKey ($values.alerting | default dict) "rules.yaml" }}
+{{- fail "grafana.alerting.rules.yaml is set, alerting.rules provisions it, turn one of them off" }}
+{{- end }}
+{{- $uid := $rules.datasource | default .Values.datasources.default | default "victoriametrics" }}
+{{- $datasources := dig "datasources" "datasources.yaml" "datasources" list $values }}
+{{- if $datasources }}
+{{- $type := "" }}
+{{- range $datasources }}
+{{- if eq (.uid | default "") $uid }}
+{{- $type = .type | default "" }}
+{{- end }}
+{{- end }}
+{{- if not $type }}
+{{- fail (printf "alerting.rules.datasource is %s, which is not a provisioned data source, e.g. datasources.%s.enabled is false" $uid $uid) }}
+{{- end }}
+{{- if ne $type "prometheus" }}
+{{- fail (printf "alerting.rules.datasource is %s, a %s data source, the rules need a prometheus one, e.g. victoriametrics or mimir" $uid $type) }}
+{{- end }}
+{{- end }}
+{{- $file := include "grafana.alertRules" (dict "root" . "datasource" $uid) | fromYaml }}
+{{- if hasKey $file "Error" }}
+{{- fail (printf "alerting.rules: rendering rules.yaml failed: %s" $file.Error) }}
+{{- end }}
+{{- include "obs.set" (dict "values" $values "path" (list "alerting" "rules.yaml") "value" $file) }}
+{{- end }}
 {{- with $corp.mirror }}
 {{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
 {{- end }}
