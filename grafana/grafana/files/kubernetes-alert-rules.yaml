@@ -162,64 +162,65 @@ rules:
   # Resource usage. CPU and memory are compared with each container's limits, as the kubelet enforces them per
   # container: CPU above its limit is throttled, memory above it is OOM killed. Containers without a limit aren't
   # checked, the node rules catch them. The CPU usage is the rate over 2 minutes, the shortest that has two of
-  # cadvisor's samples, scraped every 60s.
+  # cadvisor's samples, scraped every 60s. thresholds names the alerting.rules.resources values, percent and for, the
+  # template replaces __PERCENT__, __RATIO__, percent / 100, and __FOR__ with, and sets the rule's for from.
   - name: KubeContainerCPUHigh
+    thresholds: resources.containerCPU
     severity: warning
-    for: 1m
     expr: >-
       max by (cluster, namespace, pod, container) (
         rate(container_cpu_usage_seconds_total{metrics_path="/metrics/cadvisor",container!="",container!="POD"}[2m])
       )
       / on (cluster, namespace, pod, container)
       (max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu"}) > 0)
-      > 0.75
-    summary: Container is using more than 75% of its CPU limit.
+      > __RATIO__
+    summary: Container is using more than __PERCENT__% of its CPU limit.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its CPU limit for more than a minute,
-      above 75%, and may be throttled.
+      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its CPU limit for more than
+      __FOR__, above __PERCENT__%, and may be throttled.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   - name: KubeContainerMemoryHigh
+    thresholds: resources.containerMemory
     severity: warning
-    for: 1m
     expr: >-
       max by (cluster, namespace, pod, container) (
         container_memory_working_set_bytes{metrics_path="/metrics/cadvisor",container!="",container!="POD"}
       )
       / on (cluster, namespace, pod, container)
       (max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"}) > 0)
-      > 0.7
-    summary: Container is using more than 70% of its memory limit.
+      > __RATIO__
+    summary: Container is using more than __PERCENT__% of its memory limit.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its memory limit for more than a
-      minute, above 70%.
+      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its memory limit for more than
+      __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   # A node's CPU and memory, from node-exporter, which otel-node scrapes for the metrics backends. CPU is the share of
   # time not idle, averaged over the node's CPUs, memory is the share of MemTotal not MemAvailable.
   - name: KubeNodeCPUHigh
+    thresholds: resources.nodeCPU
     severity: warning
-    for: 1m
     expr: >-
-      1 - avg by (cluster, node) (rate(node_cpu_seconds_total{mode="idle"}[2m])) > 0.75
-    summary: Node CPU usage is above 75%.
+      1 - avg by (cluster, node) (rate(node_cpu_seconds_total{mode="idle"}[2m])) > __RATIO__
+    summary: Node CPU usage is above __PERCENT__%.
     description: >-
       Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
-      CPU for more than a minute, above 75%.
+      CPU for more than __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   - name: KubeNodeMemoryHigh
+    thresholds: resources.nodeMemory
     severity: warning
-    for: 1m
     expr: >-
       1 - max by (cluster, node) (node_memory_MemAvailable_bytes) / max by (cluster, node) (node_memory_MemTotal_bytes)
-      > 0.7
-    summary: Node memory usage is above 70%.
+      > __RATIO__
+    summary: Node memory usage is above __PERCENT__%.
     description: >-
       Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
-      memory for more than a minute, above 70%.
+      memory for more than __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   # Errors and warnings in pods' logs, in Loki. Loki sets each line's detected_level, from its OTLP severity or, when it
@@ -230,7 +231,7 @@ rules:
   # other rules' labels. logsQuery becomes the logs_query annotation, the LogQL query for the lines the alert counted.
   - name: KubePodLogErrors
     datasource: logs
-    thresholds: errors
+    thresholds: logs.errors
     severity: warning
     expr: >-
       sum by (cluster, namespace, pod, container) (
@@ -256,7 +257,7 @@ rules:
 
   - name: KubePodLogWarnings
     datasource: logs
-    thresholds: warnings
+    thresholds: logs.warnings
     severity: warning
     expr: >-
       sum by (cluster, namespace, pod, container) (

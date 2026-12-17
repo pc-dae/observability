@@ -5,8 +5,9 @@ Usage:
   {{- $rules := include "grafana.alertRules" (dict "root" $ "datasource" "victoriametrics" "logsDatasource" "loki") | fromYaml }}
 datasource is the uid of the Prometheus type data source the metrics rules query, and logsDatasource the uid of the
 Loki data source the rules with datasource: logs query, both checked by templates/release.yaml. When logsDatasource
-is "" the logs rules are left out. A logs rule's thresholds names its alerting.rules.logs values, window, count and
-for, which replace __WINDOW__, __COUNT__ and __FOR__ in its expr, summary, description and logsQuery, and set its for.
+is "" the logs rules are left out. A rule's thresholds names its alerting.rules values, logs.<name>'s window, count
+and for, which replace __WINDOW__, __COUNT__ and __FOR__, or resources.<name>'s percent and for, which replace
+__PERCENT__, __RATIO__, percent / 100, and __FOR__, in its expr, summary, description and logsQuery, and set its for.
 Each rule is Prometheus style, like Grafana's own conversion of Prometheus rules: query A returns a series for each
 thing that is wrong, B is 1 for each of A's series, whatever its value, and the threshold C fires for each. So when A
 returns nothing, all is well, which is why noDataState defaults to OK, and the KubernetesMetricsMissing and
@@ -48,17 +49,34 @@ query models, it reads them raw, so "$", e.g. in $labels or the math expression'
 {{- $for := .for }}
 {{- $replace := dict }}
 {{- if .thresholds }}
-{{- $t := get ($cfg.logs | default dict) .thresholds | default dict }}
-{{- range $key := list "window" "for" }}
+{{- $kind := first (splitList "." .thresholds) }}
+{{- if not (has $kind (list "logs" "resources")) }}
+{{- fail (printf "rule %s has thresholds %s, it must be logs.<name> or resources.<name>" .name .thresholds) }}
+{{- end }}
+{{- $t := get (get $cfg $kind | default dict) (trimPrefix (printf "%s." $kind) .thresholds) | default dict }}
+{{- $path := printf "alerting.rules.%s" .thresholds }}
+{{- $durations := list "for" }}
+{{- if eq $kind "logs" }}
+{{- $durations = list "window" "for" }}
+{{- end }}
+{{- range $key := $durations }}
 {{- if not (regexMatch "^([0-9]+(ms|s|m|h|d|w|y))+$" (toString (get $t $key | default ""))) }}
-{{- fail (printf "alerting.rules.logs.%s.%s must be a duration, e.g. 5m, it is %v" $def.thresholds $key (get $t $key)) }}
+{{- fail (printf "%s.%s must be a duration, e.g. 5m, it is %v" $path $key (get $t $key)) }}
 {{- end }}
-{{- end }}
-{{- if not (regexMatch "^[0-9]+$" (toString (get $t "count" | default ""))) }}
-{{- fail (printf "alerting.rules.logs.%s.count must be a whole number of lines, e.g. 10, it is %v" $def.thresholds (get $t "count")) }}
 {{- end }}
 {{- $for = toString $t.for }}
+{{- if eq $kind "logs" }}
+{{- if not (regexMatch "^[0-9]+$" (toString (get $t "count" | default ""))) }}
+{{- fail (printf "%s.count must be a whole number of lines, e.g. 10, it is %v" $path (get $t "count")) }}
+{{- end }}
 {{- $replace = dict "__WINDOW__" (toString $t.window) "__COUNT__" (toString (int64 $t.count)) "__FOR__" $for }}
+{{- else }}
+{{- $percent := toString (get $t "percent" | default "") }}
+{{- if or (not (regexMatch "^[0-9]+$" $percent)) (lt (int64 $percent) 1) (gt (int64 $percent) 100) }}
+{{- fail (printf "%s.percent must be a whole number from 1 to 100, e.g. 75, it is %v" $path (get $t "percent")) }}
+{{- end }}
+{{- $replace = dict "__PERCENT__" (toString (int64 $percent)) "__RATIO__" (toString (divf (int64 $percent) 100)) "__FOR__" $for }}
+{{- end }}
 {{- end }}
 {{- $rule := dict }}
 {{- range $key := list "expr" "summary" "description" "logsQuery" }}
