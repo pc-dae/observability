@@ -7,15 +7,18 @@
 #   only in the victoriametrics pipeline, which feeds VictoriaMetrics and Mimir, so New Relic's metrics don't change
 # - runs those processors, as rendered, in otelcol-contrib on sample metrics and checks the job and metrics_path labels
 #   they produce are the ones the kubernetes-mixin alert rules and dashboards select
-# Needs helm, yq and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
+# - checks otel-cluster's podAnnotationScrape: off by default with an unchanged config, required namespaces, and its
+#   kubernetes-pods job's relabelling, run in otelcol-contrib on targets with the labels Kubernetes discovery gives
+#   annotated pods, scraping a local server
+# Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
-trap 'kill "${collector_pid:-}" 2>/dev/null || true; rm -rf "${WORK}"' EXIT
+trap 'kill "${collector_pid:-}" "${server_pid:-}" 2>/dev/null || true; rm -rf "${WORK}"' EXIT
 
 failures=0
 function fail() {
@@ -230,6 +233,158 @@ if run_processor node-k8s-vm transform/prometheus_metrics_path "${WORK}/metrics-
     want="cadvisor=/metrics/cadvisor kubelet=/metrics node-exporter=none "
     if [[ "${got}" != "${want}" ]]; then
         fail "transform/prometheus_metrics_path: got '${got}', want '${want}'"
+    fi
+fi
+
+echo "Checking otel-cluster's podAnnotationScrape"
+# Off, the default, the config is the same as without the values
+render otel/cluster/collector cluster-k8s-vm-pods-off "${common[@]}" --set clusterType=k8s \
+    --set targets.newrelic.enabled=false --set targets.victoriametrics.enabled=true \
+    --set platforms.kubernetes.controlPlaneComponents=true --set podAnnotationScrape.enabled=false \
+    --set 'podAnnotationScrape.namespaces={voters}'
+if ! diff -u "${WORK}/cluster-k8s-vm.yaml" "${WORK}/cluster-k8s-vm-pods-off.yaml" >&2; then
+    fail "podAnnotationScrape.enabled=false changes the otel-cluster config"
+fi
+# On, with VictoriaMetrics disabled, there's nothing to send the metrics to, so no job
+render otel/cluster/collector cluster-osc-nr-pods "${common[@]}" --set clusterType=osc \
+    --set podAnnotationScrape.enabled=true --set 'podAnnotationScrape.namespaces={voters}'
+if [[ "$(yq '.receivers["prometheus/victoriametrics"]' "${WORK}/cluster-osc-nr-pods.yaml")" != "null" ]]; then
+    fail "cluster-osc-nr-pods: prometheus/victoriametrics is configured without targets.victoriametrics"
+fi
+# On, with only the kubernetes-pods job, prometheus/victoriametrics is still turned on and in the pipeline
+render otel/cluster/collector cluster-k8s-vm-pods "${common[@]}" --set clusterType=k8s \
+    --set targets.newrelic.enabled=false --set targets.victoriametrics.enabled=true \
+    --set backends.victoria-metrics.enabled=false --set backends.victoria-metrics-operator.enabled=false \
+    --set backends.loki.enabled=false --set platforms.kubernetes.coreDNS.enabled=false \
+    --set podAnnotationScrape.enabled=true --set 'podAnnotationScrape.namespaces={voters,other}' \
+    --set podAnnotationScrape.interval=15s
+config="${WORK}/cluster-k8s-vm-pods.yaml"
+got="$(yq -o=json '.receivers["prometheus/victoriametrics"].config.scrape_configs[] |
+    select(.job_name == "kubernetes-pods") | [.scrape_interval, .kubernetes_sd_configs[0].role,
+    (.kubernetes_sd_configs[0].namespaces.names | join(","))] | join(" ")' "${config}" | jq -r .)"
+if [[ "${got}" != "15s pod voters,other" ]]; then
+    fail "cluster-k8s-vm-pods: kubernetes-pods job is '${got}', want '15s pod voters,other'"
+fi
+if [[ "$(yq '.service.pipelines["metrics/victoriametrics"].receivers[] | select(. == "prometheus/victoriametrics")' "${config}")" != "prometheus/victoriametrics" ]]; then
+    fail "cluster-k8s-vm-pods: prometheus/victoriametrics isn't in the metrics/victoriametrics pipeline"
+fi
+# On, without namespaces, fails
+if helm template test "${ROOT}/otel/cluster/collector" --set clusterName=ci "${common[@]}" --set clusterType=k8s \
+    --set targets.victoriametrics.enabled=true --set podAnnotationScrape.enabled=true >/dev/null 2>&1; then
+    fail "podAnnotationScrape.enabled=true without namespaces renders, want an error"
+fi
+
+echo "Running the kubernetes-pods job's relabelling on annotated pods' targets"
+pods="${WORK}/pods"
+mkdir -p "${pods}"
+# A server that serves metrics on every path and logs each request's port and path
+cat > "${pods}/server.py" <<'EOF_PY'
+import http.server, sys, threading
+log = open(sys.argv[1], "a", buffering=1)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        log.write("%d %s\n" % (self.server.server_port, self.path))
+        body = b"# TYPE sample_total counter\nsample_total 1\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+print(" ".join(str(s.server_port) for s in servers), flush=True)
+for s in servers[1:]:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+servers[0].serve_forever()
+EOF_PY
+python3 -I "${pods}/server.py" "${pods}/requests.log" > "${pods}/ports" &
+server_pid=$!
+for _ in $(seq 1 20); do
+    if [[ -s "${pods}/ports" ]]; then break; fi
+    sleep 0.25
+done
+read -r metrics_port other_port < "${pods}/ports"
+# pod_target <pod> <container port> <phase> <scrape annotation> <path annotation>: a target as Kubernetes discovery
+# gives one, for a container port of a pod in the voters namespace, annotated with port ${metrics_port}
+function pod_target() {
+    local labels
+    labels="$(jq -nc --arg pod "$1" --arg phase "$3" --arg scrape "$4" --arg path "$5" --arg port "${metrics_port}" '{
+        __meta_kubernetes_namespace: "voters", __meta_kubernetes_pod_name: $pod, __meta_kubernetes_pod_ip: "127.0.0.1",
+        __meta_kubernetes_pod_phase: $phase, __meta_kubernetes_pod_label_app: $pod,
+        __meta_kubernetes_pod_annotation_prometheus_io_port: $port}
+        + (if $scrape == "" then {} else {__meta_kubernetes_pod_annotation_prometheus_io_scrape: $scrape} end)
+        + (if $path == "" then {} else {__meta_kubernetes_pod_annotation_prometheus_io_path: $path} end)')"
+    jq -nc --arg target "127.0.0.1:$2" --argjson labels "${labels}" '{targets: [$target], labels: $labels}'
+}
+# voters-api: two container ports, one target after relabelling, at its annotated path. sim-worker: the default
+# /metrics. Not scraped: a pod without the annotation, one annotated "false" and one that has Succeeded
+jq -s . > "${pods}/static.json" <<EOF_TARGETS
+$(pod_target voters-api "${other_port}" Running true /actuator/prometheus)
+$(pod_target voters-api "${metrics_port}" Running true /actuator/prometheus)
+$(pod_target sim-worker "${metrics_port}" Running true "")
+$(pod_target unannotated "${metrics_port}" Running "" /unannotated)
+$(pod_target opted-out "${metrics_port}" Running false /opted-out)
+$(pod_target completed "${metrics_port}" Succeeded true /completed)
+EOF_TARGETS
+STATIC="${pods}/static.json" yq '.receivers["prometheus/victoriametrics"].config.scrape_configs[] |
+    select(.job_name == "kubernetes-pods") | .scrape_interval = "1s" | del(.kubernetes_sd_configs) |
+    .static_configs = load(env(STATIC))' "${config}" > "${pods}/job.yaml"
+cat > "${pods}/config.yaml" <<EOF_CONFIG
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - \${file:${pods}/job.yaml}
+exporters:
+  file:
+    path: ${pods}/output.json
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      exporters: [file]
+EOF_CONFIG
+"${OTELCOL}" --config="${pods}/config.yaml" >"${pods}/collector.log" 2>&1 &
+collector_pid=$!
+# Until sim-worker, one target, has been scraped 5 times
+for _ in $(seq 1 60); do
+    if (($(grep -c ' /metrics$' "${pods}/requests.log" 2>/dev/null || true) >= 5)); then break; fi
+    sleep 0.5
+done
+kill "${collector_pid}" 2>/dev/null || true
+wait "${collector_pid}" 2>/dev/null || true
+collector_pid=""
+kill "${server_pid}" 2>/dev/null || true
+wait "${server_pid}" 2>/dev/null || true
+if [[ ! -s "${pods}/output.json" ]]; then
+    cat "${pods}/collector.log" >&2
+    fail "kubernetes-pods: no output from the collector"
+else
+    got="$(sort -u "${pods}/requests.log" | tr '\n' ' ')"
+    want="${metrics_port} /actuator/prometheus ${metrics_port} /metrics "
+    if [[ "${got}" != "${want}" ]]; then
+        fail "kubernetes-pods: scraped '${got}', want '${want}'"
+    fi
+    # One target per pod, not one per container port: voters-api's two container port targets would be scraped twice
+    # as often as sim-worker's one
+    scrapes="$(grep -c ' /actuator/prometheus$' "${pods}/requests.log" || true)"
+    single="$(grep -c ' /metrics$' "${pods}/requests.log" || true)"
+    if ((single < 5 || scrapes > single + 1)); then
+        fail "kubernetes-pods: voters-api, two container ports, scraped ${scrapes} times, sim-worker, one, ${single} times, want one target per pod scraped at least 5 times"
+    fi
+    got="$(jq -r '.resourceMetrics[] | .resource.attributes as $r | .scopeMetrics[].metrics[] |
+        select(.name == "sample_total") | .sum.dataPoints[] | [
+        ($r[] | select(.key == "service.name") | .value.stringValue),
+        ((.attributes[] | select(.key == "namespace") | .value.stringValue) // "none"),
+        ((.attributes[] | select(.key == "pod") | .value.stringValue) // "none"),
+        ((.attributes[] | select(.key == "app") | .value.stringValue) // "none")] | join("/")' \
+        "${pods}/output.json" | sort -u | tr '\n' ' ')"
+    want="kubernetes-pods/voters/sim-worker/sim-worker kubernetes-pods/voters/voters-api/voters-api "
+    if [[ "${got}" != "${want}" ]]; then
+        fail "kubernetes-pods: got series job/namespace/pod/app '${got}', want '${want}'"
     fi
 fi
 

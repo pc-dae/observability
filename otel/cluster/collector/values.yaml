@@ -91,6 +91,14 @@ backends:
     podLabelValue: loki
     port: 3100
 
+# Pods annotated prometheus.io/scrape: "true" in these namespaces, scraped for VictoriaMetrics and Mimir as the
+# kubernetes-pods job, when targets.victoriametrics is enabled. Each pod is scraped on prometheus.io/port at
+# prometheus.io/path, default /metrics, with prometheus.io/scheme, default http. Off by default.
+podAnnotationScrape:
+  enabled: false
+  namespaces: [] # Required when enabled, e.g. [voters]
+  interval: 30s
+
 controlplaneScrapeInterval: 60s
 k8sclusterCollectionInterval: 60s
 ksmScrapeInterval: 60s
