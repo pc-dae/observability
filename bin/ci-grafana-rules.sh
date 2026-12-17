@@ -100,6 +100,9 @@ check "uids Grafana accepts" "all(${group}.rules[].uid; test(\"^[a-zA-Z0-9_-]{1,
 check "every rule on victoriametrics or loki" "all(${group}.rules[]; .data[0].model.datasource.type | IN(\"prometheus\", \"loki\"))" "${v}"
 check "metrics rules query the default data source, victoriametrics" "all(${group}.rules[] | ${metrics}; .data[0].datasourceUid == \"victoriametrics\" and .data[0].model.datasource.uid == \"victoriametrics\")" "${v}"
 check "the logs rules, and only they, query loki" "[${group}.rules[] | ${logs} | select(.data[0].datasourceUid == \"loki\" and .data[0].model.datasource.uid == \"loki\") | .title] == ${logs_rule_names} and ${logs_rule_count} > 0" "${v}"
+check "logs rules' thresholds, the values' defaults, replace their placeholders" "([${group}.rules[] | ${logs} | select(.title == \"KubePodLogErrors\" and .for == \"5m\" and (.data[0].model.expr | contains(\"[5m])\") and endswith(\") > 10\")) and (.annotations.description | contains(\"in the last 5m, more than 10, for 5m\")))] | length) == 1 and ([${group}.rules[] | ${logs} | select(.title == \"KubePodLogWarnings\" and .for == \"15m\" and (.data[0].model.expr | endswith(\") > 100\")))] | length) == 1" "${v}"
+check "no placeholders left" "[${group}.rules[] | .. | select(type == \"string\") | select(test(\"__(WINDOW|COUNT|FOR)__\"))] | length == 0" "${v}"
+check "logs rules have a logs_query annotation for their pod's container" "all(${group}.rules[] | ${logs}; .annotations.logs_query | contains(\"k8s_pod_name=\\\"{{\\\"{{\\\"}} \$labels.pod }}\\\"\"))" "${v}"
 check "logs rules relabel k8s_cluster_name as cluster" "all(${group}.rules[] | ${logs}; .data[0].model.expr | contains(\"\\\"cluster\\\", \\\"\$1\\\", \\\"k8s_cluster_name\\\"\"))" "${v}"
 check "condition C, a threshold on B, a math expression on A" "all(${group}.rules[]; .condition == \"C\" and [.data[].refId] == [\"A\", \"B\", \"C\"] and .data[1].model.type == \"math\" and .data[2].model.type == \"threshold\")" "${v}"
 check "instant queries" "all(${group}.rules[] | ${metrics}; .data[0].model.instant == true) and all(${group}.rules[] | ${logs}; .data[0].model.queryType == \"instant\")" "${v}"
@@ -124,6 +127,16 @@ render "${work}/settings.yaml" --set alerting.rules.enabled=true --set 'alerting
 check "disabled rules left out" "(${group}.rules | length) == (${rule_count} - 2) and ([${group}.rules[].title] | index(\"KubeJobFailed\") == null)" "${work}/settings.yaml"
 check "extra labels" "all(${group}.rules[]; .labels.team == \"platform\" and .labels.severity != null)" "${work}/settings.yaml"
 check "interval and folder" "${group}.interval == \"30s\" and ${group}.folder == \"Alerts\"" "${work}/settings.yaml"
+
+echo "--- alerting.rules.logs thresholds"
+render "${work}/thresholds.yaml" --set alerting.rules.enabled=true --set alerting.rules.logs.errors.window=10m \
+    --set alerting.rules.logs.errors.count=3 --set alerting.rules.logs.errors.for=2m --set alerting.rules.logs.warnings.count=500
+v="${work}/thresholds.yaml"
+errors="(${group}.rules[] | select(.title == \"KubePodLogErrors\"))"
+warnings="(${group}.rules[] | select(.title == \"KubePodLogWarnings\"))"
+check "errors window, count and for" "${errors}.for == \"2m\" and (${errors}.data[0].model.expr | contains(\"[10m])\") and endswith(\") > 3\"))" "${v}"
+check "errors description" "${errors}.annotations.description | contains(\"in the last 10m, more than 3, for 2m\")" "${v}"
+check "warnings count, and the defaults it doesn't set" "${warnings}.for == \"15m\" and (${warnings}.data[0].model.expr | contains(\"[5m])\") and endswith(\") > 500\"))" "${v}"
 
 echo "--- alerting.rules without the logs rules"
 render "${work}/nologs.yaml" --set alerting.rules.enabled=true --set alerting.rules.logsDatasource=""
@@ -152,6 +165,12 @@ expect_failure "a logs data source that isn't provisioned" "alerting.rules.logsD
     --set alerting.rules.logsDatasource=nope
 expect_failure "a Prometheus logs data source" "alerting.rules.logsDatasource is victoriametrics, a prometheus data source" \
     --set alerting.rules.logsDatasource=victoriametrics
+expect_failure "a logs window that isn't a duration" "alerting.rules.logs.errors.window must be a duration" \
+    --set alerting.rules.logs.errors.window=five
+expect_failure "a logs for that isn't a duration" "alerting.rules.logs.warnings.for must be a duration" \
+    --set alerting.rules.logs.warnings.for=10
+expect_failure "a logs count that isn't a whole number" "alerting.rules.logs.errors.count must be a whole number" \
+    --set alerting.rules.logs.errors.count=1.5
 expect_failure "an unknown rule disabled" "alerting.rules.disabled has KubeNope" --set 'alerting.rules.disabled={KubeNope}'
 expect_failure "an invalid noDataState" "alerting.rules.noDataState must be" --set alerting.rules.noDataState=Firing
 expect_failure "upstream rules set too" "grafana.alerting.rules.yaml is set" --set 'grafana.alerting.rules\.yaml.apiVersion=1'
@@ -411,7 +430,8 @@ for i, (offset, pod, text, number, body) in enumerate(lines):
         record.update(severityText=text, severityNumber=number)
     pods.setdefault(pod, []).append(record)
 resource_logs = [{"resource": {"attributes": [{"key": k, "value": {"stringValue": v}} for k, v in (
-    ("k8s.cluster.name", "test"), ("k8s.namespace.name", "apps"), ("k8s.pod.name", pod), ("service.name", pod))]},
+    ("k8s.cluster.name", "test"), ("k8s.namespace.name", "apps"), ("k8s.pod.name", pod), ("k8s.container.name", "app"),
+    ("service.name", pod))]},
     "scopeLogs": [{"logRecords": records}]} for pod, records in pods.items()]
 request = urllib.request.Request(url, json.dumps({"resourceLogs": resource_logs}).encode(),
                                  {"Content-Type": "application/json"})
@@ -485,15 +505,11 @@ expected='{
   "KubePersistentVolumeClaimPending": [{"namespace": "apps", "persistentvolumeclaim": "waiting"}],
   "KubePersistentVolumeErrors": [{"persistentvolume": "pv-broken", "phase": "Failed"}],
   "KubeContainerCPUHigh": [{"namespace": "apps", "pod": "cpu-warn", "container": "app"}, {"namespace": "apps", "pod": "cpu-crit", "container": "app"}],
-  "KubeContainerCPUCritical": [{"namespace": "apps", "pod": "cpu-crit", "container": "app"}],
   "KubeContainerMemoryHigh": [{"namespace": "apps", "pod": "mem-warn", "container": "app"}, {"namespace": "apps", "pod": "mem-crit", "container": "app"}],
-  "KubeContainerMemoryCritical": [{"namespace": "apps", "pod": "mem-crit", "container": "app"}],
   "KubeNodeCPUHigh": [{"node": "warm"}, {"node": "hot"}],
-  "KubeNodeCPUCritical": [{"node": "hot"}],
   "KubeNodeMemoryHigh": [{"node": "warm"}, {"node": "hot"}],
-  "KubeNodeMemoryCritical": [{"node": "hot"}],
-  "KubePodLogErrors": [{"namespace": "apps", "pod": "noisy"}, {"namespace": "apps", "pod": "textual"}],
-  "KubePodLogWarnings": [{"namespace": "apps", "pod": "chatty"}],
+  "KubePodLogErrors": [{"namespace": "apps", "pod": "noisy", "container": "app"}, {"namespace": "apps", "pod": "textual", "container": "app"}],
+  "KubePodLogWarnings": [{"namespace": "apps", "pod": "chatty", "container": "app"}],
   "KubernetesMetricsMissing": [{"cluster": "gone"}],
   "KubernetesMetricsAbsent": []
 }'
@@ -546,12 +562,16 @@ else
         fail "KubePodCrashLooping's description isn't rendered with its labels"
     # shellcheck disable=SC2016
     description='[.data.groups[].rules[] | select(.name == $name) | .alerts[] | select(.labels[$key] == $value) | .annotations.description][0]'
-    jq -e --arg name KubeNodeCPUCritical --arg key node --arg value hot "${description} |
+    jq -e --arg name KubeNodeCPUHigh --arg key node --arg value hot "${description} |
         test(\"Node hot in cluster test has used 9[0-9](\\\\.[0-9]+)?% of its CPU\")" "${rules_json}" >/dev/null ||
-        fail "KubeNodeCPUCritical's description doesn't have the CPU usage as a percentage: $(jq -c --arg name KubeNodeCPUCritical --arg key node --arg value hot "${description}" "${rules_json}")"
+        fail "KubeNodeCPUHigh's description doesn't have the CPU usage as a percentage: $(jq -c --arg name KubeNodeCPUHigh --arg key node --arg value hot "${description}" "${rules_json}")"
     jq -e --arg name KubePodLogErrors --arg key pod --arg value noisy "${description} |
-        test(\"Pod apps/noisy in cluster test logged [0-9]+ error lines\")" "${rules_json}" >/dev/null ||
+        test(\"Container app of pod apps/noisy in cluster test logged [0-9]+ error lines in the last 5m, more than 10, for 5m\")" "${rules_json}" >/dev/null ||
         fail "KubePodLogErrors' description doesn't have the number of lines: $(jq -c --arg name KubePodLogErrors --arg key pod --arg value noisy "${description}" "${rules_json}")"
+    # shellcheck disable=SC2016
+    jq -e '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[] | select(.labels.pod == "noisy") | .annotations.logs_query][0] ==
+        "{k8s_cluster_name=\"test\", k8s_namespace_name=\"apps\", k8s_pod_name=\"noisy\", k8s_container_name=\"app\"} | detected_level=~\"error|critical|fatal\""' "${rules_json}" >/dev/null ||
+        fail "KubePodLogErrors' logs_query isn't rendered with its labels: $(jq -c '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[].annotations.logs_query]' "${rules_json}")"
 fi
 
 if ((failures > 0)); then

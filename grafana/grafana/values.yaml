@@ -243,6 +243,16 @@ alerting:
     runbookBaseUrl: https://runbooks.prometheus-operator.dev/runbooks/kubernetes # the kubernetes-mixin's runbooks
     labels: {} # added to every rule's labels, e.g. team: platform
     disabled: [] # names of rules to leave out, e.g. [KubeJobFailed]
+    # The logs rules' thresholds: each fires for a container that logged more than count lines in window, for for
+    logs:
+      errors: # KubePodLogErrors, error, critical and fatal lines
+        window: 5m # the period the lines are counted over, a LogQL range, e.g. 10m
+        count: 10 # fires when there are more lines than this in window
+        for: 5m # how long there must be more than count before the alert fires
+      warnings: # KubePodLogWarnings, warning lines
+        window: 5m
+        count: 100
+        for: 15m
 
 # Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
 # and README.md
