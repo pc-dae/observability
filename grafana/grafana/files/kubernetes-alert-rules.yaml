@@ -20,8 +20,12 @@
 #     on alerting.rules.logsDatasource, Loki. A logs rule's expr must label_replace Loki's k8s_cluster_name label to
 #     cluster. The logs rules are left out when alerting.rules.logsDatasource is ""
 #
-# summary and description can use the value of the query, {{ $values.A.Value }}, e.g. {{ humanizePercentage
-# $values.A.Value }}. The CI's promtool check reads it as Prometheus' $value.
+# summary and description can use the value of the query, $values.A.Value, e.g. {{ humanizePercentage
+# $values.A.Value }}. $values has no A when Grafana expands a template for a state without data, e.g. the first
+# evaluations after it restarts or a series that went missing, and then {{ humanizePercentage $values.A.Value }} fails
+# with "can't convert <nil> to float", so guard it: {{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an
+# unknown share{{ end }}. The CI expands every annotation as Grafana does, with and without A, see
+# grafana/rules-template-test, and its promtool check reads $values.A as Prometheus' $value.
 rules:
   - name: KubePodCrashLooping
     severity: warning
@@ -177,7 +181,8 @@ rules:
     summary: Container is using more than __PERCENT__% of its CPU limit.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its CPU limit for more than
+      {{ $labels.cluster }} has used
+      {{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an unknown share{{ end }} of its CPU limit for more than
       __FOR__, above __PERCENT__%, and may be throttled.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
@@ -194,7 +199,8 @@ rules:
     summary: Container is using more than __PERCENT__% of its memory limit.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its memory limit for more than
+      {{ $labels.cluster }} has used
+      {{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an unknown share{{ end }} of its memory limit for more than
       __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
@@ -207,7 +213,8 @@ rules:
       1 - avg by (cluster, node) (rate(node_cpu_seconds_total{mode="idle"}[2m])) > __RATIO__
     summary: Node CPU usage is above __PERCENT__%.
     description: >-
-      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
+      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used
+      {{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an unknown share{{ end }} of its
       CPU for more than __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
@@ -219,7 +226,8 @@ rules:
       > __RATIO__
     summary: Node memory usage is above __PERCENT__%.
     description: >-
-      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used {{ humanizePercentage $values.A.Value }} of its
+      Node {{ $labels.node }} in cluster {{ $labels.cluster }} has used
+      {{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an unknown share{{ end }} of its
       memory for more than __FOR__, above __PERCENT__%.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
@@ -247,7 +255,8 @@ rules:
     summary: Container is logging errors.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} logged {{ $values.A.Value }} error lines in the last __WINDOW__, more than __COUNT__,
+      {{ $labels.cluster }} logged
+      {{ with $values.A }}{{ .Value }}{{ else }}an unknown number of{{ end }} error lines in the last __WINDOW__, more than __COUNT__,
       for __FOR__. Its logs_query annotation shows them in Grafana's Explore, on the Loki data source, or see the
       Kubernetes Logs dashboard.
     logsQuery: >-
@@ -273,7 +282,8 @@ rules:
     summary: Container is logging many warnings.
     description: >-
       Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} in cluster
-      {{ $labels.cluster }} logged {{ $values.A.Value }} warning lines in the last __WINDOW__, more than __COUNT__,
+      {{ $labels.cluster }} logged
+      {{ with $values.A }}{{ .Value }}{{ else }}an unknown number of{{ end }} warning lines in the last __WINDOW__, more than __COUNT__,
       for __FOR__. Its logs_query annotation shows them in Grafana's Explore, on the Loki data source, or see the
       Kubernetes Logs dashboard.
     logsQuery: >-

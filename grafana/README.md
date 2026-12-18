@@ -15,6 +15,8 @@ The Grafana chart now lives in the grafana-community repository; the copy in the
 | Mimir | `mimir` | `http://mimir-gateway.mimir.svc/prometheus`, only provisioned when `datasources.mimir.enabled` is true |
 | Loki | `loki` | `http://loki.loki.svc:3100`, or `http://loki-gateway.loki.svc` for the loki chart's `mode: distributed` |
 
+Each data source has `jsonData.manageAlerts: false`. Every alert rule is Grafana-managed, see [Alert rules](#alert-rules), and VictoriaMetrics, Mimir and Loki run no ruler Grafana can reach, so Grafana doesn't ask them for data-source-managed rules. Otherwise it would each time someone opens Alerting → Alert rules, and log a 502 error for each, which `KubePodLogErrors` counts for Grafana's own pod. Set it to `true` on a data source whose backend gets a ruler, e.g. vmalert, to see and edit its rules in Grafana.
+
 `datasources.default` is the uid of the default data source, `victoriametrics` unless it is set, e.g. to `mimir`, which must then be enabled. Rendering fails if it isn't a provisioned data source.
 
 The URLs assume the [victoria-metrics](../victoria-metrics/README.md), [mimir](../mimir/README.md) and [loki](../loki/README.md) charts are deployed in namespaces of the same names. If they aren't, or a chart's mode changes, set the URLs under `datasources`. `templates/release.yaml` sets them on the data sources of the same uid under `grafana.datasources`, unless a data source there already has a `url`.
@@ -295,6 +297,8 @@ alerting:
         percent: 85
         for: 5m
 ```
+
+A description can use the query's value, `$values.A.Value`, e.g. the resource rules' `{{ with $values.A }}{{ humanizePercentage .Value }}{{ else }}an unknown share{{ end }}`. Keep the `with`: Grafana also expands annotations for a state with no values, e.g. at the first evaluations after it restarts or when a series goes missing, and `humanizePercentage $values.A.Value` then fails with `can't convert <nil> to float` and logs an error. The CI expands every annotation as Grafana does, with and without values, in [rules-template-test](rules-template-test/template_test.go).
 
 A value you don't set keeps its default. Rendering fails if a `percent` isn't a whole number from 1 to 100, or a `for` isn't a duration. A rule in the rules file with `thresholds: resources.<name>` has `__PERCENT__`, `__RATIO__`, the percent divided by 100, and `__FOR__` replaced with them, and its `for` set.
 

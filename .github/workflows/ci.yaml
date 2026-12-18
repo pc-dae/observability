@@ -51,11 +51,14 @@ jobs:
     runs-on: pc-dae-observability-runners
     steps:
       - uses: actions/checkout@v4
-      # For grafana/payload-test, which renders the alert payload with Grafana's alerting library
+      # For grafana/payload-test, which renders the alert payload with Grafana's alerting library, and
+      # grafana/rules-template-test, which expands the alert rules' annotations as Grafana does
       - uses: actions/setup-go@v5
         with:
           go-version-file: grafana/payload-test/go.mod
-          cache-dependency-path: grafana/payload-test/go.sum
+          cache-dependency-path: |
+            grafana/payload-test/go.sum
+            grafana/rules-template-test/go.sum
       - name: Check the dashboards, the grafana chart and its alert payload
         run: bin/ci-grafana.sh
 
