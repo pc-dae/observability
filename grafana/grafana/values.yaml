@@ -76,6 +76,9 @@ grafana:
 
   # The urls are set from datasources above, the Mimir data source is removed unless datasources.mimir.enabled is true.
   # isDefault is set on the data source whose uid is datasources.default.
+  # manageAlerts: false, as every alert rule is Grafana-managed, alerting.rules, and no backend runs a ruler Grafana can
+  # reach: Grafana doesn't ask them for data-source-managed rules, which logs 502 errors each time Alerting is opened.
+  # Set it to true on a data source whose backend runs a ruler, e.g. vmalert, to manage its rules in Grafana.
   datasources:
     datasources.yaml:
       apiVersion: 1
@@ -87,6 +90,7 @@ grafana:
           jsonData:
             prometheusType: Prometheus
             timeInterval: 30s
+            manageAlerts: false
         - name: Mimir
           uid: mimir
           type: prometheus
@@ -94,12 +98,14 @@ grafana:
           jsonData:
             prometheusType: Mimir
             timeInterval: 30s
+            manageAlerts: false
         - name: Loki
           uid: loki
           type: loki
           access: proxy
           jsonData:
             maxLines: 1000
+            manageAlerts: false
 
   # Dashboards and datasources are provisioned, persistence only keeps dashboards created in the UI.
   persistence:

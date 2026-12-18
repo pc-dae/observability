@@ -7,18 +7,21 @@
 #   or on alerting.rules.datasource, every logs query on Loki, alerting.rules.logsDatasource, and every query but
 #   absent()'s keeping the cluster label
 # - that rendering fails for invalid alerting.rules values
+# - every provisioned Prometheus and Loki data source has manageAlerts false, so Grafana doesn't probe for a ruler
 # - promtool parses every metrics rule's PromQL, and its annotations' templates, as a Prometheus rule file
+# - grafana/rules-template-test expands every annotation of the rules.yaml the upstream chart renders as Grafana does,
+#   with a value, with NaN and with no values, e.g. after Grafana restarts, without an error or a [no value]
 # - end to end: renders the upstream grafana chart, runs Grafana GRAFANA_VERSION, the chart's appVersion, with its
 #   rules.yaml, a VictoriaMetrics data source, VictoriaMetrics VM_VERSION, with sample kube-state-metrics, cadvisor,
 #   kubelet and node-exporter series for two clusters, and a Loki data source, Loki LOKI_VERSION, the loki chart's
 #   appVersion, with sample pod logs sent with OTLP, and checks through Grafana's API that the rules load and evaluate
 #   without error, that each fires for the series it should, with the cluster label and the annotations rendered, and
-#   for no others, and that the Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable
+#   for no others, that Grafana logs no error expanding them, and that the Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable
 #   selects
-# Needs helm, yq, jq, curl and python3. Downloads promtool, Grafana, VictoriaMetrics and Loki from their
+# Needs helm, yq, jq, curl, Go and python3. Downloads promtool, Grafana, VictoriaMetrics and Loki from their
 # projects' releases, checking their checksums.
 # Usage: bin/ci-grafana-rules.sh, KEEP_WORK=1 keeps its work directory, with Grafana's and VictoriaMetrics' logs
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -114,6 +117,7 @@ check "no contact point" "all(${group}.rules[]; .notification_settings == null)"
 check "every query but absent()'s keeps cluster" "all(${group}.rules[] | select(.title != \"KubernetesMetricsAbsent\"); .data[0].model.expr | test(\"by \\\\([^)]*cluster\"))" "${v}"
 check "annotations escaped for tpl, \$ isn't, Grafana reads annotations raw" "${group}.rules[0].annotations.description | contains(\"{{\\\"{{\\\"}} \$labels.container }}\")" "${v}"
 check "the math expression, which Grafana reads raw" "${group}.rules[0].data[1].model.expression == \"is_number(\$A) || is_nan(\$A) || is_inf(\$A)\"" "${v}"
+check "no data source has data-source-managed rules, so Grafana doesn't probe for a ruler" '[.datasources."datasources.yaml".datasources[] | select(.type | IN("prometheus", "loki")) | select(.jsonData.manageAlerts != false) | .uid] == []' "${v}"
 check "mixin runbooks" "${group}.rules[0].annotations.runbook_url == \"https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping\"" "${v}"
 
 echo "--- alerting.rules with Mimir"
@@ -122,6 +126,7 @@ check "rules query the default data source, mimir" "all(${group}.rules[] | ${met
 render "${work}/both.yaml" --set alerting.rules.enabled=true --set datasources.mimir.enabled=true --set alerting.rules.datasource=mimir
 check "rules query alerting.rules.datasource" "all(${group}.rules[] | ${metrics}; .data[0].datasourceUid == \"mimir\")" "${work}/both.yaml"
 check "the default data source is unchanged" '[.datasources."datasources.yaml".datasources[] | select(.isDefault) | .uid] == ["victoriametrics"]' "${work}/both.yaml"
+check "Mimir has no data-source-managed rules either" '[.datasources."datasources.yaml".datasources[] | select(.uid == "mimir" and .jsonData.manageAlerts == false)] | length == 1' "${work}/both.yaml"
 
 echo "--- alerting.rules settings"
 render "${work}/settings.yaml" --set alerting.rules.enabled=true --set 'alerting.rules.disabled={KubeJobFailed,KubeNodeNotReady}' \
@@ -204,12 +209,12 @@ curl -sSfL -o "${work}/prometheus.sha256" \
 (cd "${work}" && grep " prometheus-${PROMETHEUS_VERSION}.linux-${arch}.tar.gz\$" prometheus.sha256 |
     sed "s/ prometheus-.*/ prometheus.tar.gz/" | sha256sum -c --quiet)
 tar -xzf "${work}/prometheus.tar.gz" -C "${work}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-${arch}/promtool"
-# The metrics rules, with Grafana's $values.A.Value as Prometheus' $value, and a resources rule's thresholds'
-# placeholders replaced by sample values
+# The metrics rules, with Grafana's $values.A, guarded by with, as Prometheus' $value, $$ in sub's replacement, and a
+# resources rule's thresholds' placeholders replaced by sample values
 # shellcheck disable=SC2016
 yq '{"groups": [{"name": "kubernetes", "rules": [.rules[] | select(.datasource != "logs") | {"alert": .name,
     "expr": .expr, "for": (.for // "__FOR__"), "labels": {"severity": .severity}, "annotations": {"summary": .summary,
-    "description": (.description | sub("[$]values[.]A[.]Value", "$value"))}}]}]}' \
+    "description": (.description | sub("[$]values[.]A[.]Value", "$$value") | sub("[$]values[.]A", "$$value"))}}]}]}' \
     "${RULES_FILE}" | sed -e 's/__RATIO__/0.75/g' -e 's/__PERCENT__/75/g' -e 's/__FOR__/1m/g' >"${work}/prometheus-rules.yaml"
 "${work}/promtool" check rules "${work}/prometheus-rules.yaml" || fail "promtool check rules"
 
@@ -225,6 +230,9 @@ mkdir -p "${work}/provisioning/"{alerting,datasources,dashboards,plugins,notifie
 yq 'select(.kind == "ConfigMap" and .metadata.name == "grafana") | .data["rules.yaml"]' \
     "${work}/upstream.yaml" >"${work}/provisioning/alerting/rules.yaml"
 check "the upstream chart renders rules.yaml" ".groups[0].rules | length == ${rule_count}" "${work}/provisioning/alerting/rules.yaml"
+echo "--- the rules' annotations expand as Grafana expands them, with and without values"
+(cd "${ROOT_DIR}/grafana/rules-template-test" && RULES="${work}/provisioning/alerting/rules.yaml" go test -count=1 -v ./...) ||
+    fail "grafana/rules-template-test"
 
 curl -sSfL -o "${work}/vm.tar.gz" \
     "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/${VM_VERSION}/victoria-metrics-linux-${arch}-${VM_VERSION}.tar.gz"
@@ -579,6 +587,9 @@ else
                 fail "${name}: annotations not rendered: $(jq -c '[.alerts[].annotations]' <<<"${rule}")"
         fi
     done < <(jq -r '.[]' <<<"${rule_names}")
+    if grep -E 'level=error.*Error in expanding template' "${work}/grafana.log" >&2; then
+        fail "Grafana logged errors expanding the rules' annotations"
+    fi
     jq -e '[.data.groups[].rules[] | select(.name == "KubePodCrashLooping") | .alerts[0].annotations.description][0] |
         contains("Container app of pod apps/crash in cluster test")' "${rules_json}" >/dev/null ||
         fail "KubePodCrashLooping's description isn't rendered with its labels"

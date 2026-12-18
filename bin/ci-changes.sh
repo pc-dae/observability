@@ -3,13 +3,13 @@
 # Works out what a change affects, for the CI workflow, .github/workflows/ci.yaml. Prints name=value lines, for
 # $GITHUB_OUTPUT, each true or false, which checks to run:
 # - otel: the otel-cluster and otel-node collector charts, bin/ci-otel-collectors.sh
-# - grafana: the grafana chart, its dashboards, its alert payload test and its alert rules, bin/ci-grafana.sh, and
-#   the loki chart's Chart.yaml, whose appVersion is the Loki the alert rules' test runs
+# - grafana: the grafana chart, its dashboards, its alert payload test, its alert rules and their template test,
+#   bin/ci-grafana.sh, and the loki chart's Chart.yaml, whose appVersion is the Loki the alert rules' test runs
 # - charts: any Helm chart's version, bin/ci-chart-versions.sh
 # - scripts: the CI scripts, shellcheck
 # - workflows: the GitHub workflows, actionlint
 # Usage: bin/ci-changes.sh <base commit> [<head commit>]
-# Version: 1.3
+# Version: 1.4
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ function changed() {
 }
 
 echo "otel=$(changed '^(otel/(cluster|node)/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
-echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|lib/obs-lib/|loki/loki/Chart\.yaml|bin/ci-grafana(-alerting|-rules)?\.sh)')"
+echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|grafana/rules-template-test/|lib/obs-lib/|loki/loki/Chart\.yaml|bin/ci-grafana(-alerting|-rules)?\.sh)')"
 echo "charts=$(changed '(^|/)(Chart\.yaml|values[^/]*\.yaml|templates/)|^grafana/grafana/|^bin/ci-chart-versions\.sh')"
 echo "scripts=$(changed '^bin/ci-')"
 echo "workflows=$(changed '^\.github/(workflows/|actionlint\.yaml)')"
