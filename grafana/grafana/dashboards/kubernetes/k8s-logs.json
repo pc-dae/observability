@@ -9,7 +9,7 @@
   ],
   "editable": false,
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -165,6 +165,73 @@
         "hide": 0
       },
       {
+        "name": "level",
+        "label": "Level",
+        "type": "custom",
+        "description": "Loki's detected_level: the OTLP severity, or the level in the line's text, e.g. level=error, unknown when it has neither",
+        "query": "critical,fatal,error,warn,info,debug,trace,unknown",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "critical",
+            "value": "critical",
+            "selected": false
+          },
+          {
+            "text": "fatal",
+            "value": "fatal",
+            "selected": false
+          },
+          {
+            "text": "error",
+            "value": "error",
+            "selected": false
+          },
+          {
+            "text": "warn",
+            "value": "warn",
+            "selected": false
+          },
+          {
+            "text": "info",
+            "value": "info",
+            "selected": false
+          },
+          {
+            "text": "debug",
+            "value": "debug",
+            "selected": false
+          },
+          {
+            "text": "trace",
+            "value": "trace",
+            "selected": false
+          },
+          {
+            "text": "unknown",
+            "value": "unknown",
+            "selected": false
+          }
+        ],
+        "hide": 0
+      },
+      {
         "name": "search",
         "label": "Search",
         "type": "textbox",
@@ -203,7 +270,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "sum by (k8s_namespace_name) (count_over_time({k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" |~ \"(?i)$search\" [$__auto]))",
+          "expr": "sum by (k8s_namespace_name) (count_over_time({k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" | detected_level=~\"$level\" |~ \"(?i)$search\" [$__auto]))",
           "legendFormat": "{{k8s_namespace_name}}",
           "queryType": "range"
         }
@@ -255,7 +322,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "sum by (detected_level) (count_over_time({k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" |~ \"(?i)$search\" [$__auto]))",
+          "expr": "sum by (detected_level) (count_over_time({k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" | detected_level=~\"$level\" |~ \"(?i)$search\" [$__auto]))",
           "legendFormat": "{{detected_level}}",
           "queryType": "range"
         }
@@ -307,7 +374,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "{k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" |~ \"(?i)$search\"",
+          "expr": "{k8s_cluster_name=\"$cluster\", k8s_namespace_name=~\"$namespace\", k8s_pod_name=~\"$pod\", k8s_container_name=~\"$container\"} | log_iostream=~\"$stream\" | detected_level=~\"$level\" |~ \"(?i)$search\"",
           "queryType": "range"
         }
       ],

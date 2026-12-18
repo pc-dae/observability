@@ -13,7 +13,8 @@
 #   kubelet and node-exporter series for two clusters, and a Loki data source, Loki LOKI_VERSION, the loki chart's
 #   appVersion, with sample pod logs sent with OTLP, and checks through Grafana's API that the rules load and evaluate
 #   without error, that each fires for the series it should, with the cluster label and the annotations rendered, and
-#   for no others
+#   for no others, and that the Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable
+#   selects
 # Needs helm, yq, jq, curl and python3. Downloads promtool, Grafana, VictoriaMetrics and Loki from their
 # projects' releases, checking their checksums.
 # Usage: bin/ci-grafana-rules.sh, KEEP_WORK=1 keeps its work directory, with Grafana's and VictoriaMetrics' logs
@@ -594,6 +595,49 @@ else
         "{k8s_cluster_name=\"test\", k8s_namespace_name=\"apps\", k8s_pod_name=\"noisy\", k8s_container_name=\"app\"} | detected_level=~\"error|critical|fatal\""' "${rules_json}" >/dev/null ||
         fail "KubePodLogErrors' logs_query isn't rendered with its labels: $(jq -c '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[].annotations.logs_query]' "${rules_json}")"
 fi
+
+# The Kubernetes / Logs dashboard's Level variable selects lines on Loki's detected_level, so check its panels' queries
+# on the same logs, with its variables as Grafana substitutes them: the test logs have no log_iostream, so $stream is .*
+echo "--- the Kubernetes / Logs dashboard's queries select on level"
+logs_dashboard="${CHART}/dashboards/kubernetes/k8s-logs.json"
+# dashboard_query <panel title> <level>: the panel's query with the dashboard's variables replaced
+# shellcheck disable=SC2016
+function dashboard_query() {
+    jq -r --arg title "$1" '.panels[] | select(.title == $title) | .targets[0].expr' "${logs_dashboard}" |
+        sed -e 's/\$cluster/test/g' -e 's/\$namespace/apps/g' -e 's/\$pod/.+/g' -e 's/\$container/.+/g' \
+            -e 's/\$stream/.*/g' -e 's/\$search//g' -e 's/\[\$__auto\]/[1m]/g' -e "s/\\\$level/$2/g"
+}
+# loki_query <query>: the query's result over the last 10 minutes
+function loki_query() {
+    curl -sSfG "http://127.0.0.1:${loki_port}/loki/api/v1/query_range" --data-urlencode "query=$1" \
+        --data-urlencode "start=$(($(date +%s) - 600))000000000" --data-urlencode "limit=5000"
+}
+declare -A want_pods=(
+    ["warn"]='["chatty"]'
+    ["info"]='["calm"]'
+    ["error"]='["noisy","quiet","textual"]'
+    ["error|warn"]='["chatty","noisy","quiet","textual"]'
+    [".*"]='["calm","chatty","noisy","quiet","textual"]'
+)
+for level in "${!want_pods[@]}"; do
+    query="$(dashboard_query Logs "${level}")"
+    got="$(loki_query "${query}" | jq -c '[.data.result[].stream.k8s_pod_name] | unique')" || got="query failed"
+    [[ "${got}" == "${want_pods[${level}]}" ]] ||
+        fail "Logs panel with level ${level}: lines from pods ${got}, wanted ${want_pods[${level}]}, query ${query}"
+    query="$(dashboard_query "Log lines by level" "${level}")"
+    got="$(loki_query "${query}" | jq -c '[.data.result[].metric.detected_level] | unique')" || got="query failed"
+    want="$(jq -nc --arg l "${level}" '[$l | select(. != ".*") | splits("[|]")] | sort')"
+    [[ "${level}" == ".*" ]] && want='["error","info","warn"]'
+    [[ "${got}" == "${want}" ]] ||
+        fail "Log lines by level panel with level ${level}: levels ${got}, wanted ${want}, query ${query}"
+done
+# The other panels and the Hosts / Logs dashboard select on it the same way
+for dashboard in k8s-logs host-logs; do
+    jq -e 'all(.panels[].targets[].expr; contains("| detected_level=~\"$level\"")) and
+        ([.templating.list[] | select(.name == "level" and .multi and .includeAll and .allValue == ".*")] | length == 1)' \
+        "${CHART}/dashboards/kubernetes/${dashboard}.json" >/dev/null ||
+        fail "${dashboard}.json: not every panel selects on a multi-value \$level variable whose All is .*"
+done
 
 if ((failures > 0)); then
     echo "${failures} alerting.rules checks failed" >&2

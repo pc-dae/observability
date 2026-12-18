@@ -82,6 +82,8 @@ The files were downloaded on 30 September 2026 from these commits:
 
 `k8s-logs.json`, `k8s-events.json` and `loki/loki.json` were written for this repository.
 
+Kubernetes / Logs and Hosts / Logs select lines on their level with the **Level** variable, which filters on Loki's `detected_level`: the line's OTLP severity, or, when it has none, the level in its text, e.g. `level=error` or `"level":"error"`, or `unknown` when it has neither. Choose one or more of `critical`, `fatal`, `error`, `warn`, `info`, `debug`, `trace` and `unknown`, e.g. `error` and `critical` for a pod's problems. In Explore, or a query of your own, add `| detected_level=~"error|critical"` after the stream selector, e.g. `{k8s_cluster_name="voters", k8s_namespace_name="otel"} | detected_level="error"`. [`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh) checks the Kubernetes / Logs panels' queries on Loki with sample logs.
+
 The dashboards choose their datasource with a template variable, so they work with any Prometheus-compatible datasource without editing.
 
 Grafana's built-in Logs Drilldown app (Drilldown → Logs) lets you browse the Loki logs without a dashboard.
