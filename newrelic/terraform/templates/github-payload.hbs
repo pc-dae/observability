@@ -1,0 +1,33 @@
+{
+  "event_type": {{json eventType}},
+  "client_payload": {
+    "source": "newrelic",
+    "group": {{json issueId}},
+    "receiver": {{json receiver}},
+    "status": "{{#if issueClosedAt}}resolved{{else}}firing{{/if}}",
+    "alerts": [
+      {
+        "status": "{{#if issueClosedAt}}resolved{{else}}firing{{/if}}",
+        "fingerprint": {{json issueId}},
+        "labels": {
+          "alertname": {{json accumulations.conditionName.[0]}},
+          "severity": "{{#eq 'CRITICAL' priority}}critical{{else}}warning{{/eq}}",
+          "priority": {{json priority}},
+          "policy": {{json accumulations.policyName.[0]}},
+          "cluster": "{{#each accumulations.rawTag}}{{#eq @key 'k8s.cluster.name'}}{{escape this.[0]}}{{/eq}}{{/each}}",
+          "namespace": "{{#each accumulations.rawTag}}{{#eq @key 'k8s.namespace.name'}}{{escape this.[0]}}{{/eq}}{{/each}}",
+          "pod": "{{#each accumulations.rawTag}}{{#eq @key 'k8s.pod.name'}}{{escape this.[0]}}{{/eq}}{{/each}}"{{#each accumulations.rawTag}},
+          {{json @key}}: {{#if this.[0]}}{{json this.[0]}}{{else}}""{{/if}}{{/each}}
+        },
+        "annotations": {
+          "summary": {{json issueTitle}},
+          "description": {{#if accumulations.conditionDescription}}{{json accumulations.conditionDescription.[0]}}{{else}}""{{/if}},
+          "runbook_url": {{#if accumulations.runbookUrl}}{{json accumulations.runbookUrl.[0]}}{{else}}""{{/if}}
+        },
+        "startsAt": {{json createdAt}},
+        "endsAt": {{#if issueClosedAt}}{{json issueClosedAt}}{{else}}""{{/if}},
+        "generatorURL": {{json issuePageUrl}}
+      }
+    ]
+  }
+}

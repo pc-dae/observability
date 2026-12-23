@@ -1,0 +1,35 @@
+# Applies ../terraform from the app's GitRepository, ${appName} in flux-system, with tofu-controller. Its state is in the
+# tfstate-default-${appName}-newrelic Secret in flux-system, tofu-controller's default backend. Recreating the cluster
+# loses it, and applying again would create a second set of dashboards, policies and workflows in New Relic: destroy
+# them first, see ../terraform/README.md.
+apiVersion: infra.contrib.fluxcd.io/v1alpha2
+kind: Terraform
+metadata:
+  name: ${appName}-newrelic
+  namespace: flux-system
+spec:
+  interval: 30m
+  retryInterval: 2m
+  approvePlan: auto
+  # The plan is written to the tfplan-default-${appName}-newrelic ConfigMap
+  storeReadablePlan: human
+  # Deleting this object deletes the dashboards, alert conditions and workflows in New Relic
+  destroyResourcesOnDeletion: true
+  path: ./newrelic/terraform
+  sourceRef:
+    kind: GitRepository
+    name: ${appName}
+    namespace: flux-system
+  varsFrom:
+    # account_id, api_key and github_token, see tf-vars.yaml
+    - kind: Secret
+      name: ${appName}-tf-vars
+  vars:
+    # The alerts go to this cluster's configuration repository, as its Grafana's do. They go to GitHub once the
+    # tf-vars secret has a github_token
+    - name: github
+      value:
+        repositories:
+          - name: ${GitHubRepo}
+            repository: ${GitHubOrg}/${GitHubRepo}
+        default: ${GitHubRepo}
