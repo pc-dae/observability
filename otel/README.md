@@ -71,11 +71,32 @@ Enable the targets in the `targets` values of each chart. The gateway exports to
 
 | Target | Default | Receives |
 | --- | --- | --- |
-| `newrelic` | enabled | Metrics and Kubernetes events, after the New Relic specific processing. Set `endpoint` in otel-gateway |
+| `newrelic` | enabled | Metrics and Kubernetes events, after the New Relic specific processing. Set `endpoint` in otel-gateway. With `logs.enabled`, the logs too, see [New Relic logs](#new-relic-logs) |
 | `splunk` | enabled | Container logs, when `logging.enabled` is also true (otel-gateway). Set `endpoint` and `index` in otel-gateway |
 | `victoriametrics` | disabled | Prometheus format metrics: kube-state-metrics, cAdvisor, kubelet `/metrics`, node-exporter, API server, CoreDNS, VictoriaMetrics, Loki and the collectors' own metrics |
 | `mimir` | disabled | otel-gateway only, the same Prometheus format metrics as `victoriametrics`, sent to Mimir by a separate pipeline using OTLP, see [Mimir](#mimir) |
 | `loki` | disabled | Container logs and Kubernetes events |
+
+### New Relic logs
+
+`targets.newrelic.logs.enabled` sends the logs to New Relic as well as the metrics and events. It is off by default, and the New Relic output doesn't change while it is off. New Relic takes the same logs as Splunk and Loki: the container logs, and on OpenShift the ClusterLogForwarder's application, infrastructure and, with `auditLogging`, audit and control plane logs. It needs `targets.newrelic.enabled` and the `newrelic-key` secret, the logs use the same licence key as the metrics.
+
+| Chart | Set | Effect |
+| --- | --- | --- |
+| otel-node | `targets.newrelic.logs.enabled: true` | Sends the container logs to the gateway, also when Splunk and Loki are disabled |
+| otel-gateway | `targets.newrelic.logs.enabled: true` | The `logs/newrelic_logs` pipeline gets the logs the Splunk and Loki pipelines get. In `mode: direct` its `otlp_http/newrelic_container_logs` exporter sends them to `targets.newrelic.endpoint`, port 4318, in `mode: forward` `otlp_http/forward_newrelic_container_logs` sends them to the forwarder's `newrelic-logs` endpoint |
+| otel-forwarder | `targets.newrelic.logs.enabled: true` | Sends what the `newrelic-logs` endpoint receives, the logs and the Kubernetes events, with `otlp_http/newrelic_logs`, rather than the metrics' `otlp_http/newrelic` |
+| host-config | `targets.newrelic.logs.enabled: true` | Sends the journald or Windows Event Log logs to New Relic, `otlp_http/newrelic_logs` in `mode: direct`, or to the forwarder's `newrelic-logs` endpoint in `mode: forward` |
+
+The logs have a pipeline, exporter and persistent queue of their own, in the logs store, so New Relic being slow or down doesn't hold up Splunk, Loki or the New Relic metrics. The queue is sized from `logs.newrelic.MiBPerMinute`, and the gateway's and forwarder's logs PVC grows with it.
+
+The gateway's `resource/newrelic_logs` processor removes the Splunk attributes otel-node adds when `targets.splunk` is enabled, `com.splunk.source` and `com.splunk.sourcetype`, and sets `k8s.cluster.name` and `cluster.role`. `resource/chart` adds the gateway's version, and with `hostSuffix` the node names have the suffix, as in Splunk. In New Relic, query them with NRQL, e.g.:
+
+```sql
+SELECT * FROM Log WHERE k8s.cluster.name = 'voters' AND k8s.namespace.name = 'voters' SINCE 30 minutes ago
+```
+
+`bin/ci-otel-collectors.sh`, run by CI, validates the configs with the logs on in each mode, checks the pipelines, and sends a sample container log through the rendered processor and exporter to a local server.
 
 ### Mimir
 

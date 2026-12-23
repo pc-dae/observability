@@ -7,6 +7,8 @@
 {{- $vm := .Values.targets.victoriametrics.enabled }}
 {{- $mimir := dig "mimir" "enabled" false .Values.targets }}
 {{- $loki := .Values.targets.loki.enabled }}
+{{- /* The host logs to New Relic as well, when targets.newrelic.logs is enabled */}}
+{{- $nrLogs := and $nr (dig "logs" "enabled" false (default dict .Values.targets.newrelic)) }}
 {{- /* Host metrics in Prometheus format, for VictoriaMetrics and Mimir, as the node collectors send them */}}
 {{- $promMetrics := or $vm $mimir }}
 {{- $forward := or (eq .Values.mode "both") (eq .Values.mode "forward") }}
@@ -40,6 +42,7 @@
 {{- if $promMetrics }}{{- $promExporters = append $promExporters "otlp_http/forward_victoriametrics" }}{{- end }}
 {{- if $splunk }}{{- $logExporters = append $logExporters "otlp_http/forward_logs" }}{{- end }}
 {{- if $loki }}{{- $logExporters = append $logExporters "otlp_http/forward_loki" }}{{- end }}
+{{- if $nrLogs }}{{- $logExporters = append $logExporters "otlp_http/forward_newrelic_logs" }}{{- end }}
 {{- end }}
 {{- if $direct }}
 {{- if $nr }}{{- $nrExporters = append $nrExporters "otlp_http/newrelic" }}{{- end }}
@@ -47,6 +50,7 @@
 {{- if $mimir }}{{- $promExporters = append $promExporters "otlp_http/mimir" }}{{- end }}
 {{- if $splunk }}{{- $logExporters = append $logExporters "splunk_hec" }}{{- end }}
 {{- if $loki }}{{- $logExporters = append $logExporters "otlp_http/loki" }}{{- end }}
+{{- if $nrLogs }}{{- $logExporters = append $logExporters "otlp_http/newrelic_logs" }}{{- end }}
 {{- end }}
 {{- $debugPath := .Values.paths.debug }}
 extensions:
@@ -527,10 +531,12 @@ exporters:
   {{- if $promMetrics }}{{- $forwarders = append $forwarders (dict "id" "forward_victoriametrics" "endpoint" "victoriametrics" "storage" "metrics" "MiBPerMinute" (dig "victoriametrics" "MiBPerMinute" $metricsMiBPerMinute $metrics) "settings" $metrics) }}{{- end }}
   {{- if $splunk }}{{- $forwarders = append $forwarders (dict "id" "forward_logs" "endpoint" "logs" "storage" "logs" "MiBPerMinute" $logsMiBPerMinute "settings" $logs) }}{{- end }}
   {{- if $loki }}{{- $forwarders = append $forwarders (dict "id" "forward_loki" "endpoint" "loki" "storage" "logs" "MiBPerMinute" (dig "loki" "MiBPerMinute" $logsMiBPerMinute $logs) "settings" $logs) }}{{- end }}
+  {{- /* The forwarder's newrelic-logs endpoint, which the gateways send the Kubernetes events to, has no forwarder- prefix */}}
+  {{- if $nrLogs }}{{- $forwarders = append $forwarders (dict "id" "forward_newrelic_logs" "endpoint" "newrelic-logs" "host" "newrelic-logs" "storage" "logs" "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "settings" $logs) }}{{- end }}
   {{- range $forwarders }}
   # The forwarder's {{ .endpoint }} endpoint
   otlp_http/{{ .id }}:
-    endpoint: {{ printf "https://%s-forwarder-%s.%s" $.Values.otelNamespace .endpoint $mceDnsSuffix | quote }}
+    endpoint: {{ printf "https://%s-%s.%s" $.Values.otelNamespace (default (printf "forwarder-%s" .endpoint) .host) $mceDnsSuffix | quote }}
     {{- with $.Values.forwarder.caFile }}
     tls:
       ca_file: {{ . | squote }}
@@ -601,6 +607,30 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $metrics.initialInterval }}
       max_interval: {{ default "30s" $metrics.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
+  {{- if $nrLogs }}
+  # The host logs to New Relic, with a queue of their own, sized for logs
+  otlp_http/newrelic_logs:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default 4 $logs.consumers | int }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 

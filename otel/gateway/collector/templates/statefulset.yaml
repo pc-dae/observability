@@ -25,6 +25,10 @@
 {{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
 {{- end -}}
+{{- if (and .Values.targets.newrelic.enabled (dig "logs" "enabled" false (default dict .Values.targets.newrelic))) -}}
+{{- /* The New Relic logs exporter, otlp_http/newrelic_container_logs or, in forward mode, otlp_http/forward_newrelic_container_logs */ -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
+{{- end -}}
 {{- $metricsStoreQueueBytes := 0 -}}
 {{- if .Values.targets.newrelic.enabled -}}
 {{- if eq .Values.mode "forward" -}}

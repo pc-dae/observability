@@ -46,6 +46,8 @@ logs:
   MiBPerMinute: 1.0666666666666667 # 64Mi / 60m, shared default, per-exporter overrides below
   loki:
     MiBPerMinute: 1.0666666666666667
+  newrelic: # otlp_http/newrelic_logs or otlp_http/forward_newrelic_logs, when targets.newrelic.logs.enabled is true
+    MiBPerMinute: 1.0666666666666667
   consumers: 4
   initialInterval: 5s
   maxInterval: 30s
@@ -124,10 +126,14 @@ debug:
 #   splunk: logs, to the forwarder-logs endpoint
 #   victoriametrics and mimir: host metrics in Prometheus format, to the forwarder-victoriametrics endpoint
 #   loki: logs, to the forwarder-loki endpoint
+#   newrelic.logs: logs to New Relic as well, to the forwarder's newrelic-logs endpoint, set targets.newrelic.logs in
+#     the forwarder too
 targets:
   newrelic:
     enabled: true
     endpoint: https://otlp.nr-data.net
+    logs:
+      enabled: false
   splunk:
     enabled: true
     endpoint: https://splunk-hec-tpc.global.dae.org

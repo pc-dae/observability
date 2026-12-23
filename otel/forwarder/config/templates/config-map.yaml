@@ -17,6 +17,9 @@
 {{- $vmProtocol := default "prometheus_remote_write" .Values.targets.victoriametrics.protocol }}
 {{- $vmUsesPersistentStorage := and $vm (eq $vmProtocol "otlp") }}
 {{- $loki := .Values.targets.loki.enabled }}
+{{- /* The gateways' and hosts' logs, received on the newrelic-logs endpoint with the Kubernetes events, to New Relic
+with a queue of their own, sized for logs */}}
+{{- $nrLogs := and $nr (dig "logs" "enabled" false (default dict .Values.targets.newrelic)) }}
 {{- $mimir := dig "mimir" "enabled" false .Values.targets }}
 {{- $mimirMiBPerMinute := float64 (dig "mimir" "MiBPerMinute" $metricsMiBPerMinute $metrics) }}
 {{- /* Prometheus format metrics, received on the forwarder-victoriametrics endpoint, written to VictoriaMetrics, Mimir
@@ -28,6 +31,7 @@ Prometheus format targets */}}
 {{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
 {{- if $splunk }}{{- $_ := set $queueGaugeExporters "splunk_hec" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $nr }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}{{- end }}
+{{- if $nrLogs }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic_logs" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $mimir }}{{- $_ := set $queueGaugeExporters "otlp_http/mimir" $mimirMiBPerMinute }}{{- end }}
 {{- if not $selfToGateway }}{{- $_ := unset $queueGaugeExporters "otlp_http/metrics" }}{{- end }}
 {{- if $loki }}{{- $_ := set $queueGaugeExporters "otlp_http/loki" (dig "loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage | float64) }}{{- end }}
@@ -270,6 +274,35 @@ exporters:
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
+  {{- if $nrLogs }}
+  # The logs and events received on the newrelic-logs endpoint. Separate from otlp_http/newrelic, so the logs have a
+  # queue of their own, sized for logs, and a backlog of logs doesn't hold up the metrics
+  otlp_http/newrelic_logs:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default 12 $logs.consumers }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
   {{- if $loki }}
   otlp_http/loki:
     endpoint: {{ .Values.targets.loki.endpoint | quote }}
@@ -438,7 +471,11 @@ service:
         - memory_limiter
         - batch/logs
       exporters:
+        {{- if $nrLogs }}
+        - otlp_http/newrelic_logs
+        {{- else }}
         - otlp_http/newrelic
+        {{- end }}
     {{- end }}
 
     {{- if $loki }}

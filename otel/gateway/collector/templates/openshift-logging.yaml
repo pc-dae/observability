@@ -1,6 +1,6 @@
 {{- /* Only forward the logs the gateway has pipelines for, the logs/clf_logs and logs/clf_audit_logs pipelines */}}
-{{- $logs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled }}
-{{- $audit := and .Values.auditLogging (or .Values.targets.splunk.enabled .Values.targets.loki.enabled) }}
+{{- $logs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled (and .Values.targets.newrelic.enabled (dig "logs" "enabled" false (default dict .Values.targets.newrelic))) }}
+{{- $audit := and .Values.auditLogging $logs }}
 {{- if and (eq .Values.clusterType "crc") $logs }}
 ---
 apiVersion: v1
