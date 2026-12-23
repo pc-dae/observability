@@ -11,7 +11,7 @@
 #   keeps: logs.namespaces, logs.excludeNamespaces and logs.excludeLines
 # Needs helm, yq and curl, installs Fluent Bit from its apt repository with sudo unless FLUENT_BIT is set to its path.
 # Usage: bin/ci-nr-agent.sh
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -32,6 +32,11 @@ function fail() {
 function install_fluent_bit() {
     # shellcheck disable=SC1091
     . /etc/os-release
+    # The runner image has no gpg, to dearmor the repository's key
+    sudo apt-get update -qq >/dev/null
+    if ! command -v gpg >/dev/null; then
+        sudo apt-get install -y -qq gnupg >/dev/null
+    fi
     curl -sSfL https://packages.fluentbit.io/fluentbit.key | gpg --dearmor >"${WORK}/fluentbit.gpg"
     sudo install -m 0644 "${WORK}/fluentbit.gpg" /usr/share/keyrings/fluentbit-keyring.gpg
     echo "deb [signed-by=/usr/share/keyrings/fluentbit-keyring.gpg] https://packages.fluentbit.io/${ID}/${VERSION_CODENAME} ${VERSION_CODENAME} main" |
