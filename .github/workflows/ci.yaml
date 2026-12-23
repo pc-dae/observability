@@ -24,6 +24,7 @@ jobs:
     outputs:
       otel: ${{ steps.changes.outputs.otel }}
       grafana: ${{ steps.changes.outputs.grafana }}
+      newrelic: ${{ steps.changes.outputs.newrelic }}
       charts: ${{ steps.changes.outputs.charts }}
       scripts: ${{ steps.changes.outputs.scripts }}
       workflows: ${{ steps.changes.outputs.workflows }}
@@ -61,6 +62,15 @@ jobs:
             grafana/rules-template-test/go.sum
       - name: Check the dashboards, the grafana chart and its alert payload
         run: bin/ci-grafana.sh
+
+  newrelic:
+    needs: changes
+    if: needs.changes.outputs.newrelic == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: tofu validate and test the New Relic Terraform, test its webhook payload, kubeconform its manifests
+        run: bin/ci-newrelic.sh
 
   charts:
     needs: changes

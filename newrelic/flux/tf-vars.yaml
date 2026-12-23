@@ -1,0 +1,20 @@
+# The Terraform variables that are secrets, the app's tf-vars secret in the configuration repository's apps.yaml, which
+# deploy-apps.sh writes to Vault: account_id, the New Relic account, api_key, a New Relic User API key, NRAK-..., and,
+# to send the alerts to GitHub, github_token, see ../terraform/README.md. The flux-system SecretStore can read
+# apps/<app>/tf-vars, see the mac-k8s README's App infrastructure
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: ${appName}-tf-vars
+  namespace: flux-system
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: SecretStore
+    name: vault
+  target:
+    name: ${appName}-tf-vars
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: ${vaultSecretsPrefix:=}apps/${appName}/tf-vars

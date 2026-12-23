@@ -16,6 +16,10 @@ tf/alerts/terraform.tfstate
 tf/alerts/terraform.tfstate.backup
 tf/alerts/terraform.tfvars
 tests/newrelic/.envrc
+newrelic/terraform/.terraform.lock.hcl
+newrelic/terraform/terraform.tfstate*
+newrelic/terraform/*.tfvars
+node_modules
 data
 observability.code-workspace
 work
