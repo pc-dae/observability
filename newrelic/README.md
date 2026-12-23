@@ -112,7 +112,7 @@ Set `global.corp` to use a mirror registry, an image pull secret, a proxy and ad
 
 Both charts were rendered with `helm template` for Kind and crc. nr-agent is deployed by pc-dae-gitops; nr-otel hasn't been deployed yet.
 
-[`bin/ci-nr-agent.sh`](../bin/ci-nr-agent.sh) checks nr-agent in CI: it renders the chart, and nri-bundle with its HelmRelease's values, for Kind, crc, `logs.namespaces`, no logs filters and the corporate settings, checks the settings in [Sending less data](#sending-less-data), validates the Fluent Bit config with `fluent-bit --dry-run`, and runs the rendered input and filter in Fluent Bit, the version the newrelic-logging image is built on, on sample container log files, checking which lines it keeps. It installs Fluent Bit from its apt repository with `sudo`, set `FLUENT_BIT` to use your own. Run it with `bin/ci-nr-agent.sh`.
+[`bin/ci-nr-agent.sh`](../bin/ci-nr-agent.sh) checks nr-agent in CI: it renders the chart, and nri-bundle with its HelmRelease's values, for Kind, crc, `logs.namespaces`, no logs filters and the corporate settings, checks the settings in [Sending less data](#sending-less-data), validates the Fluent Bit config with `fluent-bit --dry-run`, and runs the rendered input and filter in Fluent Bit, the version the newrelic-logging image is built on, on sample container log files, checking which lines it keeps. It downloads Fluent Bit and the libraries it needs from the apt repositories, without root, as the CI runners can't use `sudo`, set `FLUENT_BIT` to use your own. Run it with `bin/ci-nr-agent.sh`.
 
 ## AI generation disclosure
 

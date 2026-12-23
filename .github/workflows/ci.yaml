@@ -69,7 +69,7 @@ jobs:
     runs-on: pc-dae-observability-runners
     steps:
       - uses: actions/checkout@v4
-      # Installs Fluent Bit from its apt repository, packages.fluentbit.io, and pulls nri-bundle from New Relic's Helm
+      # Downloads Fluent Bit from its apt repository, packages.fluentbit.io, and pulls nri-bundle from New Relic's Helm
       # repository
       - name: Render nr-agent and nri-bundle, check the data reduction settings and run the logs filters in Fluent Bit
         run: bin/ci-nr-agent.sh
