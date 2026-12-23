@@ -8,11 +8,12 @@
 # - mimir: the mimir chart, bin/ci-mimir.sh
 # - victoria_metrics: the victoria-metrics chart, bin/ci-victoria-metrics.sh
 # - newrelic: the New Relic Terraform and its tofu-controller manifests, bin/ci-newrelic.sh
+# - nragent: the nr-agent chart, its logs and data reduction settings, bin/ci-nr-agent.sh
 # - charts: any Helm chart's version, bin/ci-chart-versions.sh
 # - scripts: the CI scripts, shellcheck
 # - workflows: the GitHub workflows, actionlint
 # Usage: bin/ci-changes.sh <base commit> [<head commit>]
-# Version: 1.9
+# Version: 1.10
 
 set -euo pipefail
 
@@ -35,6 +36,7 @@ echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|grafana/rules-
 echo "mimir=$(changed '^(mimir/mimir/|lib/obs-lib/|bin/ci-mimir\.sh)')"
 echo "victoria_metrics=$(changed '^(victoria-metrics/victoria-metrics/|lib/obs-lib/|bin/ci-victoria-metrics\.sh)')"
 echo "newrelic=$(changed '^(newrelic/(terraform|flux)/|bin/ci-newrelic\.sh)')"
+echo "nragent=$(changed '^(newrelic/nr-agent/|lib/obs-lib/|bin/ci-nr-agent\.sh)')"
 echo "charts=$(changed '(^|/)(Chart\.yaml|values[^/]*\.yaml|templates/)|^grafana/grafana/|^bin/ci-chart-versions\.sh')"
 echo "scripts=$(changed '^bin/ci-')"
 echo "workflows=$(changed '^\.github/(workflows/|actionlint\.yaml)')"
