@@ -12,7 +12,7 @@
 # Needs helm, yq, curl, apt-get and dpkg-deb. Downloads Fluent Bit from its apt repository, without root, unless
 # FLUENT_BIT is set to its path.
 # Usage: bin/ci-nr-agent.sh
-# Version: 1.2
+# Version: 1.3
 
 set -euo pipefail
 
@@ -40,18 +40,20 @@ function install_fluent_bit() {
     # shellcheck disable=SC1091
     . /etc/os-release
     mkdir -p "${apt}/lists/partial" "${apt}/archives/partial" "${apt}/debs" "${root}"
-    curl -sSfL -o "${apt}/fluentbit.asc" https://packages.fluentbit.io/fluentbit.key
+    curl -sSfL --max-time 60 --retry 3 -o "${apt}/fluentbit.asc" https://packages.fluentbit.io/fluentbit.key
     {
         grep -hsE '^deb ' /etc/apt/sources.list /etc/apt/sources.list.d/*.list | grep -v packages.fluentbit.io || true
         echo "deb [signed-by=${apt}/fluentbit.asc] https://packages.fluentbit.io/${ID}/${VERSION_CODENAME} ${VERSION_CODENAME} main"
     } >"${apt}/sources.list"
     local options=(-o "Dir::State::Lists=${apt}/lists" -o "Dir::Cache::Archives=${apt}/archives"
         -o "Dir::Cache=${apt}" -o "Dir::Etc::SourceList=${apt}/sources.list" -o "Dir::Etc::SourceParts=/dev/null"
-        -o Debug::NoLocking=1 -o APT::Sandbox::User="$(id -un)")
+        -o Debug::NoLocking=1 -o APT::Sandbox::User="$(id -un)" -o Acquire::http::Timeout=30
+        -o Acquire::https::Timeout=30 -o Acquire::Retries=3)
     echo 'Dir::Etc::Parts "/dev/null";' >"${apt}/apt.conf"
     export APT_CONFIG="${apt}/apt.conf"
-    apt-get "${options[@]}" -qq update >/dev/null
-    (cd "${apt}/debs" && apt-get "${options[@]}" -qq download "fluent-bit=${FLUENT_BIT_VERSION}" libpq5 libyaml-0-2 >/dev/null)
+    echo "Downloading Fluent Bit ${FLUENT_BIT_VERSION}"
+    timeout 300 apt-get "${options[@]}" -qq update >/dev/null
+    (cd "${apt}/debs" && timeout 300 apt-get "${options[@]}" -qq download "fluent-bit=${FLUENT_BIT_VERSION}" libpq5 libyaml-0-2 >/dev/null)
     for deb in "${apt}/debs"/*.deb; do
         dpkg-deb -x "${deb}" "${root}"
     done
@@ -70,13 +72,15 @@ helm dependency build "${CHART}" >/dev/null
 # The upstream chart, at the version the HelmRelease deploys
 upstream_version="$(yq '.upstream.nri-bundle.version' "${CHART}/values.yaml")"
 upstream_repo="$(yq '.upstream.nri-bundle.repository' "${CHART}/values.yaml")"
-helm pull nri-bundle --repo "${upstream_repo}" --version "${upstream_version}" --untar --untardir "${WORK}/upstream"
+echo "Pulling nri-bundle ${upstream_version}"
+timeout 300 helm pull nri-bundle --repo "${upstream_repo}" --version "${upstream_version}" --untar --untardir "${WORK}/upstream"
 
 # Renders nr-agent with the given arguments, then the upstream chart with its HelmRelease's values, into
 # ${WORK}/<name>.yaml and ${WORK}/<name>-upstream.yaml
 function render() {
     local name="$1"
     shift
+    echo "Checking ${name}"
     if ! helm template nr-agent "${CHART}" -n newrelic --set nri-bundle.global.cluster=ci "$@" >"${WORK}/${name}.yaml"; then
         fail "${name}: nr-agent doesn't render"
         return 1
@@ -129,7 +133,7 @@ function dry_run() {
     grep -q '^    Name           newrelic$' <(fluent_bit_conf "${name}") || fail "${name}: there's no New Relic output"
     printf '\n[OUTPUT]\n    Name   null\n    Match  *\n' >>"${dir}/fluent-bit.conf"
     : >"${dir}/parsers.conf"
-    if ! (cd "${dir}" && env PATH="${WORK}/logs/*.log" LOG_LEVEL=info LOG_PARSER=cri,docker FB_DB="${dir}/fb.db" \
+    if ! (cd "${dir}" && timeout -k 5 30 env PATH="${WORK}/logs/*.log" LOG_LEVEL=info LOG_PARSER=cri,docker FB_DB="${dir}/fb.db" \
         K8S_BUFFER_SIZE=32k K8S_LOGGING_EXCLUDE=false CLUSTER_NAME=ci LICENSE_KEY=x ENDPOINT=https://example.com \
         LOW_DATA_MODE=true SEND_OUTPUT_PLUGIN_METRICS=false RETRY_LIMIT=5 \
         "${FLUENT_BIT}" --dry-run -c fluent-bit.conf >"${dir}/out.txt" 2>&1); then
@@ -178,7 +182,7 @@ function run_filters() {
         printf '[OUTPUT]\n    Name    file\n    Match   *\n    Path    %s\n    File    out.txt\n    Format  template\n    Template {log}\n' "${dir}"
     } >"${dir}/fluent-bit.conf"
     : >"${dir}/parsers.conf"
-    (cd "${dir}" && timeout 8 env PATH="${PATH_GLOB:-${WORK}/logs/*.log}" LOG_PARSER=cri,docker \
+    (cd "${dir}" && timeout -k 5 8 env PATH="${PATH_GLOB:-${WORK}/logs/*.log}" LOG_PARSER=cri,docker \
         "${FLUENT_BIT}" -c fluent-bit.conf >"${dir}/fluent-bit.log" 2>&1) || true
     local kept
     kept="$(cut -d' ' -f1-3 "${dir}/out.txt" 2>/dev/null | sort | tr '\n' ',' || true)"
