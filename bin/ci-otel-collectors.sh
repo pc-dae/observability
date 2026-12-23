@@ -17,9 +17,12 @@
 #   or the health check fails
 # - runs the copy-utilities init container command of otel-gateway, otel-cluster, otel-node and otel-forwarder, as
 #   rendered, twice on the same directory, as the kubelet does after a node restart, and checks both runs succeed
+# - checks otel-gateway's targets.newrelic.lowDataMode: off by default with an unchanged config, its processors only in
+#   the New Relic pipelines, an invalid minSeverity fails, and runs its filters in otelcol-contrib on sample metrics
+#   and logs, checking which are sent to New Relic
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.3
+# Version: 1.4
 
 set -euo pipefail
 
@@ -35,9 +38,11 @@ function fail() {
 
 # The collector version the charts deploy
 version="$(yq '.imageVersion' "${ROOT}/otel/cluster/collector/values.yaml")"
-if [[ "$(yq '.imageVersion' "${ROOT}/otel/node/collector/values.yaml")" != "${version}" ]]; then
-    fail "otel-cluster and otel-node deploy different collector versions"
-fi
+for chart in node gateway; do
+    if [[ "$(yq '.imageVersion' "${ROOT}/otel/${chart}/collector/values.yaml")" != "${version}" ]]; then
+        fail "otel-cluster and otel-${chart} deploy different collector versions"
+    fi
+done
 
 function install_otelcol() {
     local arch tarball
@@ -74,7 +79,7 @@ rules:
     scale_by: 4
 EOF
 
-for chart in otel/cluster/collector otel/node/collector; do
+for chart in otel/cluster/collector otel/node/collector otel/gateway/collector; do
     helm dependency build "${ROOT}/${chart}" >/dev/null
 done
 
@@ -155,10 +160,10 @@ function resource_metrics() {
 EOF
 }
 
-# run_processor <config> <processor> <input>: runs the rendered processor on the OTLP JSON input, writes the output
-# to ${WORK}/<processor's name>.out.json
+# run_processor <config> <processor> <input> [<signal>]: runs the rendered processor on the OTLP JSON input, metrics
+# unless signal is logs, writes the output to ${WORK}/<processor's name, without its type>.out.json
 function run_processor() {
-    local config="$1" processor="$2" input="$3" name="${2#transform/}"
+    local config="$1" processor="$2" input="$3" signal="${4:-metrics}" name="${2#*/}"
     local dir="${WORK}/${name}"
     mkdir -p "${dir}"
     cp "${input}" "${dir}/input.json"
@@ -178,7 +183,7 @@ service:
     metrics:
       level: none
   pipelines:
-    metrics:
+    ${signal}:
       receivers: [otlpjsonfile]
       processors: [${processor}]
       exporters: [file]
@@ -611,6 +616,88 @@ copy_utilities otel/gateway/collector gateway "${gateway[@]}"
 copy_utilities otel/cluster/collector cluster "${common[@]}" --set clusterType=k8s
 copy_utilities otel/node/collector node "${common[@]}" --set clusterType=k8s
 copy_utilities otel/forwarder/collector forwarder "${common[@]}" --set mceDnsSuffix=example.com
+
+echo "Checking otel-gateway's targets.newrelic.lowDataMode"
+render otel/gateway/collector gateway-nr "${common[@]}"
+render otel/gateway/collector gateway-nr-ldm-off "${common[@]}" --set targets.newrelic.lowDataMode.enabled=false
+if ! diff -u "${WORK}/gateway-nr.yaml" "${WORK}/gateway-nr-ldm-off.yaml" >&2; then
+    fail "targets.newrelic.lowDataMode.enabled=false changes the otel-gateway config"
+fi
+if grep -q 'newrelic_low_data' "${WORK}/gateway-nr.yaml"; then
+    fail "gateway-nr: low data mode processors are configured with lowDataMode off, the default"
+fi
+render otel/gateway/collector gateway-nr-vm-loki-ldm "${common[@]}" --set targets.victoriametrics.enabled=true \
+    --set targets.loki.enabled=true --set targets.newrelic.lowDataMode.enabled=true
+render otel/gateway/collector gateway-forward-ldm "${common[@]}" --set mode=forward --set mceDnsSuffix=ci.local \
+    --set targets.newrelic.lowDataMode.enabled=true
+render otel/gateway/collector gateway-vm-ldm "${common[@]}" --set targets.newrelic.enabled=false \
+    --set targets.victoriametrics.enabled=true --set targets.newrelic.lowDataMode.enabled=true
+if grep -q 'newrelic_low_data' "${WORK}/gateway-vm-ldm.yaml"; then
+    fail "gateway-vm-ldm: low data mode processors are configured without targets.newrelic"
+fi
+# pipelines_with <config> <processor>: the pipelines the processor is in
+function pipelines_with() {
+    P="$2" yq '.service.pipelines | to_entries | .[] | select(.value.processors[] == env(P)) | .key' \
+        "${WORK}/$1.yaml" | sort -u | tr '\n' ' '
+}
+for config in gateway-nr-vm-loki-ldm gateway-forward-ldm; do
+    for want in "filter/newrelic_low_data_metrics=metrics/nr " "interval/newrelic_low_data=metrics/nr " \
+        "filter/newrelic_low_data_logs=logs/k8s_events_newrelic "; do
+        processor="${want%%=*}"
+        got="$(pipelines_with "${config}" "${processor}")"
+        if [[ "${got}" != "${want#*=}" ]]; then
+            fail "${config}: ${processor} is in pipelines '${got}', want '${want#*=}'"
+        fi
+    done
+    # The interval processor is last but the batch processor, after the New Relic attribute processors
+    got="$(yq '.service.pipelines["metrics/nr"].processors | .[length - 2]' "${WORK}/${config}.yaml")"
+    if [[ "${got}" != "interval/newrelic_low_data" ]]; then
+        fail "${config}: metrics/nr's last processor but one is '${got}', want interval/newrelic_low_data"
+    fi
+done
+render otel/gateway/collector gateway-nr-ldm-nointerval "${common[@]}" --set targets.newrelic.lowDataMode.enabled=true \
+    --set targets.newrelic.lowDataMode.metricsInterval= --set 'targets.newrelic.lowDataMode.dropMetrics=null'
+if [[ "$(pipelines_with gateway-nr-ldm-nointerval interval/newrelic_low_data)$(pipelines_with gateway-nr-ldm-nointerval filter/newrelic_low_data_metrics)" != "" ]]; then
+    fail "gateway-nr-ldm-nointerval: the metrics processors are used without metricsInterval and dropMetrics"
+fi
+if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${common[@]}" \
+    --set targets.newrelic.lowDataMode.enabled=true --set targets.newrelic.lowDataMode.logs.minSeverity=LOUD >/dev/null 2>&1; then
+    fail "targets.newrelic.lowDataMode.logs.minSeverity=LOUD renders, want an error"
+fi
+
+echo "Running filter/newrelic_low_data_metrics on sample metrics"
+jq -nc '{resourceMetrics: [{resource: {attributes: []}, scopeMetrics: [{metrics: [
+    "apiserver_request_total", "etcd_request_duration_seconds", "workqueue_depth", "go_goroutines",
+    "process_cpu_seconds_total", "process.cpu.utilization", "k8s.pod.cpu.usage", "kube_pod_info",
+    "container_cpu_usage_seconds_total", "otelcol_exporter_queue_size"] |
+    map({name: ., gauge: {dataPoints: [{timeUnixNano: "1700000000000000000", asDouble: 1}]}})}]}]}' \
+    > "${WORK}/ldm-metrics-input.json"
+if run_processor gateway-nr-vm-loki-ldm filter/newrelic_low_data_metrics "${WORK}/ldm-metrics-input.json"; then
+    got="$(jq -r '.resourceMetrics[].scopeMetrics[].metrics[].name' "${WORK}/newrelic_low_data_metrics.out.json" | sort | tr '\n' ' ')"
+    want="container_cpu_usage_seconds_total k8s.pod.cpu.usage kube_pod_info otelcol_exporter_queue_size process.cpu.utilization "
+    if [[ "${got}" != "${want}" ]]; then
+        fail "filter/newrelic_low_data_metrics: sent '${got}', want '${want}'"
+    fi
+fi
+
+echo "Running filter/newrelic_low_data_logs on sample logs and Kubernetes events"
+# Each record's id attribute names it, its body is the text. Severity number 9 is INFO, 13 WARN, 17 ERROR, 0 none
+jq -nc '{resourceLogs: [{resource: {attributes: []}, scopeLogs: [{logRecords: [
+    ["normal-event", 9, "Normal"], ["warning-event", 13, "Warning"], ["error", 17, "ERROR"], ["debug", 5, "DEBUG"],
+    ["unparsed-info", 0, "INFO started"], ["unparsed-error", 0, "level=error msg=failed"],
+    ["unparsed-warning", 0, "Warning: deprecated"], ["unparsed-exception", 0, "java.lang.NullPointerException"],
+    ["unparsed-terrorist", 0, "terrorist"]] |
+    map({timeUnixNano: "1700000000000000000", severityNumber: .[1], severityText: .[2],
+         body: {stringValue: .[2]}, attributes: [{key: "id", value: {stringValue: .[0]}}]})}]}]}' \
+    > "${WORK}/ldm-logs-input.json"
+if run_processor gateway-nr-vm-loki-ldm filter/newrelic_low_data_logs "${WORK}/ldm-logs-input.json" logs; then
+    got="$(jq -r '.resourceLogs[].scopeLogs[].logRecords[].attributes[] | select(.key == "id") | .value.stringValue' \
+        "${WORK}/newrelic_low_data_logs.out.json" | sort | tr '\n' ' ')"
+    want="error unparsed-error unparsed-exception unparsed-warning warning-event "
+    if [[ "${got}" != "${want}" ]]; then
+        fail "filter/newrelic_low_data_logs: sent '${got}', want '${want}'"
+    fi
+fi
 
 if ((failures > 0)); then
     echo "${failures} check(s) failed" >&2

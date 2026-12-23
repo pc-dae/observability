@@ -15,6 +15,15 @@
 {{- $lokiMiBPerMinute := float64 $lokiStorage.MiBPerMinute }}
 {{- $queueGaugeExporters := dict }}
 {{- $nr := .Values.targets.newrelic.enabled }}
+{{- /* targets.newrelic.lowDataMode: sends less to New Relic, e.g. for an account with an ingest limit. The other targets
+get everything */}}
+{{- $nrLowDataValues := default dict .Values.targets.newrelic.lowDataMode }}
+{{- $nrLowData := and $nr (dig "enabled" false $nrLowDataValues) }}
+{{- $nrLowDataLogs := default dict $nrLowDataValues.logs }}
+{{- $nrLowDataSeverity := upper (default "WARN" $nrLowDataLogs.minSeverity) }}
+{{- if and $nrLowData (not (has $nrLowDataSeverity (list "TRACE" "DEBUG" "INFO" "WARN" "ERROR" "FATAL"))) }}
+{{- fail (printf "targets.newrelic.lowDataMode.logs.minSeverity is %s, it must be one of TRACE, DEBUG, INFO, WARN, ERROR and FATAL" $nrLowDataSeverity) }}
+{{- end }}
 {{- $splunk := .Values.targets.splunk.enabled }}
 {{- $vmValues := default dict .Values.targets.victoriametrics }}
 {{- $vmWal := default dict $vmValues.wal }}
@@ -583,6 +592,31 @@ processors:
           - set(attributes["process.executable.name"], "Python Application")       where IsMatch(attributes["process.executable.name"], "^python")
           - set(attributes["process.executable.name"], "Ruby Application")         where attributes["process.executable.name"] == "ruby"
           - set(attributes["process.executable.name"], ".NET Application")         where attributes["process.executable.name"] == "dotnet"
+
+  {{- if $nrLowData }}
+  # targets.newrelic.lowDataMode, in the New Relic pipelines only
+  {{- with $nrLowDataValues.dropMetrics }}
+  filter/newrelic_low_data_metrics: # The metrics not sent to New Relic
+    error_mode: ignore
+    {{- include "otel.dropMetricsFilter" . | nindent 4 }}
+  {{- end }}
+  {{- with $nrLowDataValues.metricsInterval }}
+  # Sends each series' latest value once per interval, rather than every collection. Delta and non-monotonic sums
+  # aren't aggregated, they are passed on as they arrive
+  interval/newrelic_low_data:
+    interval: {{ . }}
+  {{- end }}
+  # Drops logs and Kubernetes events below minSeverity. Normal events have severity INFO and Warning events WARN. Logs
+  # without a severity, e.g. unparsed container logs, are only kept when their body matches keepUnknownSeverityMatching
+  filter/newrelic_low_data_logs:
+    error_mode: ignore
+    logs:
+      log_record:
+        - {{ printf "log.severity_number > SEVERITY_NUMBER_UNSPECIFIED and log.severity_number < SEVERITY_NUMBER_%s" $nrLowDataSeverity | quote }}
+        {{- with $nrLowDataLogs.keepUnknownSeverityMatching }}
+        - {{ printf "log.severity_number == SEVERITY_NUMBER_UNSPECIFIED and not IsMatch(String(log.body), %s)" (toJson .) | quote }}
+        {{- end }}
+  {{- end }}
 
   # Used by k8s_events_newrelic pipeline
 
@@ -1172,6 +1206,9 @@ service:
         {{- if .Values.debug.enabled }}
         - transform/add_pipeline_nr
         {{- end }}
+        {{- if and $nrLowData $nrLowDataValues.dropMetrics }}
+        - filter/newrelic_low_data_metrics
+        {{- end }}
         - attributes
         - resource
         - resource/newrelic
@@ -1184,6 +1221,9 @@ service:
         - transform/node_name_suffix
         - transform/kube_pod_info_node_name_suffix
         - transform/kube_pod_owner_node_name_suffix
+        {{- end }}
+        {{- if and $nrLowData $nrLowDataValues.metricsInterval }}
+        - interval/newrelic_low_data
         {{- end }}
         - batch/metrics
       exporters:
@@ -1487,6 +1527,9 @@ service:
         - memory_limiter
         {{- if .Values.debug.enabled }}
         - transform/add_pipeline_k8s_events_newrelic
+        {{- end }}
+        {{- if $nrLowData }}
+        - filter/newrelic_low_data_logs
         {{- end }}
         - resource/events
         - resource/newrelic
