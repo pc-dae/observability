@@ -9,9 +9,10 @@
 #   with the New Relic output swapped for the null output, as stock Fluent Bit doesn't have it
 # - runs the rendered tail input and grep filter in Fluent Bit on sample container log files and checks which lines it
 #   keeps: logs.namespaces, logs.excludeNamespaces and logs.excludeLines
-# Needs helm, yq and curl, installs Fluent Bit from its apt repository with sudo unless FLUENT_BIT is set to its path.
+# Needs helm, yq, curl, apt-get and dpkg-deb. Downloads Fluent Bit from its apt repository, without root, unless
+# FLUENT_BIT is set to its path.
 # Usage: bin/ci-nr-agent.sh
-# Version: 1.1
+# Version: 1.2
 
 set -euo pipefail
 
@@ -29,29 +30,38 @@ function fail() {
     failures=$((failures + 1))
 }
 
+# Downloads Fluent Bit, and the libraries it needs that the runner image doesn't have, with apt-get as the runner's
+# user, using a state directory of its own, as the CI runners can't use sudo. apt-get checks the packages against the
+# repositories' signed indexes: Ubuntu's, with the system's keyring, and Fluent Bit's, packages.fluentbit.io, with its
+# key. APT_CONFIG skips /etc/apt/apt.conf.d, whose docker-clean hook would clean the system's cache. The packages are
+# extracted into ${WORK}/fluent-bit and the libraries found with LD_LIBRARY_PATH.
 function install_fluent_bit() {
+    local apt="${WORK}/apt" root="${WORK}/fluent-bit" deb
     # shellcheck disable=SC1091
     . /etc/os-release
-    # The runner image has no gpg, to dearmor the repository's key
-    sudo apt-get update -qq >/dev/null
-    if ! command -v gpg >/dev/null; then
-        sudo apt-get install -y -qq gnupg >/dev/null
-    fi
-    curl -sSfL https://packages.fluentbit.io/fluentbit.key | gpg --dearmor >"${WORK}/fluentbit.gpg"
-    sudo install -m 0644 "${WORK}/fluentbit.gpg" /usr/share/keyrings/fluentbit-keyring.gpg
-    echo "deb [signed-by=/usr/share/keyrings/fluentbit-keyring.gpg] https://packages.fluentbit.io/${ID}/${VERSION_CODENAME} ${VERSION_CODENAME} main" |
-        sudo tee /etc/apt/sources.list.d/fluent-bit.list >/dev/null
-    sudo apt-get update -qq >/dev/null
-    sudo apt-get install -y -qq --allow-downgrades "fluent-bit=${FLUENT_BIT_VERSION}" >/dev/null
-    FLUENT_BIT=/opt/fluent-bit/bin/fluent-bit
+    mkdir -p "${apt}/lists/partial" "${apt}/archives/partial" "${apt}/debs" "${root}"
+    curl -sSfL -o "${apt}/fluentbit.asc" https://packages.fluentbit.io/fluentbit.key
+    {
+        grep -hsE '^deb ' /etc/apt/sources.list /etc/apt/sources.list.d/*.list | grep -v packages.fluentbit.io || true
+        echo "deb [signed-by=${apt}/fluentbit.asc] https://packages.fluentbit.io/${ID}/${VERSION_CODENAME} ${VERSION_CODENAME} main"
+    } >"${apt}/sources.list"
+    local options=(-o "Dir::State::Lists=${apt}/lists" -o "Dir::Cache::Archives=${apt}/archives"
+        -o "Dir::Cache=${apt}" -o "Dir::Etc::SourceList=${apt}/sources.list" -o "Dir::Etc::SourceParts=/dev/null"
+        -o Debug::NoLocking=1 -o APT::Sandbox::User="$(id -un)")
+    echo 'Dir::Etc::Parts "/dev/null";' >"${apt}/apt.conf"
+    export APT_CONFIG="${apt}/apt.conf"
+    apt-get "${options[@]}" -qq update >/dev/null
+    (cd "${apt}/debs" && apt-get "${options[@]}" -qq download "fluent-bit=${FLUENT_BIT_VERSION}" libpq5 libyaml-0-2 >/dev/null)
+    for deb in "${apt}/debs"/*.deb; do
+        dpkg-deb -x "${deb}" "${root}"
+    done
+    FLUENT_BIT="${root}/opt/fluent-bit/bin/fluent-bit"
+    LD_LIBRARY_PATH="${root}/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu")${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+    export LD_LIBRARY_PATH
 }
 
 if [[ -z "${FLUENT_BIT:-}" ]]; then
-    if [[ -x /opt/fluent-bit/bin/fluent-bit ]] && /opt/fluent-bit/bin/fluent-bit --version | grep -q "v${FLUENT_BIT_VERSION}$"; then
-        FLUENT_BIT=/opt/fluent-bit/bin/fluent-bit
-    else
-        install_fluent_bit
-    fi
+    install_fluent_bit
 fi
 "${FLUENT_BIT}" --version | head -1
 
