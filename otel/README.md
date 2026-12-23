@@ -77,6 +77,36 @@ Enable the targets in the `targets` values of each chart. The gateway exports to
 | `mimir` | disabled | otel-gateway only, the same Prometheus format metrics as `victoriametrics`, sent to Mimir by a separate pipeline using OTLP, see [Mimir](#mimir) |
 | `loki` | disabled | Container logs and Kubernetes events |
 
+### New Relic low data mode
+
+For a New Relic account with an ingest limit, e.g. the free tier's 100 GB a month, set otel-gateway's `targets.newrelic.lowDataMode.enabled` to true. The gateway then sends less to New Relic. VictoriaMetrics, Mimir, Loki and Splunk still get everything, and the node and cluster collectors don't change.
+
+```yaml
+targets:
+  newrelic:
+    lowDataMode:
+      enabled: true
+      metricsInterval: 5m
+      dropMetrics: ['apiserver_.*', 'etcd_.*', 'workqueue_.*', 'rest_client_.*', 'authentication_.*', 'authorization_.*', 'scheduler_.*', 'go_.*', 'process_.*']
+      logs:
+        minSeverity: WARN
+        keepUnknownSeverityMatching: '(?i)(\b(warn(ing)?|err(or)?|fatal|panic|crit(ical)?)\b|exception)'
+```
+
+| Setting | Default | Effect | Processor |
+| --- | --- | --- | --- |
+| `metricsInterval` | `5m` | Each series' latest value is sent once per interval, rather than every collection, 60 seconds by default, so about a fifth of the data points. Applies to gauges, summaries and cumulative sums and histograms. Delta sums, e.g. kube-state-metrics' counters and the disk and network I/O, and non-monotonic sums are sent as they arrive, so their totals stay right. `""` sends every collection | `interval/newrelic_low_data`, last but `batch/metrics` in `metrics/nr` |
+| `dropMetrics` | The control plane's Prometheus metrics | Regular expressions, the metrics whose names they fully match aren't sent. New Relic's pages don't use the defaults: the API server's, etcd's, the scheduler's and the client libraries' metrics, and the Prometheus format `go_*` and `process_*` metrics, not the hostmetrics `process.*` ones. No backslashes or double quotes, use `[.]` for a dot. `[]` drops none | `filter/newrelic_low_data_metrics`, first in `metrics/nr` |
+| `logs.minSeverity` | `WARN` | Logs and Kubernetes events with a lower severity aren't sent: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`. Kubernetes' Normal events are `INFO`, its Warning events `WARN`, so only warnings are sent | `filter/newrelic_low_data_logs`, in `logs/k8s_events_newrelic` |
+| `logs.keepUnknownSeverityMatching` | warn, error, fatal, panic, critical or exception | Logs without a severity, e.g. container logs the collectors don't parse, are only sent when their body matches this regular expression. `""` sends them all | `filter/newrelic_low_data_logs` |
+
+Things to know:
+
+- The metrics' charts in New Relic have a point every 5 minutes, so use a time window of at least 30 minutes. `metrics-tests/run-tests.py`'s default 10 minute window has only one or two points, so it compares New Relic and VictoriaMetrics less well, and its control plane tests have no New Relic data.
+- The interval processor keeps each series' latest value in the gateway pod's memory until the interval ends, and a restart loses the interval's values. A gateway pod receives a node's metrics on one connection, so each series is normally aggregated by one pod. If a node collector reconnects to the other pod within an interval, that series can be sent twice in that interval.
+- The logs filter is in the New Relic logs pipelines only. When container logs are sent to New Relic, see [issue 27](https://github.com/pc-dae/observability/issues/27), add `filter/newrelic_low_data_logs` to that pipeline too, the same way.
+- To see what New Relic ingests, run `FROM NrConsumption SELECT sum(GigabytesIngested) WHERE productLine = 'DataPlatform' FACET usageMetric SINCE 1 day ago` in New Relic, before and after enabling it. `bin/ci-otel-collectors.sh` runs the filters on sample metrics and logs and checks what they send.
+
 ### Mimir
 
 otel-gateway's `targets.mimir` sends the metrics the node and cluster collectors send for VictoriaMetrics to Mimir as well, so Grafana can query either. Its `metrics/mimir` pipeline is separate from `metrics/victoriametrics`, each gets its own copy of the metrics and has its own persistent sending queue, so one backend being slow or down doesn't hold up the other.
