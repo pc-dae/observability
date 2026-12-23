@@ -5,11 +5,12 @@
 # - otel: the otel-cluster, otel-node, otel-gateway and otel-forwarder collector charts, bin/ci-otel-collectors.sh
 # - grafana: the grafana chart, its dashboards, its alert payload test, its alert rules and their template test,
 #   bin/ci-grafana.sh, and the loki chart's Chart.yaml, whose appVersion is the Loki the alert rules' test runs
+# - nragent: the nr-agent chart, its logs and data reduction settings, bin/ci-nr-agent.sh
 # - charts: any Helm chart's version, bin/ci-chart-versions.sh
 # - scripts: the CI scripts, shellcheck
 # - workflows: the GitHub workflows, actionlint
 # Usage: bin/ci-changes.sh <base commit> [<head commit>]
-# Version: 1.6
+# Version: 1.7
 
 set -euo pipefail
 
@@ -29,6 +30,7 @@ function changed() {
 
 echo "otel=$(changed '^(otel/(cluster|node|gateway|forwarder)/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
 echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|grafana/rules-template-test/|lib/obs-lib/|loki/loki/Chart\.yaml|bin/ci-grafana(-alerting|-rules)?\.sh)')"
+echo "nragent=$(changed '^(newrelic/nr-agent/|lib/obs-lib/|bin/ci-nr-agent\.sh)')"
 echo "charts=$(changed '(^|/)(Chart\.yaml|values[^/]*\.yaml|templates/)|^grafana/grafana/|^bin/ci-chart-versions\.sh')"
 echo "scripts=$(changed '^bin/ci-')"
 echo "workflows=$(changed '^\.github/(workflows/|actionlint\.yaml)')"

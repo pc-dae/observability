@@ -24,6 +24,7 @@ jobs:
     outputs:
       otel: ${{ steps.changes.outputs.otel }}
       grafana: ${{ steps.changes.outputs.grafana }}
+      nragent: ${{ steps.changes.outputs.nragent }}
       charts: ${{ steps.changes.outputs.charts }}
       scripts: ${{ steps.changes.outputs.scripts }}
       workflows: ${{ steps.changes.outputs.workflows }}
@@ -61,6 +62,17 @@ jobs:
             grafana/rules-template-test/go.sum
       - name: Check the dashboards, the grafana chart and its alert payload
         run: bin/ci-grafana.sh
+
+  nragent:
+    needs: changes
+    if: needs.changes.outputs.nragent == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      # Installs Fluent Bit from its apt repository, packages.fluentbit.io, and pulls nri-bundle from New Relic's Helm
+      # repository
+      - name: Render nr-agent and nri-bundle, check the data reduction settings and run the logs filters in Fluent Bit
+        run: bin/ci-nr-agent.sh
 
   charts:
     needs: changes
