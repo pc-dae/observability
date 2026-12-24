@@ -291,6 +291,40 @@ rules:
       k8s_pod_name="{{ $labels.pod }}", k8s_container_name="{{ $labels.container }}"} | detected_level=~"warn|warning"
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
+  # Flux objects that aren't Ready, from kube-state-metrics' custom resource state metric gotk_resource_info, see
+  # https://fluxcd.io/flux/monitoring/metrics/, one series per object, with its Ready condition's status in ready. Flux
+  # only sends an error event when a reconciliation fails, so these catch an object that stays not Ready without one,
+  # e.g. a Kustomization waiting on DependencyNotReady. Its exported_namespace label, the object's namespace, is
+  # relabelled as namespace, so the alert names it as the other rules do, when it is set. Suspended objects, which a
+  # human stopped, aren't checked.
+  - name: FluxReconciliationFailure
+    severity: warning
+    for: 10m
+    expr: >-
+      max by (cluster, customresource_kind, namespace, name) (
+        label_replace(gotk_resource_info{ready="False",suspended!="true"}, "namespace", "$1", "exported_namespace", "(.+)")
+      ) == 1
+    summary: Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is not Ready.
+    description: >-
+      Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} in cluster
+      {{ $labels.cluster }} has had its Ready condition False for 10 minutes. Run flux get all -A, or kubectl describe
+      the object, for its reason and message, e.g. DependencyNotReady, BuildFailed or a failed health check.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
+  - name: FluxReconciliationStuck
+    severity: warning
+    for: 30m
+    expr: >-
+      max by (cluster, customresource_kind, namespace, name) (
+        label_replace(gotk_resource_info{ready="Unknown",suspended!="true"}, "namespace", "$1", "exported_namespace", "(.+)")
+      ) == 1
+    summary: Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} has been reconciling for 30 minutes.
+    description: >-
+      Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} in cluster
+      {{ $labels.cluster }} has had its Ready condition Unknown, reconciliation in progress, for 30 minutes, so its
+      reconciliation is stuck. Run flux get all -A, or kubectl describe the object, and check its controller's logs.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
   # A cluster whose metrics stop arriving: its otel collectors, its kube-state-metrics or the path to the data source is
   # broken. It had kube-state-metrics' node metrics in the last 3 hours, but has none now. After 3 hours without them
   # the alert resolves, e.g. for a cluster that was removed.

@@ -79,7 +79,7 @@ func TestAnnotationsExpand(t *testing.T) {
 	l := labels{"cluster": "test", "namespace": "apps", "pod": "web-1", "container": "app", "node": "n1",
 		"deployment": "web", "statefulset": "db", "daemonset": "agent", "job_name": "batch",
 		"persistentvolumeclaim": "data", "persistentvolume": "pv-1", "phase": "Failed", "reason": "OOMKilled",
-		"owner_kind": "ReplicaSet"}
+		"owner_kind": "ReplicaSet", "customresource_kind": "Kustomization", "name": "apps"}
 	cases := map[string]data{
 		"a value":   {Labels: l, Values: map[string]value{"A": {Labels: l, Value: 0.8}, "B": {Labels: l, Value: 0.8}, "C": {Labels: l, Value: 1}}, Value: 0.8},
 		"NaN":       {Labels: l, Values: map[string]value{"A": {Labels: l, Value: math.NaN()}}, Value: math.NaN()},

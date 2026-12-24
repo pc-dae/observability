@@ -119,6 +119,7 @@ check "annotations escaped for tpl, \$ isn't, Grafana reads annotations raw" "${
 check "the math expression, which Grafana reads raw" "${group}.rules[0].data[1].model.expression == \"is_number(\$A) || is_nan(\$A) || is_inf(\$A)\"" "${v}"
 check "no data source has data-source-managed rules, so Grafana doesn't probe for a ruler" '[.datasources."datasources.yaml".datasources[] | select(.type | IN("prometheus", "loki")) | select(.jsonData.manageAlerts != false) | .uid] == []' "${v}"
 check "mixin runbooks" "${group}.rules[0].annotations.runbook_url == \"https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping\"" "${v}"
+check "the Flux rules query gotk_resource_info, for not Ready and stuck objects" "([${group}.rules[] | select(.title == \"FluxReconciliationFailure\" and .for == \"10m\" and (.data[0].model.expr | contains(\"gotk_resource_info{ready=\\\"False\\\"\")))] | length) == 1 and ([${group}.rules[] | select(.title == \"FluxReconciliationStuck\" and .for == \"30m\" and (.data[0].model.expr | contains(\"gotk_resource_info{ready=\\\"Unknown\\\"\")))] | length) == 1" "${v}"
 
 echo "--- alerting.rules with Mimir"
 render "${work}/mimir.yaml" --set alerting.rules.enabled=true --set datasources.mimir.enabled=true --set datasources.default=mimir
@@ -379,6 +380,11 @@ kube_pod_container_resource_limits{namespace="apps",pod="cpu-ok",container="app"
 kube_pod_container_resource_limits{namespace="apps",pod="mem-warn",container="app",resource="memory",unit="byte"} 1000
 kube_pod_container_resource_limits{namespace="apps",pod="mem-crit",container="app",resource="memory",unit="byte"} 1000
 kube_pod_container_resource_limits{namespace="apps",pod="mem-ok",container="app",resource="memory",unit="byte"} 1000
+gotk_resource_info{customresource_group="kustomize.toolkit.fluxcd.io",customresource_kind="Kustomization",customresource_version="v1",exported_namespace="flux-system",name="waiting",ready="False",suspended="false"} 1
+gotk_resource_info{customresource_group="kustomize.toolkit.fluxcd.io",customresource_kind="Kustomization",customresource_version="v1",exported_namespace="flux-system",name="healthy",ready="True",suspended="false"} 1
+gotk_resource_info{customresource_group="kustomize.toolkit.fluxcd.io",customresource_kind="Kustomization",customresource_version="v1",exported_namespace="flux-system",name="paused",ready="False",suspended="true"} 1
+gotk_resource_info{customresource_group="helm.toolkit.fluxcd.io",customresource_kind="HelmRelease",customresource_version="v2",exported_namespace="flux-system",name="reconciling",ready="Unknown",suspended="false"} 1
+gotk_resource_info{customresource_group="helm.toolkit.fluxcd.io",customresource_kind="HelmRelease",customresource_version="v2",namespace="apps",name="web",ready="False"} 1
 """
 with open(sys.argv[1], "w") as out:
     for line in series.strip().splitlines():
@@ -540,6 +546,8 @@ expected='{
   "KubeNodeMemoryHigh": [{"node": "warm"}, {"node": "hot"}],
   "KubePodLogErrors": [{"namespace": "apps", "pod": "noisy", "container": "app"}, {"namespace": "apps", "pod": "textual", "container": "app"}],
   "KubePodLogWarnings": [{"namespace": "apps", "pod": "chatty", "container": "app"}],
+  "FluxReconciliationFailure": [{"customresource_kind": "Kustomization", "namespace": "flux-system", "name": "waiting"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "web"}],
+  "FluxReconciliationStuck": [{"customresource_kind": "HelmRelease", "namespace": "flux-system", "name": "reconciling"}],
   "KubernetesMetricsMissing": [{"cluster": "gone"}],
   "KubernetesMetricsAbsent": []
 }'
@@ -601,6 +609,9 @@ else
     jq -e --arg name KubePodLogErrors --arg key pod --arg value noisy "${description} |
         test(\"Container app of pod apps/noisy in cluster test logged [0-9]+ error lines in the last 5m, more than 10, for 5m\")" "${rules_json}" >/dev/null ||
         fail "KubePodLogErrors' description doesn't have the number of lines: $(jq -c --arg name KubePodLogErrors --arg key pod --arg value noisy "${description}" "${rules_json}")"
+    jq -e --arg name FluxReconciliationFailure --arg key name --arg value web "${description} |
+        startswith(\"Flux HelmRelease apps/web in cluster test has had its Ready condition False\")" "${rules_json}" >/dev/null ||
+        fail "FluxReconciliationFailure's description doesn't name the object: $(jq -c --arg name FluxReconciliationFailure --arg key name --arg value web "${description}" "${rules_json}")"
     # shellcheck disable=SC2016
     jq -e '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[] | select(.labels.pod == "noisy") | .annotations.logs_query][0] ==
         "{k8s_cluster_name=\"test\", k8s_namespace_name=\"apps\", k8s_pod_name=\"noisy\", k8s_container_name=\"app\"} | detected_level=~\"error|critical|fatal\""' "${rules_json}" >/dev/null ||
