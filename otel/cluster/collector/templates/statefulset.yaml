@@ -176,10 +176,16 @@ spec:
             - --config=/conf/collector.yaml
 
           env:
+            {{- $goMemLimitPct := 80.0 }}
+            {{- if not (kindIs "invalid" $.Values.goMemLimitPercentage) }}{{ $goMemLimitPct = float64 $.Values.goMemLimitPercentage }}{{ end }}
+            {{- if or (lt $goMemLimitPct 0.0) (gt $goMemLimitPct 100.0) }}{{ fail "goMemLimitPercentage must be 0 to 100" }}{{ end }}
             {{- with dig "limits" "memory" "" $resources }}
-            # Go GC soft limit, 80% of the memory limit, so the collector collects garbage harder before an OOM kill
+            {{- if gt $goMemLimitPct 0.0 }}
+            # Go GC soft limit, goMemLimitPercentage of the memory limit, so the collector collects garbage harder before an OOM
+            # kill
             - name: GOMEMLIMIT
-              value: {{ printf "%dMiB" (int64 (divf (mulf (include "otel.memoryBytes" . | float64) 0.8) 1048576.0)) | quote }}
+              value: {{ printf "%dMiB" (int64 (divf (mulf (include "otel.memoryBytes" . | float64) $goMemLimitPct) 104857600.0)) | quote }}
+            {{- end }}
             {{- end }}
             - name: K8S_POD_NAME
               valueFrom:

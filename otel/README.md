@@ -225,6 +225,35 @@ Set `global.corp` to use a mirror registry, an image pull secret, a proxy and ad
 
 The charts depend on the `obs-lib` library chart, so run `helm dependency build` before rendering them locally, e.g. `helm dependency build otel/gateway/config` then `helm dependency build otel/gateway/collector`.
 
+## A gateway that refuses all data
+
+The gateway, and the node and cluster collectors, start each pipeline with a `memory_limiter` processor. Above its soft limit it refuses what the receivers get, and the senders keep it in their persistent queues and retry. When upstream collectors replay a backlog, e.g. after the cluster slept or the gateway restarted, the gateway's live heap can stay above the soft limit even after a forced GC, without reaching the container's memory limit. It then refuses everything, nothing restarts it, and no metrics or logs reach the backends: Grafana's `KubernetesMetricsMissing` or `KubernetesMetricsAbsent` alert fires, see [Alert rules](../grafana/README.md#alert-rules).
+
+**Symptoms.** The gateway's log repeats `Memory usage is above soft limit. Forcing a GC.` and `Forced GC did not reclaim enough memory`, with `cur_mem_mib` about the same each time, and the upstream collectors' logs have `Unavailable` export failures. The gateway's `otelcol_receiver_refused_metric_points` and `otelcol_receiver_refused_log_records` rise while `otelcol_receiver_accepted_*` don't, and the upstream collectors' `otelcol_exporter_queue_size` is at its capacity.
+
+**Automatic recovery.** The otel-gateway chart's liveness probe restarts the gateway when its receivers have refused data, and accepted none, for `refusalRestart.minutes`, 10 by default. A restart frees the heap. The upstream collectors keep what was refused in their persistent queues and send it again, so nothing is lost unless it is older than `maxElapsedMinutes`. Set `refusalRestart.enabled` to false for the plain health check probe.
+
+**Tuning.** When the gateway keeps getting stuck while upstream queues drain:
+
+| Value | Chart | Default | Effect |
+|---|---|---|---|
+| `memoryLimiter.limitPercentage` | otel-gateway, otel-cluster, otel-node | 75 | The limiter's hard limit, as a percentage of the container's memory limit |
+| `memoryLimiter.spikeLimitPercentage` | otel-gateway, otel-cluster, otel-node | 15 | The soft limit is this far below the hard limit. Data is refused above the soft limit |
+| `memoryLimiter.checkInterval` | otel-gateway, otel-cluster, otel-node | 1s | How often the limiter checks the heap |
+| `goMemLimitPercentage` | otel-gateway, otel-cluster, otel-node | 80 | `GOMEMLIMIT`, the Go GC's soft limit, as a percentage of the memory limit, 0 to not set it. Set it at or below the soft limit, `limitPercentage - spikeLimitPercentage`, for the GC to work harder before data is refused |
+| `metrics.consumers`, `logs.consumers` | otel-cluster, otel-node | 8 | Requests each exporter sends to the gateway at once. Fewer limit what a replay has in flight in the gateway |
+| `metrics.initialInterval`, `metrics.maxInterval`, and the same under `logs` | otel-cluster, otel-node | 5s, 30s | The exporters' retry back off. Longer gives a refusing gateway more time between retries |
+
+Raising the gateway's memory, `resources.limits.memory`, raises both limits.
+
+**Manual recovery.** When `refusalRestart` is off, restart the gateway, which drains its own queues first, see `draining`:
+
+```sh
+kubectl -n otel delete pod gateway-collector-0
+```
+
+Then check that the gateway's log no longer repeats the soft limit messages, and that the upstream collectors' `otelcol_exporter_queue_size` falls.
+
 ## Kind example
 
 On a pc-dae-gitops Kind cluster, deploy the [victoria-metrics](../victoria-metrics/README.md), [loki](../loki/README.md) and [grafana](../grafana/README.md) charts. For the node dashboards, also deploy node-exporter, e.g. the `prometheus-node-exporter` chart, which uses host networking. Then use these values for otel-node, otel-cluster and otel-gateway:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Checks the otel-cluster and otel-node collector charts, for CI, see .github/workflows/ci.yaml:
+# Checks the otel-cluster, otel-node and otel-gateway collector charts, for CI, see .github/workflows/ci.yaml:
 # - renders each chart with New Relic, VictoriaMetrics, OpenShift and Kubernetes values, and validates each collector
 #   config with otelcol-contrib validate, the collector version the charts deploy
 # - checks the Prometheus label processors, transform/prometheus_job_names and transform/prometheus_metrics_path, are
@@ -10,9 +10,14 @@
 # - checks otel-cluster's podAnnotationScrape: off by default with an unchanged config, required namespaces, and its
 #   kubernetes-pods job's relabelling, run in otelcol-contrib on targets with the labels Kubernetes discovery gives
 #   annotated pods, scraping a local server
+# - checks the memory_limiter and GOMEMLIMIT values of otel-gateway, otel-cluster and otel-node: their defaults,
+#   set values and invalid values
+# - runs otel-gateway's refusal restart liveness probe, as rendered, against a local server with sample collector
+#   metrics, and checks it fails only when the receivers have refused data, and accepted none, for refusalRestart.minutes,
+#   or the health check fails
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.1
+# Version: 1.2
 
 set -euo pipefail
 
@@ -387,6 +392,180 @@ else
         fail "kubernetes-pods: got series job/namespace/pod/app '${got}', want '${want}'"
     fi
 fi
+
+echo "Checking the memory_limiter, GOMEMLIMIT and the gateway's refusal restart"
+helm dependency build "${ROOT}/otel/gateway/collector" >/dev/null
+gateway=(--set clusterType=k8s --set targets.splunk.enabled=false --set targets.newrelic.enabled=false
+    --set targets.victoriametrics.enabled=true)
+# manifests <chart> <name> <helm args...>: writes the chart's manifests to ${WORK}/<name>-manifests.yaml, and its
+# collector config to ${WORK}/<name>.yaml
+function manifests() {
+    local chart="$1" name="$2"
+    shift 2
+    helm template test "${ROOT}/${chart}" --set clusterName=ci "$@" > "${WORK}/${name}-manifests.yaml"
+    yq 'select(.kind == "ConfigMap" and .data["collector.yaml"] != null) | .data["collector.yaml"]' \
+        "${WORK}/${name}-manifests.yaml" > "${WORK}/${name}.yaml"
+}
+# check_limits <name> <limiter> <gomemlimit>: the rendered memory_limiter, "check_interval limit spike", and the
+# collector container's GOMEMLIMIT, "none" when it isn't set
+function check_limits() {
+    local name="$1" got
+    got="$(yq '.processors.memory_limiter | [.check_interval, .limit_percentage, .spike_limit_percentage] | join(" ")' \
+        "${WORK}/${name}.yaml")"
+    if [[ "${got}" != "$2" ]]; then
+        fail "${name}: memory_limiter is '${got}', want '$2'"
+    fi
+    got="$(yq ea '[select(.kind == "StatefulSet" or .kind == "DaemonSet") | .spec.template.spec.containers[] |
+        select(.name == "otc-container") | .env[] | select(.name == "GOMEMLIMIT") | .value] | .[0] // "none"' \
+        "${WORK}/${name}-manifests.yaml")"
+    if [[ "${got}" != "$3" ]]; then
+        fail "${name}: GOMEMLIMIT is '${got}', want '$3'"
+    fi
+}
+limits=(--set resources.limits.memory=1536Mi --set memoryLimiter.limitPercentage=85
+    --set memoryLimiter.spikeLimitPercentage=10 --set memoryLimiter.checkInterval=2s --set goMemLimitPercentage=70)
+for chart in gateway cluster node; do
+    if [[ "${chart}" == gateway ]]; then args=("${gateway[@]}"); else args=("${common[@]}" --set clusterType=k8s \
+        --set targets.newrelic.enabled=false --set targets.victoriametrics.enabled=true); fi
+    # The defaults are the values before they were configurable: 75 and 15, GOMEMLIMIT 80% of the memory limit
+    manifests "otel/${chart}/collector" "${chart}-limits-default" "${args[@]}" --set resources.limits.memory=1536Mi
+    check_limits "${chart}-limits-default" "1s 75 15" "1228MiB"
+    manifests "otel/${chart}/collector" "${chart}-limits" "${args[@]}" "${limits[@]}"
+    check_limits "${chart}-limits" "2s 85 10" "1075MiB"
+    manifests "otel/${chart}/collector" "${chart}-limits-nogomem" "${args[@]}" "${limits[@]}" --set goMemLimitPercentage=0
+    check_limits "${chart}-limits-nogomem" "2s 85 10" "none"
+    # Every pipeline still starts with the memory_limiter
+    got="$(yq '[.service.pipelines[] | select(.processors[0] != "memory_limiter")] | length' "${WORK}/${chart}-limits.yaml")"
+    if [[ "${got}" != "0" ]]; then
+        fail "${chart}-limits: ${got} pipeline(s) don't start with memory_limiter"
+    fi
+    for bad in "memoryLimiter.limitPercentage=101" "memoryLimiter.spikeLimitPercentage=75" \
+        "memoryLimiter.spikeLimitPercentage=-1" "goMemLimitPercentage=101"; do
+        if helm template test "${ROOT}/otel/${chart}/collector" --set clusterName=ci "${args[@]}" --set "${bad}" \
+            >/dev/null 2>&1; then
+            fail "${chart}: ${bad} renders, want an error"
+        fi
+    done
+done
+if ! "${OTELCOL}" validate --config="${WORK}/cluster-limits.yaml" >"${WORK}/cluster-limits-validate.log" 2>&1; then
+    cat "${WORK}/cluster-limits-validate.log" >&2
+    fail "cluster-limits: otelcol-contrib validate"
+fi
+
+# The gateway's liveness probe: the health check when refusalRestart is off, the refusal check when it's on
+manifests otel/gateway/collector gateway-refusal-off "${gateway[@]}" --set refusalRestart.enabled=false
+if [[ "$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "otc-container") |
+    .livenessProbe.httpGet.port' "${WORK}/gateway-refusal-off-manifests.yaml")" != "13133" ]]; then
+    fail "gateway-refusal-off: the liveness probe isn't the health check"
+fi
+if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${gateway[@]}" \
+    --set refusalRestart.minutes=0 >/dev/null 2>&1; then
+    fail "gateway: refusalRestart.minutes=0 renders, want an error"
+fi
+manifests otel/gateway/collector gateway-refusal "${gateway[@]}" --set refusalRestart.minutes=5
+probe="${WORK}/probe"
+mkdir -p "${probe}"
+yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "otc-container") |
+    .livenessProbe.exec.command[2]' "${WORK}/gateway-refusal-manifests.yaml" > "${probe}/probe.sh"
+if ! grep -q '^LIMIT_SECONDS=300$' "${probe}/probe.sh"; then
+    fail "gateway-refusal: the liveness probe has no LIMIT_SECONDS=300, for refusalRestart.minutes=5"
+fi
+# A server for the probe: the health check on one port, the collector's metrics, from ${probe}/metrics, on the other.
+# ${probe}/health holds the health check's status code
+cat > "${probe}/server.py" <<'EOF_PY'
+import http.server, os, sys, threading
+directory = sys.argv[1]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.server.server_port == servers[0].server_port:
+            status, body = int(open(os.path.join(directory, "health")).read()), b"{}"
+        else:
+            status, body = 200, open(os.path.join(directory, "metrics"), "rb").read()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+print(" ".join(str(s.server_port) for s in servers), flush=True)
+threading.Thread(target=servers[1].serve_forever, daemon=True).start()
+servers[0].serve_forever()
+EOF_PY
+echo 200 > "${probe}/health"
+: > "${probe}/metrics"
+python3 -I "${probe}/server.py" "${probe}" > "${probe}/ports" &
+server_pid=$!
+for _ in $(seq 1 20); do
+    if [[ -s "${probe}/ports" ]]; then break; fi
+    sleep 0.25
+done
+read -r health_port metrics_port < "${probe}/ports"
+# The utilities the probe runs from /utils, busybox's in the pod, the runner's or busybox's here
+mkdir -p "${probe}/utils"
+for tool in sh wget awk; do
+    if command -v busybox >/dev/null; then
+        printf '#!/bin/sh\nexec busybox %s "$@"\n' "${tool}" > "${probe}/utils/${tool}"
+        chmod +x "${probe}/utils/${tool}"
+    else
+        ln -sf "$(command -v "${tool}")" "${probe}/utils/${tool}"
+    fi
+done
+sed -e "s#/utils/#${probe}/utils/#g" -e "s#127.0.0.1:13133#127.0.0.1:${health_port}#" \
+    -e "s#127.0.0.1:8888#127.0.0.1:${metrics_port}#" "${probe}/probe.sh" > "${probe}/run.sh"
+# metrics <accepted> <refused>: the collector's receiver counters, split over receivers and signals
+function metrics() {
+    cat > "${probe}/metrics" <<EOF_METRICS
+# TYPE otelcol_receiver_accepted_metric_points_total counter
+otelcol_receiver_accepted_metric_points_total{receiver="otlp/victoriametrics",transport="http"} $(($1 - 1))
+otelcol_receiver_accepted_log_records_total{receiver="otlp/node_logs",transport="http"} 1
+otelcol_receiver_refused_metric_points_total{receiver="otlp/victoriametrics",transport="http"} $(($2 / 2))
+otelcol_receiver_refused_log_records_total{receiver="otlp/node_logs",transport="http"} $(($2 - $2 / 2))
+otelcol_exporter_queue_size{exporter="otlp_http/loki"} 99
+EOF_METRICS
+}
+# step <description> <want exit code>: runs the probe
+function step() {
+    local code=0
+    sh "${probe}/run.sh" >"${probe}/out" 2>&1 || code=$?
+    if [[ "${code}" != "$2" ]]; then
+        cat "${probe}/out" >&2
+        fail "liveness probe, $1: exit ${code}, want $2"
+    fi
+}
+# age_state <seconds>: makes the state's refusing since time that long ago
+function age_state() {
+    local accepted refused since
+    read -r accepted refused since < "${probe}/utils/refusal-state"
+    echo "${accepted} ${refused} $((since - $1))" > "${probe}/utils/refusal-state"
+}
+metrics 10 0; step "first run" 0
+metrics 10 0; step "nothing received" 0
+metrics 10 6; step "refusing, just started" 0
+if [[ "$(awk '{ print $3 }' "${probe}/utils/refusal-state")" == "-" ]]; then
+    fail "liveness probe: refusing without accepting didn't record when it started"
+fi
+age_state 200
+metrics 10 9; step "refusing for 200s, under 300s" 0
+age_state 100
+metrics 10 12; step "refusing for 300s" 1
+metrics 10 16; step "still refusing" 1
+metrics 11 20; step "accepting again" 0
+if [[ "$(awk '{ print $3 }' "${probe}/utils/refusal-state")" != "-" ]]; then
+    fail "liveness probe: accepting again didn't clear the refusing since time"
+fi
+metrics 11 24; step "refusing again" 0
+age_state 1000
+metrics 15 30; step "refusing some, accepting some" 0
+metrics 2 1; step "counters reset by a restart" 0
+echo 500 > "${probe}/health"
+metrics 3 1; step "health check failing" 1
+echo 200 > "${probe}/health"
+kill "${server_pid}" 2>/dev/null || true
+wait "${server_pid}" 2>/dev/null || true
+server_pid=""
+rm -f "${probe}/utils/refusal-state"
+step "health check down" 1
 
 if ((failures > 0)); then
     echo "${failures} check(s) failed" >&2

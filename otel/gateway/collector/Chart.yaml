@@ -1,9 +1,9 @@
 apiVersion: v2
 name: otel-gateway
-version: 0.2.25
+version: 0.2.26
 dependencies:
   - name: gateway-config
-    version: 0.2.23
+    version: 0.2.24
     repository: file://../config
   - name: obs-lib
     version: 0.1.8

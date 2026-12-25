@@ -120,6 +120,17 @@ maxElapsedMinutes: 60
 rateHeadroomPct: 25
 storageOverheadPct: 25
 
+# The collector's memory_limiter processor, the first processor in each pipeline. Its hard limit is limitPercentage of
+# the container's memory limit, its soft limit spikeLimitPercentage below that. Above the soft limit the receivers'
+# data is refused, the senders retry, above the hard limit the collector also forces a GC
+memoryLimiter:
+  checkInterval: 1s
+  limitPercentage: 75
+  spikeLimitPercentage: 15
+# GOMEMLIMIT, the Go GC's soft memory limit, as a percentage of the container's memory limit, 0 to not set it. Below the
+# memory_limiter's soft limit, limitPercentage - spikeLimitPercentage, the GC works harder before data is refused
+goMemLimitPercentage: 80
+
 draining:
   terminationGracePeriodSeconds: 120
   preStop:
