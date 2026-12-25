@@ -1032,10 +1032,18 @@ processors:
     send_batch_size: {{ default 2000 $metrics.batch.sendBatchSize }}
     send_batch_max_size: {{ default 5000 $metrics.batch.sendBatchMaxSize }}
 
+  {{- $memoryLimiter := default dict .Values.memoryLimiter }}
+  {{- $limitPct := int (dig "limitPercentage" 75 $memoryLimiter) }}
+  {{- $spikePct := int (dig "spikeLimitPercentage" 15 $memoryLimiter) }}
+  {{- if or (lt $limitPct 1) (gt $limitPct 100) (lt $spikePct 0) (ge $spikePct $limitPct) }}
+  {{- fail "memoryLimiter.limitPercentage must be 1 to 100, and memoryLimiter.spikeLimitPercentage 0 or more and below it" }}
+  {{- end }}
+  # The hard limit is limitPercentage of the container's memory limit, the soft limit spikeLimitPercentage below it,
+  # see memoryLimiter in values.yaml
   memory_limiter:
-    check_interval: 1s
-    limit_percentage: 75
-    spike_limit_percentage: 15
+    check_interval: {{ dig "checkInterval" "1s" $memoryLimiter }}
+    limit_percentage: {{ $limitPct }}
+    spike_limit_percentage: {{ $spikePct }}
 
 exporters:
   {{- if .Values.debug.enabled }}

@@ -227,10 +227,45 @@ spec:
             timeoutSeconds: {{ default 3 .Values.startupProbe.timeoutSeconds }}
             failureThreshold: {{ default 3 .Values.startupProbe.failureThreshold }}
           livenessProbe:
+            {{- $refusalRestart := default dict .Values.refusalRestart }}
+            {{- if dig "enabled" false $refusalRestart }}
+            {{- $refusalMinutes := int (dig "minutes" 10 $refusalRestart) }}
+            {{- if lt $refusalMinutes 1 }}{{ fail "refusalRestart.minutes must be 1 or more" }}{{ end }}
+            # Healthy, and not refusing every request it receives: fails when the receivers have refused data, and accepted
+            # none, for refusalRestart.minutes, e.g. when the live heap stays above memory_limiter's soft limit, which
+            # the collector doesn't recover from without a restart. The state is kept in /utils, an emptyDir
+            exec:
+              command:
+                - /utils/sh
+                - -c
+                - |
+                  /utils/wget -q -T 1 -O /dev/null http://127.0.0.1:13133/ || exit 1
+                  STATE=/utils/refusal-state
+                  LIMIT_SECONDS={{ mul $refusalMinutes 60 }}
+                  NOW="$(/utils/awk 'BEGIN { srand(); print srand() }')"
+                  set -- $(/utils/wget -q -T 2 -O - http://127.0.0.1:8888/metrics 2>/dev/null | /utils/awk '
+                    /^otelcol_receiver_accepted_[a-z_]+(\{| )/ { accepted += $NF }
+                    /^otelcol_receiver_refused_[a-z_]+(\{| )/ { refused += $NF }
+                    END { printf "%.0f %.0f\n", accepted, refused }')
+                  ACCEPTED="$1" REFUSED="$2" PREV_ACCEPTED="" PREV_REFUSED="" SINCE="-"
+                  if [ -f "$STATE" ]; then read -r PREV_ACCEPTED PREV_REFUSED SINCE < "$STATE"; fi
+                  if [ -n "$PREV_ACCEPTED" ] && [ "$REFUSED" != "$PREV_REFUSED" ] && [ "$ACCEPTED" = "$PREV_ACCEPTED" ]; then
+                    if [ "$SINCE" = "-" ]; then SINCE="$NOW"; fi
+                  else
+                    SINCE="-"
+                  fi
+                  echo "$ACCEPTED $REFUSED $SINCE" > "$STATE"
+                  if [ "$SINCE" != "-" ] && [ $((NOW - SINCE)) -ge "$LIMIT_SECONDS" ]; then
+                    echo "refused data and accepted none for $((NOW - SINCE))s"
+                    exit 1
+                  fi
+                  exit 0
+            {{- else }}
             httpGet:
               path: /
               port: 13133
               scheme: HTTP
+            {{- end }}
             initialDelaySeconds: {{ default 30 .Values.livenessProbe.initialDelaySeconds }}
             periodSeconds: {{ default 10 .Values.livenessProbe.periodSeconds }}
             timeoutSeconds: {{ default 3 .Values.livenessProbe.timeoutSeconds }}
@@ -324,10 +359,16 @@ spec:
             - --config=/conf/collector.yaml
 
           env:
+            {{- $goMemLimitPct := 80.0 }}
+            {{- if not (kindIs "invalid" $.Values.goMemLimitPercentage) }}{{ $goMemLimitPct = float64 $.Values.goMemLimitPercentage }}{{ end }}
+            {{- if or (lt $goMemLimitPct 0.0) (gt $goMemLimitPct 100.0) }}{{ fail "goMemLimitPercentage must be 0 to 100" }}{{ end }}
             {{- with dig "limits" "memory" "" $resources }}
-            # Go GC soft limit, 80% of the memory limit, so the collector collects garbage harder before an OOM kill
+            {{- if gt $goMemLimitPct 0.0 }}
+            # Go GC soft limit, goMemLimitPercentage of the memory limit, so the collector collects garbage harder before an OOM
+            # kill
             - name: GOMEMLIMIT
-              value: {{ printf "%dMiB" (int64 (divf (mulf (include "otel.memoryBytes" . | float64) 0.8) 1048576.0)) | quote }}
+              value: {{ printf "%dMiB" (int64 (divf (mulf (include "otel.memoryBytes" . | float64) $goMemLimitPct) 104857600.0)) | quote }}
+            {{- end }}
             {{- end }}
             {{- if eq .Values.mode "direct" }}
             {{- if .Values.targets.splunk.enabled }}

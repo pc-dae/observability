@@ -127,6 +127,17 @@ selfScrapeInterval: 60s
 storage: # Not currently used, uses default storage class
   storageClassName: ""
 
+# The collector's memory_limiter processor, the first processor in each pipeline. Its hard limit is limitPercentage of
+# the container's memory limit, its soft limit spikeLimitPercentage below that. Above the soft limit the receivers'
+# data is refused, the senders retry, above the hard limit the collector also forces a GC
+memoryLimiter:
+  checkInterval: 1s
+  limitPercentage: 75
+  spikeLimitPercentage: 15
+# GOMEMLIMIT, the Go GC's soft memory limit, as a percentage of the container's memory limit, 0 to not set it. Below the
+# memory_limiter's soft limit, limitPercentage - spikeLimitPercentage, the GC works harder before data is refused
+goMemLimitPercentage: 80
+
 draining:
   terminationGracePeriodSeconds: 120
   preStop:
@@ -144,6 +155,14 @@ livenessProbe:
   periodSeconds: 10
   timeoutSeconds: 3
   failureThreshold: 3
+
+# Restarts the gateway, with its liveness probe, when its receivers have refused data, and accepted none, for minutes.
+# When upstream collectors replay a backlog, the gateway's live heap can stay above memory_limiter's soft limit, so it
+# refuses everything and never recovers, see "A gateway that refuses all data" in otel/README.md. A restart frees the
+# heap and the upstream collectors resend what was refused from their persistent queues
+refusalRestart:
+  enabled: true
+  minutes: 10
 
 readinessProbe:
   initialDelaySeconds: 30

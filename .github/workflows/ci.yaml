@@ -42,7 +42,7 @@ jobs:
     runs-on: pc-dae-observability-runners
     steps:
       - uses: actions/checkout@v4
-      - name: Render, validate and test the otel-cluster and otel-node collector configs
+      - name: Render, validate and test the otel-cluster, otel-node and otel-gateway collector charts
         run: bin/ci-otel-collectors.sh
 
   grafana:
