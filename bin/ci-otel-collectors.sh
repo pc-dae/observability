@@ -15,9 +15,11 @@
 # - runs otel-gateway's refusal restart liveness probe, as rendered, against a local server with sample collector
 #   metrics, and checks it fails only when the receivers have refused data, and accepted none, for refusalRestart.minutes,
 #   or the health check fails
+# - runs the copy-utilities init container command of otel-gateway, otel-cluster, otel-node and otel-forwarder, as
+#   rendered, twice on the same directory, as the kubelet does after a node restart, and checks both runs succeed
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.2
+# Version: 1.3
 
 set -euo pipefail
 
@@ -566,6 +568,49 @@ wait "${server_pid}" 2>/dev/null || true
 server_pid=""
 rm -f "${probe}/utils/refusal-state"
 step "health check down" 1
+
+# The copy-utilities init container must be idempotent: when the kubelet recreates a pod's sandbox, e.g. after a node
+# restart, it runs the init containers again with the same emptyDir, and a command that fails on the files the first
+# run left, e.g. ln -s, leaves the collector in Init:CrashLoopBackOff until the pod is deleted
+echo "Running each collector's copy-utilities init container command twice"
+helm dependency build "${ROOT}/otel/forwarder/collector" >/dev/null
+# copy_utilities <chart> <name> <helm args...>: runs the rendered command twice on the same directory, with /bin/busybox
+# and /utils mapped into ${WORK}, and checks both runs succeed and leave busybox and its links
+function copy_utilities() {
+    local chart="$1" name="$2" command dir run
+    shift 2
+    command="$(helm template test "${ROOT}/${chart}" --set clusterName=ci "$@" |
+        yq 'select(.kind == "StatefulSet" or .kind == "DaemonSet") | .spec.template.spec.initContainers[] |
+            select(.name == "copy-utilities") | .command[2]')"
+    if [[ -z "${command}" ]]; then
+        fail "${name}: no copy-utilities init container rendered"
+        return
+    fi
+    dir="${WORK}/copy-utilities/${name}"
+    mkdir -p "${dir}/bin" "${dir}/utils"
+    echo "busybox" > "${dir}/bin/busybox"
+    command="${command//\/bin\/busybox/${dir}/bin/busybox}"
+    command="${command//\/utils/${dir}/utils}"
+    for run in 1 2; do
+        if ! sh -c "${command}" >"${dir}/run-${run}.log" 2>&1; then
+            cat "${dir}/run-${run}.log" >&2
+            fail "${name}: copy-utilities failed on run ${run}"
+            return
+        fi
+    done
+    if ! cmp -s "${dir}/bin/busybox" "${dir}/utils/busybox"; then
+        fail "${name}: copy-utilities didn't copy busybox"
+    fi
+    for tool in sh wget grep awk; do
+        if [[ "$(readlink "${dir}/utils/${tool}")" != "${dir}/utils/busybox" ]]; then
+            fail "${name}: copy-utilities didn't link ${tool} to busybox"
+        fi
+    done
+}
+copy_utilities otel/gateway/collector gateway "${gateway[@]}"
+copy_utilities otel/cluster/collector cluster "${common[@]}" --set clusterType=k8s
+copy_utilities otel/node/collector node "${common[@]}" --set clusterType=k8s
+copy_utilities otel/forwarder/collector forwarder "${common[@]}" --set mceDnsSuffix=example.com
 
 if ((failures > 0)); then
     echo "${failures} check(s) failed" >&2
