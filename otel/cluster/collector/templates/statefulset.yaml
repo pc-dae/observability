@@ -103,7 +103,9 @@ spec:
       initContainers:
         - name: copy-utilities
           image: {{ include "corp.image" (list $ "docker.io/library/busybox:stable-musl") }}
-          command: ["sh", "-c", "cp /bin/busybox /utils/busybox && ln -s /utils/busybox /utils/sh && ln -s /utils/busybox /utils/wget && ln -s /utils/busybox /utils/grep && ln -s /utils/busybox /utils/awk"]
+          # Idempotent: the kubelet reruns init containers, keeping the emptyDir, when it recreates the pod sandbox,
+          # e.g. after a node restart, see bin/ci-otel-collectors.sh
+          command: ["sh", "-c", "cp -f /bin/busybox /utils/busybox && for t in sh wget grep awk; do ln -sf /utils/busybox /utils/$t || exit 1; done"]
           volumeMounts:
           - name: utils-volume
             mountPath: /utils
