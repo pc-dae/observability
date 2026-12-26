@@ -17,6 +17,42 @@ upstream:
 # the privileged SCC
 openshift: false
 
+# Container logs sent to New Relic by newrelic-logging, when nri-bundle.newrelic-logging.enabled is true. The release
+# template turns these into the Fluent Bit tail input's Path and Exclude_Path, and a grep filter, see README.md. They
+# keep the logs, and so the data sent to New Relic, small. Namespaces are matched against the container log file names,
+# /var/log/containers/<pod>_<namespace>_<container>-<id>.log, so * wildcards work.
+logs:
+  # Only send these namespaces' logs, all namespaces when empty
+  namespaces: []
+  # Never send these namespaces' logs: the cluster's own components, Flux, the observability stack and the runners
+  excludeNamespaces:
+    - kube-system
+    - kube-public
+    - kube-node-lease
+    - local-path-storage
+    - flux-system
+    - newrelic
+    - nr-otel
+    - otel
+    - grafana
+    - loki
+    - mimir
+    - victoria-metrics
+    - cert-manager
+    - external-secrets
+    - kyverno
+    - reloader
+    - traefik
+    - vault
+    - consul
+    - arc-*
+    - cd-*
+    - claude-*
+  # Drop log lines matching any of these regular expressions, Onigmo syntax, matched against the line
+  excludeLines:
+    - '(?i)(level=|"level":\s*"|\[|\s)(debug|trace)(\]|"|\s)' # Debug and trace level lines
+    - '(GET|HEAD) /(healthz|readyz|livez|health|ready|metrics)[ ?/"]' # Probes and metrics scrapes in access logs
+
 # The corporate environment settings in global.corp are added to the nri-bundle values, see templates/release.yaml
 nri-bundle:
   global:
@@ -24,10 +60,23 @@ nri-bundle:
     # The license key of the New Relic account the otel gateway sends to, from the otel app's newrelic-key secret
     customSecretName: newrelic-key
     customSecretLicenseKey: licenseKey
-    # The agents work out the region from the license key, an eu01 key sends to the EU endpoints like the otel gateway
+    # The agents work out the region from the license key, an eu01 key sends to the EU endpoints like the otel gateway.
+    # newrelic-logging can't, see its region below.
+    # Send less: the newrelic-infrastructure interval goes from 15s to 30s, overridden by its common.config.interval
+    # below, and newrelic-logging sends only the cluster, namespace, pod and container names, the stream and the line,
+    # not the pod's labels and annotations
+    lowDataMode: true
 
   newrelic-infrastructure:
     enabled: true
+    common:
+      config:
+        # The longest interval New Relic supports, longer ones break its UI. A third of the data of the 15s default
+        interval: 40s
+    # The API server, scheduler, controller manager and etcd metrics, a large share of the agent's data. Enable them
+    # when you need New Relic's control plane pages
+    controlPlane:
+      enabled: false
     ksm:
       config:
         # Use the kube-state-metrics in kube-system that the otel collectors use on pc-dae-gitops Kind clusters, so the
@@ -43,8 +92,30 @@ nri-bundle:
   nri-metadata-injection:
     enabled: false
 
+  # Container logs, filtered by logs above, see README.md
   newrelic-logging:
-    enabled: false
+    enabled: true
+    # With the license key in a custom secret the chart can't work out the region, and fails without it. EU sends to
+    # log-api.eu.newrelic.com, change it if your license key isn't an EU one
+    region: EU
+    fluentBit:
+      # Fluent Bit's own metrics aren't sent, the default, basic, sends its build info
+      fluentBitMetrics: none
+      sendMetrics: false
+      config:
+        # The upstream input, the release template adds Exclude_Path from logs.excludeNamespaces and sets fluentBit.path
+        # from logs.namespaces
+        inputs: |
+          [INPUT]
+              Name              tail
+              Alias             pod-logs-tailer
+              Tag               kube.*
+              Path              ${PATH}
+              multiline.parser  ${LOG_PARSER}
+              DB                ${FB_DB}
+              Mem_Buf_Limit     7MB
+              Skip_Long_Lines   On
+              Refresh_Interval  10
 
   nri-prometheus:
     enabled: false

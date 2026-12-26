@@ -1,5 +1,6 @@
-> **Confidentiality:** Internal
-> **Document Status:** DRAFT - REVIEWED BY AI
+> **Classification:** Internal
+> **Document Status:** Draft v0.2
+> **Review Status:** Unreviewed AI output
 
 # New Relic agents
 
@@ -20,14 +21,48 @@ Both send to the same New Relic account as the otel gateway: they read the licen
 | --- | --- | --- |
 | `newrelic-infrastructure` | Yes | Node, pod and container metrics, kube-state-metrics and the control plane |
 | `nri-kube-events` | Yes | Kubernetes events |
+| `newrelic-logging` | Yes | Containers' logs, sent by Fluent Bit, filtered to keep them small, see [Logs](#logs) |
 | `kube-state-metrics` | OpenShift only | On Kind, the agent discovers the kube-state-metrics in `kube-system`, which the otel collectors also use |
-| Metadata injection, logging, Prometheus, metrics adapter | No | |
+| Control plane scraping | No | The API server, scheduler, controller manager and etcd metrics, see [Sending less data](#sending-less-data) |
+| Metadata injection, Prometheus, metrics adapter | No | |
 
 ### nr-agent settings
 
 Set `nri-bundle.global.cluster` to the cluster name. The agents work out the region from the license key, so an `eu01` key sends to the EU endpoints, like the otel gateway. Deploy the release in the `newrelic` namespace.
 
 On Kind, kube-state-metrics discovery is restricted to `kube-system`, so the agent doesn't also find nr-otel's bundled one.
+
+### Sending less data
+
+The defaults keep the data sent to New Relic small, for a free account's monthly data limit:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `nri-bundle.global.lowDataMode` | `true` | newrelic-logging only sends the cluster, namespace, pod and container names, the stream and the line, not the pods' labels and annotations. It would also raise the infrastructure agent's interval from 15s to 30s, but `interval` overrides that |
+| `nri-bundle.newrelic-infrastructure.common.config.interval` | `40s` | How often the kubelet and kube-state-metrics are scraped. 40s is the longest New Relic supports, longer intervals break its UI. A third of the metrics of the 15s default |
+| `nri-bundle.newrelic-infrastructure.controlPlane.enabled` | `false` | No API server, scheduler, controller manager and etcd metrics. Set it to `true` for New Relic's control plane pages |
+| `nri-bundle.newrelic-logging.fluentBit.fluentBitMetrics` | `none` | Fluent Bit doesn't send its own metrics, the upstream default, `basic`, sends its build info |
+| `logs.*` | see below | Only the applications' logs, without debug and trace lines, probes and metrics scrapes |
+
+Kubernetes events are still sent by `nri-kube-events`, set `nri-bundle.nri-kube-events.enabled` to `false` to stop them. The otel collectors send to the same account, set the otel charts' `targets.newrelic.enabled` to `false`, `otelNewRelic` in pc-dae-gitops, to send nothing from them; they send far more than nr-agent does.
+
+Check what each source sends in New Relic with NRQL, e.g. `SELECT sum(GigabytesIngested) FROM NrConsumption WHERE productLine = 'DataPlatform' FACET usageMetric SINCE 1 day ago`, or Administration, Data management, Data ingestion.
+
+### Logs
+
+`newrelic-logging` runs Fluent Bit on each node, reading the containers' log files, `/var/log/containers/<pod>_<namespace>_<container>-<id>.log`, and sends them to the account's EU log endpoint, `log-api.eu.newrelic.com`. With the license key in a custom secret the chart can't work out the region from it, so `nri-bundle.newrelic-logging.region` is set to `EU`. Change it if your license key isn't an EU one.
+
+The release template turns these settings into the Fluent Bit config, so New Relic only gets the logs you need:
+
+| Setting | Default | Fluent Bit config |
+| --- | --- | --- |
+| `logs.namespaces` | `[]`, all | The tail input's `Path`, one `/var/log/containers/*_<namespace>_*.log` pattern each. Set e.g. `[voters]` to send only the voters app's logs |
+| `logs.excludeNamespaces` | The cluster's own components, Flux, cert-manager, External Secrets, Kyverno, Reloader, Traefik, Vault, Consul, the observability stack, `otel`, `grafana`, `loki`, `mimir`, `victoria-metrics`, `newrelic`, `nr-otel`, and the runners, `arc-*`, `cd-*` and `claude-*` | The tail input's `Exclude_Path`, so their files aren't read at all |
+| `logs.excludeLines` | Debug and trace level lines, `level=debug`, `"level":"debug"`, `[DEBUG]` or ` DEBUG `, in any case, and access log lines for `GET` or `HEAD` requests to `/healthz`, `/readyz`, `/livez`, `/health`, `/ready` and `/metrics` | A `grep` filter, `nr-agent-exclude-lines`, with an `Exclude log <regex>` rule each, after the Kubernetes filters. A line matching any of them is dropped |
+
+Namespaces are matched against the file names, so `*` wildcards work. Set a list to `null` to remove its filter. Fluent Bit's other upstream settings are under `nri-bundle.newrelic-logging`, e.g. `fluentBit.config.extraFilters`. The chart's `fluentBit.config.inputs` is the upstream input, which the release template adds `Exclude_Path` to, change it there if you need to change the input.
+
+With `global.corp`, the Fluent Bit pods get the proxy environment variables and the custom-ca mount, like nr-otel's collectors.
 
 ### nr-agent on OpenShift
 
@@ -76,3 +111,31 @@ Set `global.corp` to use a mirror registry, an image pull secret, a proxy and ad
 ## Testing
 
 Both charts were rendered with `helm template` for Kind and crc. nr-agent is deployed by pc-dae-gitops; nr-otel hasn't been deployed yet.
+
+[`bin/ci-nr-agent.sh`](../bin/ci-nr-agent.sh) checks nr-agent in CI: it renders the chart, and nri-bundle with its HelmRelease's values, for Kind, crc, `logs.namespaces`, no logs filters and the corporate settings, checks the settings in [Sending less data](#sending-less-data), validates the Fluent Bit config with `fluent-bit --dry-run`, and runs the rendered input and filter in Fluent Bit, the version the newrelic-logging image is built on, on sample container log files, checking which lines it keeps. It downloads Fluent Bit and the libraries it needs from the apt repositories, without root, as the CI runners can't use `sudo`, set `FLUENT_BIT` to use your own. Run it with `bin/ci-nr-agent.sh`.
+
+## AI generation disclosure
+
+| Field | Value |
+| --- | --- |
+| AI Involvement | Co-authored. The Sending less data, Logs and Testing sections were drafted by AI, for [issue #29](https://github.com/pc-dae/observability/issues/29) |
+| AI Model | Claude Opus 5.5, `claude-opus-5-5` |
+| AI Platform | Claude Code, the Claude agent GitHub workflow |
+| Human Accountable | Paul Carlton |
+| Date of Generation | 23 December 2026 |
+| Document Status | Draft v0.2 |
+| Review Status | Unreviewed AI output |
+| Classification | Internal |
+| Intended Audience and Distribution Scope | The repository's maintainers and users, internal |
+| Personal Data | No |
+| Known Limitations | The data reduction was checked by rendering the charts and running the Fluent Bit filters on sample logs, not by measuring New Relic's ingest on a cluster. The debug line filter can drop a line that has the word debug or trace on its own, e.g. ` debug ` in a message |
+
+## Input document register
+
+| Ref | Title | Type | Author/Source | Date | Classification | How Used |
+| --- | --- | --- | --- | --- | --- | --- |
+| IDR-001 | Configure New Relic Agent to send Logs too and minimise data, issue #29 | Conversation | Paul Carlton | 23 December 2026 | Internal | The request |
+| IDR-002 | nri-bundle 8.0.30 chart and its newrelic-logging and newrelic-infrastructure subcharts' values and templates | Helm chart | New Relic, https://helm-charts.newrelic.com | 2026 | Public | Settings for logs, low data mode, interval, control plane and region |
+| IDR-003 | newrelic-fluent-bit-output v3.9.0 Dockerfile | Source code | New Relic, https://github.com/newrelic/newrelic-fluent-bit-output/blob/v3.9.0/Dockerfile | 2026 | Public | The Fluent Bit version the CI check runs |
+| IDR-004 | This repository's nr-agent chart, obs-lib and README; pc-dae-gitops/mac-k8s README | Source code | pc-dae | December 2026 | Internal | Existing conventions and deployment |
+| IDR-005 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | June 2026 | Public | Fluent Bit config syntax, New Relic NRQL |

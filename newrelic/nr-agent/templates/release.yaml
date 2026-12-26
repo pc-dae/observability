@@ -5,7 +5,10 @@ The upstream nri-bundle chart, with the global.corp settings added to .Values.nr
 - proxy, global.proxy, the agents' proxy for sending to New Relic, from the proxy-config ConfigMap's HTTPS_PROXY.
   It is read when the chart is installed, so it is not set by helm template.
 - custom-ca, mounted in the newrelic-infrastructure pods with their extra volumes, and in the nri-kube-events
-  forwarder by a post renderer, as nri-kube-events has no values for extra volumes
+  forwarder by a post renderer, as nri-kube-events has no values for extra volumes. newrelic-logging gets the proxy
+  environment variables and the custom-ca mount.
+- logs, newrelic-logging's tail input Path and Exclude_Path from logs.namespaces and logs.excludeNamespaces, and a grep
+  filter dropping the lines that match logs.excludeLines
 */}}
 {{- $corp := include "corp.settings" . | fromYaml }}
 {{- $values := deepCopy (index .Values "nri-bundle") }}
@@ -25,6 +28,12 @@ The upstream nri-bundle chart, with the global.corp settings added to .Values.nr
 {{- range list "kubelet" "ksm" "controlPlane" }}
 {{- include "obs.append" (dict "values" $values "path" (list "newrelic-infrastructure" . "extraVolumes") "items" $corp.caVolumes) }}
 {{- include "obs.append" (dict "values" $values "path" (list "newrelic-infrastructure" . "extraVolumeMounts") "items" $corp.caVolumeMounts) }}
+{{- end }}
+{{- if dig "newrelic-logging" "enabled" false $values }}
+{{- include "obs.append" (dict "values" $values "path" (list "newrelic-logging" "fluentBit" "extraEnv") "items" $corp.proxyEnv) }}
+{{- include "obs.append" (dict "values" $values "path" (list "newrelic-logging" "extraVolumes") "items" $corp.caVolumes) }}
+{{- include "obs.append" (dict "values" $values "path" (list "newrelic-logging" "extraVolumeMounts") "items" $corp.caVolumeMounts) }}
+{{- include "nr-agent.logs" (dict "values" $values "logs" .Values.logs) }}
 {{- end }}
 {{- /* The bundled kube-state-metrics, used on OpenShift, where monitoring's is behind kube-rbac-proxy */}}
 {{- if and (dig "kube-state-metrics" "enabled" false $values) (not (dig "newrelic-infrastructure" "ksm" "config" "staticUrl" "" $values)) }}
