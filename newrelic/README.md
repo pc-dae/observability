@@ -3,6 +3,8 @@
 
 # New Relic agents
 
+The New Relic dashboards and alert conditions, and the alerts' notifications to GitHub, are Terraform, see [terraform](terraform/README.md).
+
 Two charts deploy New Relic's own Kubernetes collectors, so their data can be compared with the data sent by the otel collectors in this repository:
 
 | Chart | Wraps | Upstream settings key |
