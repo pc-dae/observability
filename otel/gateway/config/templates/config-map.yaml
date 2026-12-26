@@ -65,6 +65,12 @@ targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, 
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
+  {{- $pprof := default dict .Values.pprof }}
+  {{- if dig "enabled" false $pprof }}
+  # Heap and CPU profiles, see pprof in values.yaml
+  pprof:
+    endpoint: {{ dig "endpoint" "localhost:1777" $pprof | quote }}
+  {{- end }}
   {{- range $remoteTargets }}
   {{- with include "otel.targetAuthExtension" (dict "name" . "root" $) }}{{ . | nindent 2 }}{{- end }}
   {{- end }}
@@ -1095,6 +1101,9 @@ service:
     - file_storage/loki
     {{- end }}
     - health_check
+    {{- if dig "enabled" false (default dict .Values.pprof) }}
+    - pprof
+    {{- end }}
     {{- range $remoteTargets }}
     {{- with include "otel.targetAuthenticator" (dict "name" . "root" $) }}
     - {{ . }}
