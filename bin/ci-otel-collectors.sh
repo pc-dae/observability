@@ -13,13 +13,14 @@
 # - checks the memory_limiter and GOMEMLIMIT values of otel-gateway, otel-cluster and otel-node: their defaults,
 #   set values and invalid values
 # - runs otel-gateway's refusal restart liveness probe, as rendered, against a local server with sample collector
-#   metrics, and checks it fails only when the receivers have refused data, and accepted none, for refusalRestart.minutes,
-#   or the health check fails
+#   metrics, and checks it fails only when the receivers have refused more than refusalRestart.maxRefusedPercent of
+#   what they received over refusalRestart.minutes, or the health check fails
+# - checks otel-gateway's pprof extension is off by default, and validates the config with it on
 # - runs the copy-utilities init container command of otel-gateway, otel-cluster, otel-node and otel-forwarder, as
 #   rendered, twice on the same directory, as the kubelet does after a node restart, and checks both runs succeed
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.3
+# Version: 1.4
 
 set -euo pipefail
 
@@ -464,13 +465,27 @@ if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${g
     --set refusalRestart.minutes=0 >/dev/null 2>&1; then
     fail "gateway: refusalRestart.minutes=0 renders, want an error"
 fi
-manifests otel/gateway/collector gateway-refusal "${gateway[@]}" --set refusalRestart.minutes=5
+for bad in 100 -1; do
+    if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${gateway[@]}" \
+        --set "refusalRestart.maxRefusedPercent=${bad}" >/dev/null 2>&1; then
+        fail "gateway: refusalRestart.maxRefusedPercent=${bad} renders, want an error"
+    fi
+done
+manifests otel/gateway/collector gateway-refusal-default "${gateway[@]}"
+if ! grep -q '^ *MAX_REFUSED_PERCENT=50$' "${WORK}/gateway-refusal-default-manifests.yaml"; then
+    fail "gateway-refusal-default: the liveness probe has no MAX_REFUSED_PERCENT=50, the default"
+fi
+manifests otel/gateway/collector gateway-refusal "${gateway[@]}" --set refusalRestart.minutes=5 \
+    --set refusalRestart.maxRefusedPercent=60
 probe="${WORK}/probe"
 mkdir -p "${probe}"
 yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "otc-container") |
     .livenessProbe.exec.command[2]' "${WORK}/gateway-refusal-manifests.yaml" > "${probe}/probe.sh"
 if ! grep -q '^LIMIT_SECONDS=300$' "${probe}/probe.sh"; then
     fail "gateway-refusal: the liveness probe has no LIMIT_SECONDS=300, for refusalRestart.minutes=5"
+fi
+if ! grep -q '^MAX_REFUSED_PERCENT=60$' "${probe}/probe.sh"; then
+    fail "gateway-refusal: the liveness probe has no MAX_REFUSED_PERCENT=60, for refusalRestart.maxRefusedPercent=60"
 fi
 # A server for the probe: the health check on one port, the collector's metrics, from ${probe}/metrics, on the other.
 # ${probe}/health holds the health check's status code
@@ -535,39 +550,86 @@ function step() {
         fail "liveness probe, $1: exit ${code}, want $2"
     fi
 }
-# age_state <seconds>: makes the state's refusing since time that long ago
+state="${probe}/utils/refusal-window"
+# age_state <seconds>: makes the window's samples that much older
 function age_state() {
-    local accepted refused since
-    read -r accepted refused since < "${probe}/utils/refusal-state"
-    echo "${accepted} ${refused} $((since - $1))" > "${probe}/utils/refusal-state"
+    awk -v by="$1" '{ print $1 - by, $2, $3 }' "${state}" > "${state}.new"
+    mv "${state}.new" "${state}"
+}
+# window <accepted> <refused> <description> <want exit code>: starts a window with a sample of those counters, ages it
+# by refusalRestart.minutes, and runs the probe on the metrics already set
+function window() {
+    local want_metrics
+    want_metrics="$(cat "${probe}/metrics")"
+    rm -f "${state}"
+    metrics "$1" "$2"; step "$3, first sample" 0
+    age_state 300
+    printf '%s\n' "${want_metrics}" > "${probe}/metrics"
+    step "$3" "$4"
 }
 metrics 10 0; step "first run" 0
 metrics 10 0; step "nothing received" 0
-metrics 10 6; step "refusing, just started" 0
-if [[ "$(awk '{ print $3 }' "${probe}/utils/refusal-state")" == "-" ]]; then
-    fail "liveness probe: refusing without accepting didn't record when it started"
-fi
+metrics 10 6; step "refusing, under 300s" 0
 age_state 200
 metrics 10 9; step "refusing for 200s, under 300s" 0
 age_state 100
-metrics 10 12; step "refusing for 300s" 1
+metrics 10 12; step "refused and accepted none for 300s" 1
 metrics 10 16; step "still refusing" 1
-metrics 11 20; step "accepting again" 0
-if [[ "$(awk '{ print $3 }' "${probe}/utils/refusal-state")" != "-" ]]; then
-    fail "liveness probe: accepting again didn't clear the refusing since time"
+metrics 200 0; window 100 0 "accepting, refusing none" 0
+metrics 100 10; window 100 10 "nothing received for 300s" 0
+metrics 140 70; window 100 10 "refused 60 of 100, not more than 60%" 0
+metrics 139 71; window 100 10 "refused 61 of 100, more than 60%" 1
+metrics 190 40; window 100 10 "refused 30 of 120, 25%" 0
+metrics 101 40; window 100 10 "refused 30 and accepted 1" 1
+# The window's base is the newest sample at least 300s old, and the samples before it are dropped
+rm -f "${state}"
+metrics 100 0; step "base, first sample" 0
+age_state 100
+metrics 200 0; step "base, second sample" 0
+age_state 250
+metrics 210 50; step "refused 50 of 110 since the sample 350s ago" 0
+if [[ "$(wc -l < "${state}")" != "3" ]]; then
+    cat "${state}" >&2
+    fail "liveness probe: the window has $(wc -l < "${state}") samples, want 3"
 fi
-metrics 11 24; step "refusing again" 0
-age_state 1000
-metrics 15 30; step "refusing some, accepting some" 0
+age_state 60
+metrics 210 120; step "refused 120 of 130 since the sample 410s ago" 1
+if [[ "$(head -n 1 "${state}" | awk '{ print $2, $3 }')" != "200 0" ]]; then
+    cat "${state}" >&2
+    fail "liveness probe: the window's base isn't the newest sample 300s old or more"
+fi
 metrics 2 1; step "counters reset by a restart" 0
+if [[ "$(wc -l < "${state}")" != "1" ]]; then
+    fail "liveness probe: a counter reset didn't start a new window"
+fi
+age_state 300
+: > "${probe}/metrics"; step "no receiver metrics" 0
+if [[ "$(awk '{ print $2, $3 }' "${state}")" != "2 1" ]]; then
+    fail "liveness probe: no receiver metrics changed the window"
+fi
 echo 500 > "${probe}/health"
 metrics 3 1; step "health check failing" 1
 echo 200 > "${probe}/health"
 kill "${server_pid}" 2>/dev/null || true
 wait "${server_pid}" 2>/dev/null || true
 server_pid=""
-rm -f "${probe}/utils/refusal-state"
+rm -f "${state}"
 step "health check down" 1
+
+# The gateway's pprof extension: off by default, on localhost when enabled, and a valid config
+if [[ "$(yq '.extensions | has("pprof")' "${WORK}/gateway-refusal-default.yaml")" != "false" ]] ||
+    [[ "$(yq '.service.extensions | contains(["pprof"])' "${WORK}/gateway-refusal-default.yaml")" != "false" ]]; then
+    fail "gateway: the pprof extension is on by default"
+fi
+manifests otel/gateway/collector gateway-pprof "${gateway[@]}" --set pprof.enabled=true
+if [[ "$(yq '.extensions.pprof.endpoint + " " + (.service.extensions | contains(["pprof"]) | tostring)' \
+    "${WORK}/gateway-pprof.yaml")" != "localhost:1777 true" ]]; then
+    fail "gateway-pprof: pprof isn't on localhost:1777 and in the service's extensions"
+fi
+if ! "${OTELCOL}" validate --config="${WORK}/gateway-pprof.yaml" >"${WORK}/gateway-pprof-validate.log" 2>&1; then
+    cat "${WORK}/gateway-pprof-validate.log" >&2
+    fail "gateway-pprof: otelcol-contrib validate"
+fi
 
 # The copy-utilities init container must be idempotent: when the kubelet recreates a pod's sandbox, e.g. after a node
 # restart, it runs the init containers again with the same emptyDir, and a command that fails on the files the first

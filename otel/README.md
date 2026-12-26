@@ -229,9 +229,9 @@ The charts depend on the `obs-lib` library chart, so run `helm dependency build`
 
 The gateway, and the node and cluster collectors, start each pipeline with a `memory_limiter` processor. Above its soft limit it refuses what the receivers get, and the senders keep it in their persistent queues and retry. When upstream collectors replay a backlog, e.g. after the cluster slept or the gateway restarted, the gateway's live heap can stay above the soft limit even after a forced GC, without reaching the container's memory limit. It then refuses everything, nothing restarts it, and no metrics or logs reach the backends: Grafana's `KubernetesMetricsMissing` or `KubernetesMetricsAbsent` alert fires, see [Alert rules](../grafana/README.md#alert-rules).
 
-**Symptoms.** The gateway's log repeats `Memory usage is above soft limit. Forcing a GC.` and `Forced GC did not reclaim enough memory`, with `cur_mem_mib` about the same each time, and the upstream collectors' logs have `Unavailable` export failures. The gateway's `otelcol_receiver_refused_metric_points` and `otelcol_receiver_refused_log_records` rise while `otelcol_receiver_accepted_*` don't, and the upstream collectors' `otelcol_exporter_queue_size` is at its capacity.
+**Symptoms.** The gateway's log repeats `Memory usage is above soft limit. Refusing data.`, or `Forcing a GC.` and `Forced GC did not reclaim enough memory`, with `cur_mem_mib` about the same each time, and the upstream collectors' logs have `Unavailable` export failures, or `HTTP 503 data refused due to high memory usage`. The gateway's `otelcol_receiver_refused_metric_points` and `otelcol_receiver_refused_log_records` rise faster than `otelcol_receiver_accepted_*`, or while they don't rise at all, and the upstream collectors' `otelcol_exporter_queue_size` grows. The gateway can refuse most data while accepting some, so the backends get part of the metrics and alerts fire on partial data. Its own `otelcol_exporter_queue_size` and `otelcol_exporter_in_flight_requests` can be 0 while its heap, `otelcol_process_runtime_heap_alloc_bytes`, stays above the soft limit, so the memory isn't in its sending queues, see [Profiling the gateway](#profiling-the-gateway).
 
-**Automatic recovery.** The otel-gateway chart's liveness probe restarts the gateway when its receivers have refused data, and accepted none, for `refusalRestart.minutes`, 10 by default. A restart frees the heap. The upstream collectors keep what was refused in their persistent queues and send it again, so nothing is lost unless it is older than `maxElapsedMinutes`. Set `refusalRestart.enabled` to false for the plain health check probe.
+**Automatic recovery.** The otel-gateway chart's liveness probe restarts the gateway when its receivers have refused more than `refusalRestart.maxRefusedPercent`, 50 by default, of the items they received, accepted and refused, over the last `refusalRestart.minutes`, 10 by default. Receiving nothing doesn't restart it. Set `maxRefusedPercent` lower to restart it sooner on partial refusal, 0 restarts it on any refusal. The probe adds the receivers' counters to `/utils/refusal-window`, in an emptyDir, each time it runs, and logs, in the pod's events, how much was refused when it fails. A restart frees the heap. The upstream collectors keep what was refused in their persistent queues and send it again, so nothing is lost unless it is older than `maxElapsedMinutes`. Set `refusalRestart.enabled` to false for the plain health check probe.
 
 **Tuning.** When the gateway keeps getting stuck while upstream queues drain:
 
@@ -243,6 +243,8 @@ The gateway, and the node and cluster collectors, start each pipeline with a `me
 | `goMemLimitPercentage` | otel-gateway, otel-cluster, otel-node | 80 | `GOMEMLIMIT`, the Go GC's soft limit, as a percentage of the memory limit, 0 to not set it. Set it at or below the soft limit, `limitPercentage - spikeLimitPercentage`, for the GC to work harder before data is refused |
 | `metrics.consumers`, `logs.consumers` | otel-cluster, otel-node | 8 | Requests each exporter sends to the gateway at once. Fewer limit what a replay has in flight in the gateway |
 | `metrics.initialInterval`, `metrics.maxInterval`, and the same under `logs` | otel-cluster, otel-node | 5s, 30s | The exporters' retry back off. Longer gives a refusing gateway more time between retries |
+| `refusalRestart.minutes`, `refusalRestart.maxRefusedPercent` | otel-gateway | 10, 50 | The liveness probe restarts the gateway when it refused more than this percentage of what it received over these minutes |
+| `targets.victoriametrics.wal.enabled` | otel-gateway | true | The `prometheus_remote_write` exporter's write ahead log. Off, the exporter's queue is in memory only, so what it hasn't sent when the gateway restarts is lost. Compare the heap with it on and off, see [Profiling the gateway](#profiling-the-gateway) |
 
 Raising the gateway's memory, `resources.limits.memory`, raises both limits.
 
@@ -253,6 +255,28 @@ kubectl -n otel delete pod gateway-collector-0
 ```
 
 Then check that the gateway's log no longer repeats the soft limit messages, and that the upstream collectors' `otelcol_exporter_queue_size` falls.
+
+### Profiling the gateway
+
+To find what holds the gateway's heap, take a heap profile with the collector's [pprof extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/pprofextension). It is off by default. Turn it on in the otel-gateway chart's values, which restarts the gateway:
+
+```yaml
+pprof:
+  enabled: true
+  endpoint: localhost:1777 # keep it on localhost, the profiles aren't authenticated
+```
+
+When the gateway's heap stays high again, port forward to it and take a heap profile, with Go's `pprof`. This needs `pods/portforward` in the `otel` namespace:
+
+```sh
+kubectl -n otel port-forward pod/gateway-collector-0 1777:1777 &
+curl -s -o gateway-heap.pb.gz http://localhost:1777/debug/pprof/heap
+go tool pprof -top -inuse_space gateway-heap.pb.gz | head -30   # what holds the live heap, by function
+go tool pprof -http=:8080 gateway-heap.pb.gz                    # the same in a browser, with a flame graph
+kill %1
+```
+
+Take one profile while the gateway refuses data and one after a restart, when it doesn't, and compare them with `go tool pprof -top -diff_base=<after>.pb.gz <during>.pb.gz`. Functions from `prometheusremotewriteexporter` and its `wal` point at the remote write exporter's write ahead log, `exporterhelper` and `persistentqueue` at the sending queues, `memorylimiter` and the receivers at data held while it is refused. Also note `otelcol_process_runtime_heap_alloc_bytes`, `otelcol_exporter_queue_size` and `otelcol_exporter_in_flight_requests` from the gateway's metrics, on port 8888, at the same time. Turn `pprof` off again afterwards.
 
 ## Kind example
 
