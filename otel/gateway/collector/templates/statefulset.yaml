@@ -233,35 +233,53 @@ spec:
             {{- if dig "enabled" false $refusalRestart }}
             {{- $refusalMinutes := int (dig "minutes" 10 $refusalRestart) }}
             {{- if lt $refusalMinutes 1 }}{{ fail "refusalRestart.minutes must be 1 or more" }}{{ end }}
-            # Healthy, and not refusing every request it receives: fails when the receivers have refused data, and accepted
-            # none, for refusalRestart.minutes, e.g. when the live heap stays above memory_limiter's soft limit, which
-            # the collector doesn't recover from without a restart. The state is kept in /utils, an emptyDir
+            {{- $maxRefusedPct := float64 (dig "maxRefusedPercent" 50 $refusalRestart) }}
+            {{- if or (lt $maxRefusedPct 0.0) (ge $maxRefusedPct 100.0) }}{{ fail "refusalRestart.maxRefusedPercent must be 0 or more and below 100" }}{{ end }}
+            # Healthy, and not refusing most of what it receives: fails when the receivers have refused more than
+            # refusalRestart.maxRefusedPercent of the items they received over the last refusalRestart.minutes, e.g.
+            # when the live heap stays above memory_limiter's soft limit, which the collector doesn't recover from
+            # without a restart. Receiving nothing isn't a failure. Each run adds "time accepted refused" to
+            # /utils/refusal-window, an emptyDir, and keeps the samples in the window and the newest one before it
             exec:
               command:
                 - /utils/sh
                 - -c
                 - |
                   /utils/wget -q -T 1 -O /dev/null http://127.0.0.1:13133/ || exit 1
-                  STATE=/utils/refusal-state
+                  STATE=/utils/refusal-window
                   LIMIT_SECONDS={{ mul $refusalMinutes 60 }}
+                  MAX_REFUSED_PERCENT={{ $maxRefusedPct }}
                   NOW="$(/utils/awk 'BEGIN { srand(); print srand() }')"
-                  set -- $(/utils/wget -q -T 2 -O - http://127.0.0.1:8888/metrics 2>/dev/null | /utils/awk '
-                    /^otelcol_receiver_accepted_[a-z_]+(\{| )/ { accepted += $NF }
-                    /^otelcol_receiver_refused_[a-z_]+(\{| )/ { refused += $NF }
-                    END { printf "%.0f %.0f\n", accepted, refused }')
-                  ACCEPTED="$1" REFUSED="$2" PREV_ACCEPTED="" PREV_REFUSED="" SINCE="-"
-                  if [ -f "$STATE" ]; then read -r PREV_ACCEPTED PREV_REFUSED SINCE < "$STATE"; fi
-                  if [ -n "$PREV_ACCEPTED" ] && [ "$REFUSED" != "$PREV_REFUSED" ] && [ "$ACCEPTED" = "$PREV_ACCEPTED" ]; then
-                    if [ "$SINCE" = "-" ]; then SINCE="$NOW"; fi
-                  else
-                    SINCE="-"
-                  fi
-                  echo "$ACCEPTED $REFUSED $SINCE" > "$STATE"
-                  if [ "$SINCE" != "-" ] && [ $((NOW - SINCE)) -ge "$LIMIT_SECONDS" ]; then
-                    echo "refused data and accepted none for $((NOW - SINCE))s"
-                    exit 1
-                  fi
-                  exit 0
+                  COUNTERS="$(/utils/wget -q -T 2 -O - http://127.0.0.1:8888/metrics 2>/dev/null | /utils/awk '
+                    /^otelcol_receiver_accepted_[a-z_]+(\{| )/ { accepted += $NF; seen = 1 }
+                    /^otelcol_receiver_refused_[a-z_]+(\{| )/ { refused += $NF; seen = 1 }
+                    END { if (seen) printf "%.0f %.0f\n", accepted, refused }')"
+                  # No receiver counters, e.g. the metrics endpoint didn't answer: keep the window as it is
+                  [ -n "$COUNTERS" ] || exit 0
+                  exec /utils/awk -v now="$NOW" -v limit="$LIMIT_SECONDS" -v max="$MAX_REFUSED_PERCENT" \
+                    -v counters="$COUNTERS" -v state="$STATE" 'BEGIN {
+                    split(counters, c, " "); accepted = c[1] + 0; refused = c[2] + 0; n = 0
+                    while ((getline line < state) > 0) {
+                      if (split(line, f, " ") == 3) { t[n] = f[1] + 0; a[n] = f[2] + 0; r[n] = f[3] + 0; n++ }
+                    }
+                    close(state)
+                    # A counter that went down: the collector restarted, the samples are from before it
+                    if (n > 0 && (accepted < a[n - 1] || refused < r[n - 1])) n = 0
+                    # The base: the newest sample at least limit seconds old
+                    base = -1
+                    for (i = 0; i < n; i++) if (now - t[i] >= limit) base = i
+                    first = base < 0 ? 0 : base
+                    for (i = first; i < n; i++) printf "%d %.0f %.0f\n", t[i], a[i], r[i] > state
+                    printf "%d %.0f %.0f\n", now, accepted, refused > state
+                    close(state)
+                    if (base < 0) exit 0
+                    da = accepted - a[base]; dr = refused - r[base]
+                    if (dr > 0 && dr * 100 > max * (da + dr)) {
+                      printf "refused %.0f of %.0f items, %.1f%%, over the last %ds, more than %s%%\n", dr, da + dr, dr * 100 / (da + dr), now - t[base], max
+                      exit 1
+                    }
+                    exit 0
+                  }'
             {{- else }}
             httpGet:
               path: /

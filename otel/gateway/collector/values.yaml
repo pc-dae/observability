@@ -156,13 +156,21 @@ livenessProbe:
   timeoutSeconds: 3
   failureThreshold: 3
 
-# Restarts the gateway, with its liveness probe, when its receivers have refused data, and accepted none, for minutes.
-# When upstream collectors replay a backlog, the gateway's live heap can stay above memory_limiter's soft limit, so it
-# refuses everything and never recovers, see "A gateway that refuses all data" in otel/README.md. A restart frees the
-# heap and the upstream collectors resend what was refused from their persistent queues
+# Restarts the gateway, with its liveness probe, when its receivers have refused more than maxRefusedPercent of the
+# items they received over the last minutes. Receiving nothing doesn't restart it. When upstream collectors replay a
+# backlog, the gateway's live heap can stay above memory_limiter's soft limit, so it refuses most or all data and never
+# recovers, see "A gateway that refuses all data" in otel/README.md. A restart frees the heap and the upstream collectors
+# resend what was refused from their persistent queues
 refusalRestart:
   enabled: true
   minutes: 10
+  maxRefusedPercent: 50 # 0 or more and below 100. 0 restarts it on any refusal
+
+# The pprof extension, for heap and CPU profiles of the gateway, see "Profiling the gateway" in otel/README.md. Keep
+# the endpoint on localhost, the profiles show the collector's internals and aren't authenticated
+pprof:
+  enabled: false
+  endpoint: localhost:1777
 
 readinessProbe:
   initialDelaySeconds: 30
