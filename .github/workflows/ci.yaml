@@ -121,3 +121,11 @@ jobs:
           curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz" |
             tar -xz -C "${RUNNER_TEMP}" actionlint
           "${RUNNER_TEMP}/actionlint" -color
+      # The orchestration server merges the agent's approved pull requests, and pc-dae-gitops/aws-eks-voters only lets
+      # it once this repository's claude.yaml turns the merge job off, so the two never both merge
+      - name: The Claude agent's merge job is off
+        run: |
+          if ! grep -Eq '^ +merge-on-approval: +false *$' .github/workflows/claude.yaml; then
+            echo "::error file=.github/workflows/claude.yaml::claude.yaml must pass merge-on-approval: false, the orchestration server merges approved pull requests"
+            exit 1
+          fi
