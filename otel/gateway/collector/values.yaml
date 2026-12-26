@@ -13,6 +13,11 @@ targets:
   newrelic:
     enabled: true
     endpoint: https://otlp.eu01.nr-data.net
+    logs:
+      # Also send the logs the Splunk and Loki targets get, container logs and, on OpenShift, the ClusterLogForwarder's
+      # and control plane logs, to New Relic, using the newrelic-key secret. Set it in otel-node too, so the node
+      # collectors send the container logs to the gateway. The queue is sized from logs.newrelic.MiBPerMinute
+      enabled: false
   splunk:
     enabled: true # Splunk exporter, logs are only sent to it when logging.enabled is also true
     endpoint: https://splunk-hec.kuberenetes.local.internal
@@ -345,6 +350,8 @@ logs: # Log exporter setting
     MiBPerMinute: 1.0666666666666667 # 64Mi / 60m
     storage:
       size: 5Gi
+  newrelic: # The New Relic logs exporter's queue, in the logs store, when targets.newrelic.logs.enabled is true
+    MiBPerMinute: 1.0666666666666667 # 64Mi / 60m
   consumers: 8
   storage:
     size: 5Gi
@@ -425,6 +432,8 @@ pipelines:
   loki:
     debug: false
   loki_events:
+    debug: false
+  newrelic_logs:
     debug: false
 
 # Mount the custom-ca ConfigMap (key ca-bundle.crt) and use it as the CA for

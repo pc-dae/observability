@@ -21,7 +21,9 @@
 {{- end }}
 {{- $queueGaugeExporterIDs := keys $queueGaugeExporters | sortAlpha }}
 {{- $queueGaugeExporterPattern := printf "^(%s)$" (join "|" $queueGaugeExporterIDs) }}
-{{- $sendLogs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled }}
+{{- /* The container logs go to the gateway for Splunk, Loki and, when targets.newrelic.logs is enabled, New Relic */}}
+{{- $nrLogs := and $nr (dig "logs" "enabled" false (default dict .Values.targets.newrelic)) }}
+{{- $sendLogs := or .Values.targets.splunk.enabled .Values.targets.loki.enabled $nrLogs }}
 
 extensions:
   health_check:

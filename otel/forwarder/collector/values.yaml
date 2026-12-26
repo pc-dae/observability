@@ -26,6 +26,11 @@ targets:
   newrelic:
     enabled: true
     endpoint: https://otlp.nr-data.net
+    logs:
+      # Send what the newrelic-logs endpoint receives, the gateways' and hosts' logs and the Kubernetes events, to New
+      # Relic with the otlp_http/newrelic_logs exporter, its queue sized from logs.newrelic.MiBPerMinute, rather than
+      # with the metrics' otlp_http/newrelic. Enable it when the gateways or hosts send logs to New Relic
+      enabled: false
   splunk:
     enabled: true
     endpoint: https://splunk-hec-tpc.global.dae.org
@@ -148,6 +153,8 @@ logs:
     MiBPerMinute: 10.666666666666666 # 640Mi / 60m
     storage:
       size: "5Gi"
+  newrelic: # The otlp_http/newrelic_logs exporter's queue, in the logs store, when targets.newrelic.logs.enabled is true
+    MiBPerMinute: 10.666666666666666 # 640Mi / 60m
   consumers: 12
   storage:
     size: 50Gi

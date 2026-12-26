@@ -9,6 +9,8 @@ otelNamespace: otel
 targets:
   newrelic:
     enabled: true
+    logs:
+      enabled: false # Send the container logs to the gateway for New Relic, set targets.newrelic.logs in otel-gateway too
   splunk:
     enabled: true
   victoriametrics:

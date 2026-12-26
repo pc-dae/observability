@@ -28,6 +28,10 @@
 targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, Mimir or both */}}
 {{- $promMetrics := or $vm $mimir }}
 {{- $loki := .Values.targets.loki.enabled }}
+{{- /* Container, ClusterLogForwarder and control plane logs to New Relic, as well as the metrics and events */}}
+{{- $nrLogs := and $nr (dig "logs" "enabled" false (default dict .Values.targets.newrelic)) }}
+{{- /* Any target that takes the logs, so the log pipelines are needed */}}
+{{- $logTargets := or $splunk $loki $nrLogs }}
 {{- if and $mimir (ne .Values.mode "direct") }}
 {{- fail "targets.mimir is only supported when mode is 'direct', the forwarder has no Mimir target" }}
 {{- end }}
@@ -49,11 +53,13 @@ targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, 
 {{- $_ := set $queueGaugeExporters "otlp_http/forward_metrics" (dig "forward_metrics" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}
 {{- $_ := set $queueGaugeExporters "otlp_http/newrelic_logs" (dig "newrelic_logs" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}
 {{- end }}
+{{- if $nrLogs }}{{- $_ := set $queueGaugeExporters "otlp_http/forward_newrelic_container_logs" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $loki }}{{- $_ := set $queueGaugeExporters "otlp_http/forward_loki" (dig "forward_loki" "MiBPerMinute" $lokiMiBPerMinute $lokiStorage | float64) }}{{- end }}
 {{- if $vm }}{{- $_ := set $queueGaugeExporters "otlp_http/forward_victoriametrics" (dig "forward_victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- end }}
 {{- else }}
 {{- if $splunk }}{{- $_ := set $queueGaugeExporters "splunk_hec" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $nr }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics | float64) }}{{- end }}
+{{- if $nrLogs }}{{- $_ := set $queueGaugeExporters "otlp_http/newrelic_container_logs" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $vm }}
 {{- if eq $vmProtocol "otlp" }}{{- $_ := set $queueGaugeExporters "otlp_http/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- else }}{{- $_ := set $queueGaugeExporters "prometheus_remote_write/victoriametrics" (dig "victoriametrics" "MiBPerMinute" $victoriametricsMiBPerMinute $victoriametrics | float64) }}{{- end }}
 {{- end }}
@@ -179,7 +185,7 @@ receivers:
       http:
         endpoint: 0.0.0.0:4323
 
-  {{- if and (eq (include "otel.platform" .) "openshift") (or $splunk $loki) }}
+  {{- if and (eq (include "otel.platform" .) "openshift") $logTargets }}
   otlp/clf_logs:
     protocols:
       http:
@@ -390,6 +396,19 @@ processors:
         {{- end }}
   {{- end }}
 
+  # Used for all New Relic metrics, and the Splunk and New Relic logs, so outside the New Relic processors
+  resource/chart:
+    attributes:
+      - key: gateway.chart.version
+        value: "{{ (split "+" .Chart.Version)._0 }}"
+        action: upsert
+      - key: gateway.pod
+        value: "${K8S_POD_NAME}"
+        action: upsert
+      - key: config.version
+        value: {{ .Values.configVersion | quote }}
+        action: upsert
+
   resource/cluster:
     attributes:
       - action: upsert
@@ -598,20 +617,6 @@ processors:
         action: upsert
         value: {{ .Values.clusterName | quote }}
 
-  # Used for all New Relic metrics
-
-  resource/chart:
-    attributes:
-      - key: gateway.chart.version
-        value: "{{ (split "+" .Chart.Version)._0 }}"
-        action: upsert
-      - key: gateway.pod
-        value: "${K8S_POD_NAME}"
-        action: upsert
-      - key: config.version
-        value: {{ .Values.configVersion | quote }}
-        action: upsert
-
   resource:
     attributes:
       - key: k8s.cluster.name
@@ -702,7 +707,7 @@ processors:
   {{- range $name, $config := .Values.pipelines }}
   transform/add_pipeline_{{ $name }}:
     error_mode: ignore
-    {{- if or (eq $name "clf_logs") (eq $name "clf_audit_logs") (eq $name "node_logs") (eq $name "cluster_logs") (eq $name "controlplane_logs") (eq $name "splunk") (eq $name "k8s_events_newrelic") (eq $name "loki") (eq $name "loki_events") }}
+    {{- if or (eq $name "clf_logs") (eq $name "clf_audit_logs") (eq $name "node_logs") (eq $name "cluster_logs") (eq $name "controlplane_logs") (eq $name "splunk") (eq $name "k8s_events_newrelic") (eq $name "loki") (eq $name "loki_events") (eq $name "newrelic_logs") }}
     log_statements:
       - context: resource
         statements:
@@ -778,6 +783,28 @@ processors:
           {{- . | nindent 14 }}
       {{- end }}
   {{- end }}
+  {{- end }}
+
+  {{- if $nrLogs }}
+  # Used by the newrelic_logs pipeline. The Splunk specific attributes the node collector adds when targets.splunk is
+  # enabled mean nothing to New Relic. The logs are found in New Relic by k8s.cluster.name, k8s.namespace.name,
+  # k8s.pod.name and k8s.container.name, and the namespace, pod and container attributes the attributes processor sets
+  resource/newrelic_logs:
+    attributes:
+      - key: com.splunk.sourcetype
+        action: delete
+      - key: com.splunk.source
+        action: delete
+      - key: com.splunk.index
+        action: delete
+      - key: k8s.cluster.name
+        action: upsert
+        value: {{ .Values.clusterName | quote }}
+      {{- if .Values.clusterRole }}
+      - key: cluster.role
+        action: upsert
+        value: {{ .Values.clusterRole | quote }}
+      {{- end }}
   {{- end }}
 
   batch/metrics:
@@ -879,6 +906,29 @@ exporters:
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
+  {{- if $nrLogs }}
+  # Logs to the forwarder's newrelic-logs endpoint, the one the Kubernetes events use, with a queue of their own, sized
+  # for logs
+  otlp_http/forward_newrelic_container_logs:
+    endpoint: {{ printf "https://%s-newrelic-logs.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default "8" $logs.consumers | int }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "1m" $logs.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
   {{- if $loki }}
   otlp_http/forward_loki:
     endpoint: {{ printf "https://%s-forwarder-loki.%s" .Values.otelNamespace .Values.mceDnsSuffix | quote }}
@@ -977,6 +1027,35 @@ exporters:
       max_interval: {{ default "30s" $metrics.maxInterval }}
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
+
+  {{- if $nrLogs }}
+  # Logs to New Relic's OTLP endpoint. Separate from otlp_http/newrelic, so the logs have a queue of their own, sized
+  # for logs, and a backlog of logs doesn't hold up the metrics
+  otlp_http/newrelic_container_logs:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "30s" $logs.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int }}
+      sizer: bytes
+      num_consumers: {{ default "8" $logs.consumers | int }}
+      storage: file_storage/logs
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $logs.initialInterval }}
+      max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
   {{- end }}
 
   {{- if and (eq .Values.mode "direct") $vm (eq $vmProtocol "otlp") }}
@@ -1060,8 +1139,11 @@ connectors:
   forward/nr_all: {}
   forward/nr: {}
   {{- end }}
-  {{- if or $splunk $loki }}
+  {{- if $logTargets }}
   forward/logs: {}
+  {{- end }}
+  {{- if $nrLogs }}
+  forward/newrelic_logs: {}
   {{- end }}
   {{- if $splunk }}
   forward/splunk: {}
@@ -1285,9 +1367,9 @@ service:
         {{- end }}
     {{- end }}
 
-    {{- if or $splunk $loki }}
+    {{- if $logTargets }}
     {{- if eq (include "otel.platform" .) "openshift" }}
-    {{- if and .Values.auditLogging (or $splunk $loki) }}
+    {{- if .Values.auditLogging }}
     logs/clf_audit_logs:
       receivers:
         - otlp/clf_audit_logs
@@ -1312,6 +1394,9 @@ service:
         {{- end }}
         {{- if $loki }}
         - forward/loki
+        {{- end }}
+        {{- if $nrLogs }}
+        - forward/newrelic_logs
         {{- end }}
         {{- if .Values.pipelines.clf_audit_logs.debug }}
         - file/clf_audit_logs
@@ -1374,11 +1459,14 @@ service:
         {{- if $loki }}
         - forward/loki
         {{- end }}
+        {{- if $nrLogs }}
+        - forward/newrelic_logs
+        {{- end }}
         {{- if .Values.pipelines.cluster_logs.debug }}
         - file/cluster_logs
         {{- end }}
 
-    {{- if and .Values.auditLogging (or $splunk $loki) }}
+    {{- if .Values.auditLogging }}
     logs/controlplane_logs:
       receivers:
         - forward/logs
@@ -1395,6 +1483,9 @@ service:
         {{- end }}
         {{- if $loki }}
         - forward/loki
+        {{- end }}
+        {{- if $nrLogs }}
+        - forward/newrelic_logs
         {{- end }}
         {{- if .Values.pipelines.controlplane_logs.debug }}
         - file/controlplane_logs
@@ -1429,8 +1520,37 @@ service:
         {{- if .Values.pipelines.splunk.debug }}
         - file/splunk
         {{- end }}
-    {{- end }} # End splunk
-    {{- end }} # End splunk/Loki
+    {{- end }} # End splunk
+
+    {{- if $nrLogs }}
+    # The logs the Splunk and Loki pipelines get, to New Relic. A pipeline and exporter of its own, so New Relic being
+    # slow or down doesn't hold up the other log targets
+    logs/newrelic_logs:
+      receivers:
+        - forward/newrelic_logs
+      processors:
+        - memory_limiter
+        {{- if .Values.debug.enabled }}
+        - transform/add_pipeline_newrelic_logs
+        {{- end }}
+        - resource/newrelic_logs
+        - resource/chart
+        {{- if not (empty (default "" .Values.hostSuffix)) }}
+        - transform/log_node_name_suffix
+        - transform/log_resource_node_name_suffix
+        {{- end }}
+        - batch/logs
+      exporters:
+        {{- if eq .Values.mode "direct" }}
+        - otlp_http/newrelic_container_logs
+        {{- else }}
+        - otlp_http/forward_newrelic_container_logs
+        {{- end }}
+        {{- if dig "newrelic_logs" "debug" false .Values.pipelines }}
+        - file/newrelic_logs
+        {{- end }}
+    {{- end }} # End New Relic logs
+    {{- end }} # End log targets
 
     {{- if $loki }}
     logs/loki:
