@@ -13,6 +13,33 @@ targets:
   newrelic:
     enabled: true
     endpoint: https://otlp.eu01.nr-data.net
+    # Low data mode, for an account with an ingest limit, e.g. New Relic's free tier's 100 GB a month. Reduces what the
+    # gateway sends to New Relic only, VictoriaMetrics, Mimir, Loki and Splunk still get everything. See otel/README.md
+    lowDataMode:
+      enabled: false
+      # Each series' latest value is sent once per interval, rather than every collection, 60s by default. Applies to
+      # gauges, summaries and cumulative sums and histograms, delta and non-monotonic sums are sent as they arrive.
+      # "" sends every collection
+      metricsInterval: 5m
+      # Regular expressions, the metric names they fully match aren't sent. No backslashes or double quotes, use [.]
+      # for a dot. The defaults are the control plane's Prometheus metrics, which no New Relic page uses
+      dropMetrics:
+        - 'apiserver_.*'
+        - 'etcd_.*'
+        - 'workqueue_.*'
+        - 'rest_client_.*'
+        - 'authentication_.*'
+        - 'authorization_.*'
+        - 'scheduler_.*'
+        - 'go_.*'
+        - 'process_.*' # The control plane's and collectors' own Prometheus process metrics, not hostmetrics' process.*
+      logs:
+        # Logs and Kubernetes events with a lower severity aren't sent: TRACE, DEBUG, INFO, WARN, ERROR or FATAL.
+        # Normal Kubernetes events are INFO, Warning events WARN
+        minSeverity: WARN
+        # Logs without a severity, e.g. container logs the collectors don't parse, are only sent when their body
+        # matches this regular expression. "" sends them all
+        keepUnknownSeverityMatching: '(?i)(\b(warn(ing)?|err(or)?|fatal|panic|crit(ical)?)\b|exception)'
   splunk:
     enabled: true # Splunk exporter, logs are only sent to it when logging.enabled is also true
     endpoint: https://splunk-hec.kuberenetes.local.internal
