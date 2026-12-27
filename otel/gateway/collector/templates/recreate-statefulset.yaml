@@ -2,15 +2,19 @@
 A StatefulSet's volumeClaimTemplates are immutable, so an upgrade that changes them, e.g. switching the metrics target
 from VictoriaMetrics to Mimir, adding or removing one, or a new queue size or storage class, fails with "field is
 immutable". Before an upgrade or rollback this Job compares the live gateway-collector StatefulSet's volumeClaimTemplates
-with the ones the release renders, and when they differ deletes the StatefulSet with --cascade=orphan, leaving its pods
-and their PersistentVolumeClaims. The upgrade then creates the StatefulSet again, which adopts the pods and rolls them
-onto the new templates. See otel/README.md, "Changing the gateway's storage"
+with the ones the release renders, and when they differ deletes the StatefulSet and its pods, with --cascade=foreground,
+leaving their PersistentVolumeClaims. The upgrade then creates the StatefulSet again, and its pods with the new
+templates. The pods aren't orphaned: a pod made from the old templates lacks the new volumes, crash-loops on the new
+ConfigMap, and an OrderedReady StatefulSet never replaces a pod that isn't Ready, kubernetes/kubernetes#67250,
+pc-dae/observability#53. See otel/README.md, "Changing the gateway's storage"
 */ -}}
 {{- $recreate := default dict .Values.recreateStatefulSet -}}
 {{- if dig "enabled" true $recreate -}}
 {{- $claims := include "otel.gatewayClaims" . | fromYamlArray -}}
 {{- $want := list -}}
 {{- range $claims }}{{ $want = append $want (printf "%s:%s:%s" .name .size .storageClassName) }}{{ end -}}
+{{- /* Foreground deletion waits for the pods to stop, each within its terminationGracePeriodSeconds */ -}}
+{{- $deleteTimeout := add (int (default 120 .Values.draining.terminationGracePeriodSeconds)) 60 -}}
 {{- $hook := dict "helm.sh/hook" "pre-upgrade,pre-rollback" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" -}}
 apiVersion: v1
 kind: ServiceAccount
@@ -71,7 +75,7 @@ metadata:
     {{- toYaml (merge (dict "helm.sh/hook-weight" "0") $hook) | nindent 4 }}
 spec:
   backoffLimit: 2
-  activeDeadlineSeconds: 300
+  activeDeadlineSeconds: {{ add $deleteTimeout 120 }}
   template:
     metadata:
       labels:
@@ -132,9 +136,9 @@ spec:
                 exit 0
               fi
               echo "The volumeClaimTemplates change from '$LIVE' to '$WANT'"
-              echo "Deleting StatefulSet gateway-collector, leaving its pods, the release creates it again"
-              exec /bin/kubectl delete statefulset gateway-collector -n "$NAMESPACE" --cascade=orphan --wait=true \
-                --timeout=120s
+              echo "Deleting StatefulSet gateway-collector and its pods, the release creates them again"
+              exec /bin/kubectl delete statefulset gateway-collector -n "$NAMESPACE" --cascade=foreground --wait=true \
+                --timeout={{ $deleteTimeout }}s
           env:
             - name: HOME
               value: /tmp
