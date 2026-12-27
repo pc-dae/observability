@@ -76,6 +76,11 @@ victoria-metrics-k8s-stack:
 
   victoria-metrics-operator:
     enabled: true # CRDs are installed from the operator chart's crds directory
+    # A short name for the operator's resources. Its CRD cleanup hook, a pre-delete Job, is called
+    # <fullname>-cleanup-hook, and Kubernetes puts a Job's name in its pods' job-name label, which is at most 63
+    # characters. With the default, <release>-victoria-metrics-operator, the release victoria-metrics-upstream's hook was
+    # rejected, so the HelmRelease could never be uninstalled, pc-dae/observability#45
+    fullnameOverride: vm-operator
     serviceMonitor:
       enabled: false # Only scraped when vmagent is enabled
 
