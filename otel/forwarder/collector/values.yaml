@@ -109,6 +109,13 @@ platforms:
 
 storage:
   storageClassName: ""
+# A StatefulSet's volumeClaimTemplates are immutable, and the forwarder's change when the VictoriaMetrics or Loki target
+# is switched on or off, or a queue's size or the storage class changes. A pre-upgrade and pre-rollback hook Job deletes
+# the forwarder-collector StatefulSet and its pods when they change, and the upgrade creates them again. See
+# otel/README.md, "Changing the forwarder's storage"
+recreateStatefulSet:
+  enabled: true
+  kubectlImage: registry.k8s.io/kubectl:v1.37.4 # Pulled from the mirror when global.corp.mirrorRegistry is set
 
 draining:
   terminationGracePeriodSeconds: 120

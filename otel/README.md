@@ -269,6 +269,14 @@ It doesn't leave the pods running, `--cascade=orphan`, as #50 first did. The new
 
 `bin/ci-otel-collectors.sh`, run by CI, checks the hook expects the volume claim templates the StatefulSet renders, with VictoriaMetrics, with Mimir and with both, and runs its script, as rendered, with a stub kubectl.
 
+## Changing the forwarder's storage
+
+The forwarder, `otel/forwarder/collector`, is a StatefulSet too, `forwarder-collector`, with a volume claim template for each persistent queue: `otel-logs-storage` and `otel-metrics-storage` always, `otel-victoriametrics-storage` when the VictoriaMetrics target is on with OTLP or its WAL, and `otel-loki-storage` when the Loki target is on. So turning either target on or off, or changing a queue's size or `storage.storageClassName`, would fail the upgrade in the same way.
+
+Its `forwarder-recreate-statefulset` hook works like the gateway's, see [Changing the gateway's storage](#changing-the-gateways-storage): before each upgrade and rollback it compares the live `forwarder-collector` StatefulSet's volume claim templates with the ones the release renders, and when they differ deletes the StatefulSet and its pods with `--cascade=foreground`, so the upgrade creates them again on the new templates. The forwarder receives nothing while its pods drain and restart, the gateways queue the data in their persistent queues. Its Role can only get, watch and delete `statefulsets/forwarder-collector` in `otelNamespace`. The same caveats apply: delete the PersistentVolumeClaims of a target you turned off, e.g. `otel-loki-storage-forwarder-collector-0`, when its queue is no longer needed, and resize existing claims by hand. `recreateStatefulSet.enabled` and `recreateStatefulSet.kubectlImage` in the forwarder's values work as the gateway's do.
+
+`bin/ci-otel-collectors.sh` checks the forwarder's hook in the same way, with no targets, with VictoriaMetrics, with Loki, and with both and a storage class.
+
 ## A gateway that refuses all data
 
 The gateway, and the node and cluster collectors, start each pipeline with a `memory_limiter` processor. Above its soft limit it refuses what the receivers get, and the senders keep it in their persistent queues and retry. When upstream collectors replay a backlog, e.g. after the cluster slept or the gateway restarted, the gateway's live heap can stay above the soft limit even after a forced GC, without reaching the container's memory limit. It then refuses everything, nothing restarts it, and no metrics or logs reach the backends: Grafana's `KubernetesMetricsMissing` or `KubernetesMetricsAbsent` alert fires, see [Alert rules](../grafana/README.md#alert-rules).
