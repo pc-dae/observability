@@ -3,6 +3,11 @@ The upstream mimir-distributed chart, with the global.corp mirror and image pull
 .Values.mimir-distributed. The chart has no global image registry, so each image is set to its mirror path, see
 corp.image. Mimir doesn't access the internet, so the proxy and custom-ca are not used.
 */}}
+{{- if not (has .Values.mode (list "monolithic" "distributed")) }}
+{{- fail (printf "mode %q is not one of monolithic, distributed" .Values.mode) }}
+{{- end }}
+{{- /* Monolithic mode is rendered by templates/monolithic.yaml, without the upstream chart */}}
+{{- if eq .Values.mode "distributed" }}
 {{- $corp := include "corp.settings" . | fromYaml }}
 {{- $values := deepCopy (index .Values "mimir-distributed") }}
 {{- /* Map the stable local settings onto their upstream paths. merge keeps values already set under
@@ -64,3 +69,4 @@ Ingress and render an edge Route (templates/route.yaml) served by the cluster de
 {{- $upstream := index .Values.upstream "mimir-distributed" }}
 {{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
 {{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values) }}
+{{- end }}

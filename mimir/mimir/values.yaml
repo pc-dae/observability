@@ -1,6 +1,46 @@
 # crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
 clusterType: osc
 
+# distributed: Mimir's microservices, deployed by the upstream mimir-distributed chart in a Flux HelmRelease, with
+# bundled MinIO object storage and Kafka ingest storage, each component scaled separately. For OpenShift and EKS.
+# monolithic: one Mimir process, -target=all, rendered by this chart, templates/monolithic.yaml, with the blocks on its
+# own persistent volume, no MinIO, Kafka, rollout-operator or Flux HelmRelease. For Kind and small clusters.
+# Both serve the same URLs on the mimir-gateway Service, port 80, so the otel gateway's and Grafana's defaults work with
+# either, see README.md. Switching mode doesn't move the existing data.
+mode: distributed
+
+# Monolithic mode only, see templates/monolithic.yaml. The limits, multitenancy_enabled and usage_stats in
+# mimir-distributed.mimir.structuredConfig and retention.period apply in both modes. scaling, resources and storage
+# above and below are distributed mode only.
+monolithic:
+  image:
+    repository: docker.io/grafana/mimir
+    tag: "" # Defaults to the chart's appVersion, the Mimir the upstream chart deploys
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+  # GOMEMLIMIT, as a percentage of resources.limits.memory, so the Go GC works harder before the pod is OOM killed.
+  # Only set when the limit is in Mi or Gi. 0 doesn't set it
+  goMemLimitPercentage: 85
+  # The blocks, the ingester's TSDB and WAL, and the compactor's and store-gateway's working files. Size it for the
+  # retention period, about 1-2 bytes a sample after compaction
+  storage:
+    size: 10Gi
+    storageClass: "" # The cluster's default storage class when empty
+  # Mimir's configuration, merged over the monolithic defaults in templates/monolithic.yaml and
+  # mimir-distributed.mimir.structuredConfig, these values win, e.g.
+  #   structuredConfig:
+  #     server:
+  #       log_level: debug
+  structuredConfig: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # The upstream mimir-distributed chart, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm release is
 # called <release name>-upstream unless releaseName is set.
 upstream:

@@ -1,0 +1,229 @@
+{{- /*
+Monolithic mode: one Mimir process running every component, -target=all, with the blocks on its own persistent volume,
+for Kind and small clusters. The rings are in memory, as there is only one replica. The Service is mimir-gateway, port
+80, as in distributed mode, so the otel gateway and Grafana use the same URLs in both modes. The Ingress uses the
+mimir-distributed.gateway.ingress values, as the upstream chart does in distributed mode, and on osc templates/route.yaml
+renders the Route instead.
+*/}}
+{{- if eq .Values.mode "monolithic" }}
+{{- $m := .Values.monolithic }}
+{{- $labels := dict "app.kubernetes.io/name" "mimir" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "monolithic" }}
+{{- /* The defaults for one process with filesystem storage. Every path is under /data, the persistent volume. Each
+storage has its own directory, Mimir refuses to share one between the blocks and the ruler or Alertmanager. */}}
+{{- $ring := dict "instance_addr" "${POD_IP}" "kvstore" (dict "store" "inmemory") }}
+{{- $config := dict
+      "target" "all"
+      "server" (dict "http_listen_port" 8080 "grpc_listen_port" 9095)
+      "activity_tracker" (dict "filepath" "/data/metrics-activity.log")
+      "common" (dict "storage" (dict "backend" "filesystem"))
+      "blocks_storage" (dict
+        "filesystem" (dict "dir" "/data/blocks")
+        "tsdb" (dict "dir" "/data/tsdb")
+        "bucket_store" (dict "sync_dir" "/data/tsdb-sync"))
+      "ruler_storage" (dict "filesystem" (dict "dir" "/data/rules"))
+      "alertmanager_storage" (dict "filesystem" (dict "dir" "/data/alertmanager"))
+      "ruler" (dict "rule_path" "/data/ruler" "ring" (deepCopy $ring))
+      "compactor" (dict "data_dir" "/data/compactor" "sharding_ring" (deepCopy $ring))
+      "distributor" (dict "ring" (deepCopy $ring))
+      "ingester" (dict "ring" (merge (dict "replication_factor" 1 "final_sleep" "0s") (deepCopy $ring)))
+      "store_gateway" (dict "sharding_ring" (merge (dict "replication_factor" 1) (deepCopy $ring)))
+}}
+{{- $config = mergeOverwrite $config (deepCopy (dig "mimir" "structuredConfig" dict (index .Values "mimir-distributed")))
+      (dict "limits" (dict "compactor_blocks_retention_period" .Values.retention.period))
+      (deepCopy ($m.structuredConfig | default dict)) }}
+{{- $configYaml := toYaml $config }}
+{{- $image := include "corp.image" (list . (printf "%s:%s" $m.image.repository ($m.image.tag | default .Chart.AppVersion))) }}
+{{- /* GOMEMLIMIT, goMemLimitPercentage of the memory limit when it is in Mi or Gi */}}
+{{- $goMemLimit := "" }}
+{{- $limit := dig "limits" "memory" "" ($m.resources | default dict) | toString }}
+{{- if and (gt (int $m.goMemLimitPercentage) 0) (regexMatch "^[0-9]+(Mi|Gi)$" $limit) }}
+{{- $mib := int (trimSuffix "Mi" (trimSuffix "Gi" $limit)) }}
+{{- if hasSuffix "Gi" $limit }}{{- $mib = mul $mib 1024 }}{{- end }}
+{{- $goMemLimit = printf "%dMiB" (div (mul $mib (int $m.goMemLimitPercentage)) 100) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mimir-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+data:
+  mimir.yaml: |
+    {{- $configYaml | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mimir-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http-metrics
+      port: 80
+      targetPort: http-metrics
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mimir
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: 1 # The rings are in memory and the blocks on the pod's own volume, so only one replica works
+  serviceName: mimir-gateway
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ sha256sum $configYaml }}
+    spec:
+      {{- with include "corp.imagePullSecrets" . }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
+      {{- /* OpenShift's restricted-v2 SCC assigns the user and group from the namespace's range */}}
+      {{- if not (has .Values.clusterType (list "crc" "osc")) }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- end }}
+      # The ingester flushes its in-memory series to the WAL on shutdown
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mimir
+          image: {{ $image }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          args:
+            - -config.file=/etc/mimir/mimir.yaml
+            - -config.expand-env=true
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- with $goMemLimit }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http-metrics
+              containerPort: 8080
+            - name: grpc
+              containerPort: 9095
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http-metrics
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          {{- with $m.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mimir
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: mimir-config
+        - name: tmp
+          emptyDir: {}
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $m.storage.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $m.storage.size }}
+{{- /* The Ingress, from the same values as the upstream chart's gateway Ingress in distributed mode, every path to the
+mimir-gateway Service. osc uses the Route in templates/route.yaml */}}
+{{- $ingress := dig "gateway" "ingress" dict (index .Values "mimir-distributed") }}
+{{- if and $ingress.enabled (not (has .Values.clusterType (list "osc"))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mimir
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with $ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ingress.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $ingress.hosts | default (list "") }}
+    {{- /* A host is {host, paths}, as the upstream chart takes, or a name */}}
+    {{- $host := . }}
+    {{- $paths := list }}
+    {{- if kindIs "map" . }}
+    {{- $host = .host }}
+    {{- $paths = .paths | default list }}
+    {{- end }}
+    {{- $paths = $paths | default (list (dict "path" "/")) }}
+    - {{- with $host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- range $paths }}
+          - path: {{ .path | default "/" }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: mimir-gateway
+                port:
+                  name: http-metrics
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
