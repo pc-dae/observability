@@ -12,7 +12,7 @@
 {{- end -}}
 {{- $resources := include "otel.collectorResources" (dict "prwBytes" $prwBytes "requestMemoryBytes" 209715200 "limitFloorBytes" 1073741824 "cpuRequestMillicores" 50 "override" (default dict .Values.resources)) | fromYaml -}}
 {{- /* The volumeClaimTemplates. A StatefulSet's are immutable: the pre-upgrade and pre-rollback hook in
-recreate-statefulset.yaml deletes the live StatefulSet, leaving its pods running, when they differ from these */ -}}
+recreate-statefulset.yaml deletes the live StatefulSet and its pods when they differ from these */ -}}
 {{- $claims := include "otel.gatewayClaims" . | fromYamlArray -}}
 apiVersion: apps/v1
 kind: StatefulSet
