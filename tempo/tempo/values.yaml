@@ -1,0 +1,82 @@
+# The upstream tempo chart, Tempo's single binary, deployed by a Flux HelmRelease, see templates/release.yaml. The Helm
+# release is called <release name>-upstream unless releaseName is set.
+# crc for OpenShift Local, osc for OpenShift, k8s/eks for other Kubernetes clusters. Set from cluster-config on pc-dae-gitops.
+clusterType: osc
+
+upstream:
+  tempo:
+    chart: tempo
+    version: 3.2.2
+    repository: https://grafana-community.github.io/helm-charts
+    repositorySecretName: "" # Secret with username and password, i.e. for a corporate Helm repository mirror
+    releaseName: ""
+    timeout: 5m
+
+# Stable local settings, mapped onto the upstream values by templates/release.yaml. If one of the upstream paths is also
+# set under tempo:, the upstream value wins.
+
+# Mapped to tempo.tempo.resources. Sized for a Kind cluster's traces, a few spans a second. Tempo keeps the recent
+# traces in memory, raise the limit with the span rate.
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# GOMEMLIMIT, as a percentage of resources.limits.memory, so the Go GC works harder before the pod is OOM killed. Only
+# set when the limit is in Mi or Gi. 0 doesn't set it
+goMemLimitPercentage: 85
+
+# Go duration, mapped to tempo.tempo.retention, the compactor's block_retention. 72h keeps three days of traces.
+retention:
+  period: 72h
+
+# The blocks and the write-ahead log, on the pod's persistent volume, mapped to tempo.persistence. Size it for the span
+# rate and retention period.
+storage:
+  size: 10Gi
+  storageClass: "" # The cluster's default storage class when empty
+
+# Tempo's metrics generator, mapped to tempo.tempo.metricsGenerator and tempo.tempo.overrides. It derives the service
+# graph and span rate, error and duration metrics from the spans and writes them to remoteWriteUrl, so Grafana's Tempo
+# data source can show the service map. Off by default, it uses more memory and adds series to the metrics store.
+# remoteWriteUrl is a Prometheus remote write URL, VictoriaMetrics' by default. For the mimir chart's Mimir, e.g. on a
+# Kind cluster without VictoriaMetrics, use http://mimir-gateway.mimir.svc/api/v1/push
+metricsGenerator:
+  enabled: false
+  remoteWriteUrl: http://vmsingle-vm.victoria-metrics.svc:8428/api/v1/write
+  processors:
+    - service-graphs
+    - span-metrics
+
+# Values for the upstream tempo chart, see https://github.com/grafana-community/helm-charts/tree/main/charts/tempo
+# The corporate environment settings in global.corp are added to them, see templates/release.yaml
+# The otel gateway sends traces with OTLP to http://tempo.<namespace>.svc:4318, and Grafana queries
+# http://tempo.<namespace>.svc:3200.
+tempo:
+  fullnameOverride: tempo
+
+  tempo:
+    # Don't report anonymous usage statistics to grafana.com
+    reportingEnabled: false
+    # The otel gateway sends OTLP. The upstream chart's Service and ports need its Jaeger receivers, so they are kept
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+
+  persistence:
+    enabled: true # size and storageClassName are set from storage
+
+# Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
+# and README.md. Tempo doesn't access the internet, so only the mirror and image pull secret are used.
+global:
+  corp:
+    mirrorRegistry: "" # Registry mirroring docker.io and the other upstream registries, image paths are unchanged
+    imagePullSecretName: "" # docker-registry secret in the release namespace, used to pull images
+    proxy: false
+    certs: false

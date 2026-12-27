@@ -20,6 +20,11 @@ datasources.<uid>.enabled is false, and make the one whose uid is datasources.de
 {{- $_ := set . "url" $local.url }}
 {{- end }}
 {{- $_ := set . "isDefault" (eq (.uid | default "") $default) }}
+{{- /* Tempo's service map queries the metrics its metrics generator writes, in the default data source unless
+datasources.tempo.serviceMapDatasource is set */}}
+{{- if and (eq (.type | default "") "tempo") (not (dig "jsonData" "serviceMap" "datasourceUid" "" .)) }}
+{{- include "obs.set" (dict "values" . "path" (list "jsonData" "serviceMap" "datasourceUid") "value" ($local.serviceMapDatasource | default $default)) }}
+{{- end }}
 {{- if eq (.uid | default "") $default }}
 {{- $found = true }}
 {{- end }}

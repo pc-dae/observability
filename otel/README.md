@@ -76,6 +76,7 @@ Enable the targets in the `targets` values of each chart. The gateway exports to
 | `victoriametrics` | disabled | Prometheus format metrics: kube-state-metrics, cAdvisor, kubelet `/metrics`, node-exporter, API server, CoreDNS, VictoriaMetrics, Loki and the collectors' own metrics |
 | `mimir` | disabled | otel-gateway only, the same Prometheus format metrics as `victoriametrics`, sent to Mimir by a separate pipeline using OTLP, see [Mimir](#mimir) |
 | `loki` | disabled | Container logs and Kubernetes events |
+| `tempo` | disabled | otel-gateway only, the traces applications send to the gateway, see [Traces](#traces) |
 
 ### New Relic low data mode
 
@@ -136,6 +137,25 @@ otel-gateway's `targets.mimir` sends the metrics the node and cluster collectors
 - The gateway sends OTLP, `otlp_http/mimir`, to `targets.mimir.endpoint`, by default the mimir chart's `http://mimir-gateway.mimir.svc/otlp`. Mimir converts the metrics to Prometheus format, so the gateway does less work than for VictoriaMetrics' `prometheus_remote_write` exporter. The mimir chart's `otel_metric_suffixes_enabled` names them as that exporter does, so the dashboards work with both. VictoriaMetrics' series also have `otel_scope_name` and `otel_scope_version` labels, Mimir's don't, no dashboard uses them.
 - `targets.mimir` has the same `auth` and `tls` settings as the other remote targets, its default secret is `mimir-auth`. The queue is sized from `metrics.mimir.MiBPerMinute` and its PVC is `otel-mimir-storage`.
 - In `mode: forward` the gateway sends the metrics to the forwarder's victoriametrics endpoint, and the forwarder's `targets.mimir` writes them to Mimir, as well as, or instead of, its `targets.victoriametrics`.
+
+### Traces
+
+otel-gateway receives applications' traces with OTLP when a traces target is enabled. `targets.tempo` sends them to Tempo, deployed by the [tempo](../tempo/README.md) chart, and `targets.newrelic.traces` sends them to New Relic. The node and cluster collectors don't handle traces, applications send them to the gateway directly:
+
+- The gateway's `gateway-collector` Service gets ports 4317, OTLP/gRPC, and 4318, OTLP/HTTP, for the `otlp/traces` receiver. Set an application's `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://gateway-collector.<otelNamespace>.svc:4318`.
+- Each target has a pipeline of its own, `traces/tempo` and `traces/newrelic`, both fed by `otlp/traces`. Each gets its own copy of the spans and its own sending queue, so a slow or failing target doesn't hold up the other. Both add the pod's Kubernetes attributes, with `k8sattributes` matching the connection's IP address, and `k8s.cluster.name`.
+- `targets.tempo.endpoint` defaults to the tempo chart's `http://tempo.tempo.svc:4318`, and the exporter adds `/v1/traces`. It has the same `auth` and `tls` settings as the other remote targets, and its default secret is `tempo-auth`.
+- `targets.newrelic.traces.samplingPercentage`, 100 by default, sends that percentage of the traces to New Relic, e.g. for an account with an ingest limit. The `probabilistic_sampler` keeps or drops whole traces, using their trace ID. Tempo still gets every trace. New Relic shows the traces on its distributed tracing and APM pages, and NRQL can query them, `FROM Span`.
+- The sending queues are in memory, sized by `traces.queueSize` batches, so spans still queued when the gateway restarts are lost. `traces.batch` sets the batch sizes.
+- Traces are only supported in `mode: direct`, because the forwarder has no traces targets. Rendering fails otherwise.
+- With traces on, the gateway's self metrics also keep the spans' receiver and exporter counters, `otelcol_receiver_accepted_spans`, `otelcol_receiver_refused_spans`, `otelcol_exporter_sent_spans` and `otelcol_exporter_send_failed_spans`.
+
+`bin/ci-otel-collectors.sh`, which CI runs, does the following:
+
+- validates the configs with each target on
+- checks the pipelines, ports, auth, TLS and sampler
+- checks that forward mode and invalid sampling percentages are refused
+- sends a sample trace through the rendered receiver, processors and Tempo exporter to a local server
 
 ### VictoriaMetrics and Loki metrics
 

@@ -33,9 +33,14 @@
 #   host-config configs validate with it on, in direct and forward mode, the log pipelines send to New Relic's own
 #   exporter, and runs the gateway's resource/newrelic_logs processor and otlp_http/newrelic_container_logs exporter, as
 #   rendered, on a sample container log, sending to a local server, checking the path, api-key and attributes
+# - checks otel-gateway's traces, targets.tempo and targets.newrelic.traces: off by default with no receiver, pipelines
+#   or ports, each target's pipeline, exporter, ports, auth and TLS, New Relic's sampler only in its pipeline, forward
+#   mode and invalid sampling percentages are refused, and sends a sample trace to the rendered otlp/traces receiver,
+#   through its resource/cluster and batch/traces processors and otlp_http/tempo exporter, to a local server, checking
+#   the path and attributes
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.9
+# Version: 1.10
 
 set -euo pipefail
 
@@ -1086,6 +1091,152 @@ else
     want="/v1/logs test-key cluster.role=hst,k8s.cluster.name=ci,k8s.container.name=api,k8s.namespace.name=voters,k8s.pod.name=voters-api-0 vote rejected"
     if [[ "${got}" != "${want}" ]]; then
         fail "newrelic logs: sent '${got}', want '${want}'"
+    fi
+fi
+
+echo "Checking otel-gateway's traces, targets.tempo and targets.newrelic.traces"
+tempo=(--set targets.tempo.enabled=true)
+nrtraces=(--set targets.newrelic.traces.enabled=true)
+# Off by default: no traces receiver, pipelines or ports, and the self metrics' filter is unchanged
+yq_is gateway-k8s-default '.receivers | has("otlp/traces")' false
+yq_is gateway-k8s-default '[.service.pipelines | keys | .[] | select(test("^traces"))]' '[]'
+if grep -Eq 'containerPort: 431[78]$|port: 431[78]$' "${WORK}/gateway-k8s-default-manifests.yaml"; then
+    fail "gateway-k8s-default: the traces ports, 4317 and 4318, are open with no traces target"
+fi
+if grep -q 'otelcol_exporter_sent_spans' "${WORK}/gateway-k8s-default.yaml"; then
+    fail "gateway-k8s-default: the self metrics keep the spans' counters with no traces target"
+fi
+# Tempo only
+render otel/gateway/collector gateway-k8s-tempo "${common[@]}" --set clusterType=k8s --set targets.newrelic.enabled=false \
+    --set targets.victoriametrics.enabled=true "${tempo[@]}"
+yq_is gateway-k8s-tempo '[.service.pipelines | keys | .[] | select(test("^traces"))]' '["traces/tempo"]'
+yq_is gateway-k8s-tempo '.service.pipelines["traces/tempo"]' \
+    '{"receivers":["otlp/traces"],"processors":["memory_limiter","k8sattributes","resource/cluster","batch/traces"],"exporters":["otlp_http/tempo"]}'
+yq_is gateway-k8s-tempo '.receivers["otlp/traces"].protocols | [.grpc.endpoint, .http.endpoint]' '["0.0.0.0:4317","0.0.0.0:4318"]'
+yq_is gateway-k8s-tempo '.exporters["otlp_http/tempo"] | [.endpoint, .sending_queue.queue_size, (.sending_queue | has("storage"))]' \
+    '["http://tempo.tempo.svc:4318",1000,false]'
+# kind <name> <kind> [<metadata.name>]: the manifest of that kind, and name, in ${WORK}/<name>-<kind>.yaml
+function kind() {
+    K="$2" N="${3:--}" yq 'select(.kind == strenv(K) and (strenv(N) == "-" or .metadata.name == strenv(N)))' \
+        "${WORK}/$1-manifests.yaml" > "${WORK}/$1-$2.yaml"
+}
+kind gateway-k8s-tempo Service gateway-collector
+kind gateway-k8s-tempo StatefulSet
+yq_is gateway-k8s-tempo-Service '[.spec.ports[] | select(.port == 4317 or .port == 4318) | .name]' '["otlp-grpc","otlp-http"]'
+yq_is gateway-k8s-tempo-StatefulSet \
+    '[.spec.template.spec.containers[0].ports[] | select(.containerPort == 4317 or .containerPort == 4318) | .name]' \
+    '["otlp-grpc","otlp-http"]'
+if ! grep -q 'otelcol_exporter_sent_spans' "${WORK}/gateway-k8s-tempo.yaml"; then
+    fail "gateway-k8s-tempo: the self metrics don't keep the spans' counters"
+fi
+# Tempo and New Relic, with sampling, and Tempo's auth and TLS. The sampler is only in the New Relic pipeline
+render otel/gateway/collector gateway-k8s-traces "${common[@]}" --set clusterType=k8s "${tempo[@]}" "${nrtraces[@]}" \
+    --set targets.newrelic.traces.samplingPercentage=25 --set targets.tempo.auth.type=basic \
+    --set targets.tempo.tls.caConfigMap=tempo-ca --set targets.tempo.endpoint=https://tempo.example.com
+yq_is gateway-k8s-traces '[.service.pipelines | keys | .[] | select(test("^traces"))] | sort' '["traces/newrelic","traces/tempo"]'
+yq_is gateway-k8s-traces '.service.pipelines["traces/newrelic"].processors' \
+    '["memory_limiter","probabilistic_sampler/newrelic_traces","k8sattributes","resource/cluster","batch/traces"]'
+yq_is gateway-k8s-traces '.service.pipelines["traces/newrelic"].exporters' '["otlp_http/newrelic_traces"]'
+yq_is gateway-k8s-traces '.processors["probabilistic_sampler/newrelic_traces"].sampling_percentage' '25'
+# shellcheck disable=SC2016 # The collector's own ${env:...} reference, not a shell expansion
+yq_is gateway-k8s-traces '.exporters["otlp_http/newrelic_traces"] | [.endpoint, .headers["api-key"]]' \
+    '["https://otlp.eu01.nr-data.net:4318","${env:NEW_RELIC_LICENSE_KEY}"]'
+yq_is gateway-k8s-traces '.exporters["otlp_http/tempo"] | [.auth.authenticator, .tls.ca_file]' \
+    '["basicauth/tempo","/etc/otelcol/tls/tempo/ca/ca.crt"]'
+kind gateway-k8s-traces StatefulSet
+yq_is gateway-k8s-traces-StatefulSet '[.spec.template.spec.containers[0].env[] | select(.name | test("^TEMPO_")) | .name]' \
+    '["TEMPO_PASSWORD","TEMPO_USERNAME"]'
+yq_is gateway-k8s-traces-StatefulSet '[.spec.template.spec.volumes[] | select(.name == "tempo-ca") | .configMap.name]' \
+    '["tempo-ca"]'
+# New Relic's traces at 100%, the default, have no sampler. targets.newrelic.traces without targets.newrelic sends none
+render otel/gateway/collector gateway-k8s-nrtraces "${common[@]}" --set clusterType=k8s "${nrtraces[@]}"
+yq_is gateway-k8s-nrtraces '.service.pipelines["traces/newrelic"].processors' \
+    '["memory_limiter","k8sattributes","resource/cluster","batch/traces"]'
+render otel/gateway/collector gateway-k8s-nrtraces-no-nr "${common[@]}" --set clusterType=k8s \
+    --set targets.newrelic.enabled=false --set targets.victoriametrics.enabled=true "${nrtraces[@]}"
+yq_is gateway-k8s-nrtraces-no-nr '.receivers | has("otlp/traces")' false
+# Refused: traces in forward mode, and a sampling percentage out of range
+if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${common[@]}" "${tempo[@]}" "${fwd[@]}" \
+    >/dev/null 2>&1; then
+    fail "gateway: targets.tempo renders in forward mode, want an error"
+fi
+for bad in 0 101; do
+    if helm template test "${ROOT}/otel/gateway/collector" --set clusterName=ci "${common[@]}" "${nrtraces[@]}" \
+        --set targets.newrelic.traces.samplingPercentage="${bad}" >/dev/null 2>&1; then
+        fail "gateway: targets.newrelic.traces.samplingPercentage=${bad} renders, want an error"
+    fi
+done
+
+echo "Sending a sample trace through the gateway's traces receiver, processors and Tempo exporter"
+tr="${WORK}/traces"
+mkdir -p "${tr}"
+python3 -I "${WORK}/newrelic-logs/server.py" "${tr}/requests.jsonl" > "${tr}/port" &
+server_pid=$!
+for _ in $(seq 1 20); do
+    if [[ -s "${tr}/port" ]]; then break; fi
+    sleep 0.25
+done
+# The rendered receiver, on a free local port, and processors, and the exporter sending JSON to the local server.
+# k8sattributes needs the Kubernetes API, so it isn't run
+receiver_port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+P="${receiver_port}" yq '.receivers["otlp/traces"] | del(.protocols.grpc) | .protocols.http.endpoint = "127.0.0.1:" + env(P)' \
+    "${WORK}/gateway-k8s-tempo.yaml" > "${tr}/receiver.yaml"
+yq '.processors["resource/cluster"]' "${WORK}/gateway-k8s-tempo.yaml" > "${tr}/resource.yaml"
+yq '.processors["batch/traces"]' "${WORK}/gateway-k8s-tempo.yaml" > "${tr}/batch.yaml"
+PORT="$(cat "${tr}/port")" yq '.exporters["otlp_http/tempo"] | .endpoint = "http://127.0.0.1:" + env(PORT) | .encoding = "json"' \
+    "${WORK}/gateway-k8s-tempo.yaml" > "${tr}/exporter.yaml"
+cat > "${tr}/config.yaml" <<EOF_CONFIG
+receivers:
+  otlp/traces: \${file:${tr}/receiver.yaml}
+processors:
+  resource/cluster: \${file:${tr}/resource.yaml}
+  batch/traces: \${file:${tr}/batch.yaml}
+exporters:
+  otlp_http/tempo: \${file:${tr}/exporter.yaml}
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp/traces]
+      processors: [resource/cluster, batch/traces]
+      exporters: [otlp_http/tempo]
+EOF_CONFIG
+"${OTELCOL}" --config="${tr}/config.yaml" >"${tr}/collector.log" 2>&1 &
+collector_pid=$!
+cat > "${tr}/trace.json" <<'EOF_TRACE'
+{"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "voters-api"}}]},
+  "scopeSpans": [{"spans": [{"traceId": "5b8efff798038103d269b633813fc60c", "spanId": "eee19b7ec3c1b174",
+    "name": "POST /votes", "kind": 2, "startTimeUnixNano": "1700000000000000000", "endTimeUnixNano": "1700000001000000000"}]}]}]}
+EOF_TRACE
+sent=""
+for _ in $(seq 1 40); do
+    if curl -sf -o /dev/null -H 'Content-Type: application/json' --data @"${tr}/trace.json" \
+        "http://127.0.0.1:${receiver_port}/v1/traces"; then sent=true; break; fi
+    sleep 0.25
+done
+for _ in $(seq 1 40); do
+    if [[ -s "${tr}/requests.jsonl" ]]; then break; fi
+    sleep 0.25
+done
+kill "${collector_pid}" "${server_pid}" 2>/dev/null || true
+wait "${collector_pid}" "${server_pid}" 2>/dev/null || true
+collector_pid=""
+server_pid=""
+if [[ -z "${sent}" ]]; then
+    cat "${tr}/collector.log" >&2
+    fail "traces: the gateway's otlp/traces receiver didn't accept the trace"
+elif [[ ! -s "${tr}/requests.jsonl" ]]; then
+    cat "${tr}/collector.log" >&2
+    fail "traces: nothing sent to the local server"
+else
+    got="$(head -1 "${tr}/requests.jsonl" | jq -r '[.path,
+        (.body.resourceSpans[0].resource.attributes | map(.key + "=" + .value.stringValue) | sort | join(",")),
+        .body.resourceSpans[0].scopeSpans[0].spans[0].traceId] | join(" ")')"
+    want="/v1/traces k8s.cluster.name=ci,service.name=voters-api 5b8efff798038103d269b633813fc60c"
+    if [[ "${got}" != "${want}" ]]; then
+        fail "traces: sent '${got}', want '${want}'"
     fi
 fi
 
