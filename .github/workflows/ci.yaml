@@ -26,6 +26,7 @@ jobs:
       grafana: ${{ steps.changes.outputs.grafana }}
       mimir: ${{ steps.changes.outputs.mimir }}
       victoria_metrics: ${{ steps.changes.outputs.victoria_metrics }}
+      newrelic: ${{ steps.changes.outputs.newrelic }}
       charts: ${{ steps.changes.outputs.charts }}
       scripts: ${{ steps.changes.outputs.scripts }}
       workflows: ${{ steps.changes.outputs.workflows }}
@@ -81,6 +82,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Render the victoria-metrics chart and the upstream chart with its values, and check the names' lengths
         run: bin/ci-victoria-metrics.sh
+
+  newrelic:
+    needs: changes
+    if: needs.changes.outputs.newrelic == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: tofu validate and test the New Relic Terraform, test its webhook payload, kubeconform its manifests
+        run: bin/ci-newrelic.sh
 
   charts:
     needs: changes

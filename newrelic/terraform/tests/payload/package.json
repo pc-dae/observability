@@ -1,0 +1,12 @@
+{
+  "name": "newrelic-github-payload-test",
+  "private": true,
+  "description": "Renders templates/github-payload.hbs as New Relic does, with Handlebars and its json, escape and eq helpers, and checks the repository_dispatch body",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "handlebars": "4.7.10"
+  }
+}

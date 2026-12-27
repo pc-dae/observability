@@ -1,0 +1,9 @@
+# The New Relic dashboards, alert conditions and GitHub notifications, ../terraform, applied by tofu-controller.
+# Deployed by the <app>-infra Kustomization, which pc-dae-gitops/mac-k8s's apps ResourceSet creates from an app's infra
+# in a configuration repository's apps.yaml, from the app's source branch, see ../terraform/README.md. It substitutes
+# appName, sourceBranch and the cluster-config ConfigMap's settings, e.g. GitHubOrg and GitHubRepo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tf-vars.yaml
+  - terraform.yaml
