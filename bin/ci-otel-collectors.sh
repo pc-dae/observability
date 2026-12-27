@@ -23,11 +23,11 @@
 #   and logs, checking which are sent to New Relic
 # - checks otel-gateway's recreate-statefulset hook, a pre-upgrade and pre-rollback Job: its expected
 #   volumeClaimTemplates match the StatefulSet's, with VictoriaMetrics, with Mimir and with both, and runs its script,
-#   as rendered, with a kubectl stub, checking it deletes the StatefulSet with --cascade=orphan only when the live
+#   as rendered, with a kubectl stub, checking it deletes the StatefulSet and its pods, --cascade=foreground, only when the live
 #   StatefulSet's volumeClaimTemplates differ
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.6
+# Version: 1.7
 
 set -euo pipefail
 
@@ -766,7 +766,7 @@ if run_processor gateway-nr-vm-loki-ldm filter/newrelic_low_data_logs "${WORK}/l
 fi
 
 # A StatefulSet's volumeClaimTemplates are immutable, so otel-gateway's pre-upgrade and pre-rollback hook deletes the
-# StatefulSet, leaving its pods, when the release's differ from the live ones, pc-dae/observability#49
+# StatefulSet and its pods, not orphaning them, when the release's differ from the live ones, pc-dae/observability#49
 echo "Checking otel-gateway's recreate-statefulset hook"
 # recreate_want <name>: the volumeClaimTemplates the hook's script expects, from ${WORK}/<name>-manifests.yaml
 function recreate_want() {
@@ -833,8 +833,8 @@ function recreate_run() {
         return
     fi
     if [[ "${deleted}" == true ]]; then
-        if ! grep -qx 'delete statefulset gateway-collector -n otel --cascade=orphan --wait=true --timeout=120s' "${log}"; then
-            fail "recreate-statefulset with live '${live}': didn't delete the StatefulSet with --cascade=orphan: $(cat "${log}")"
+        if ! grep -qx 'delete statefulset gateway-collector -n otel --cascade=foreground --wait=true --timeout=480s' "${log}"; then
+            fail "recreate-statefulset with live '${live}': didn't delete the StatefulSet with --cascade=foreground: $(cat "${log}")"
         fi
     elif grep -q '^delete' "${log}"; then
         fail "recreate-statefulset with live '${live}': deleted the StatefulSet, want it left"

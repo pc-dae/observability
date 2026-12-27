@@ -155,7 +155,7 @@ storage: # Not currently used, uses default storage class
   storageClassName: ""
 # A StatefulSet's volumeClaimTemplates are immutable, and the gateway's change when a metrics target is switched on or
 # off, e.g. VictoriaMetrics to Mimir, or a queue's size or the storage class changes. A pre-upgrade and pre-rollback
-# hook Job deletes the gateway-collector StatefulSet, leaving its pods, when they change, and the upgrade creates it
+# hook Job deletes the gateway-collector StatefulSet and its pods when they change, and the upgrade creates them
 # again. See otel/README.md, "Changing the gateway's storage"
 recreateStatefulSet:
   enabled: true
