@@ -21,6 +21,10 @@ Usage: include "otel.forwarderClaims" . | fromYamlArray
 {{- if $.Values.targets.splunk.enabled -}}
 {{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "splunk_hec" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
 {{- end -}}
+{{- if (and $.Values.targets.newrelic.enabled (dig "logs" "enabled" false (default dict $.Values.targets.newrelic))) -}}
+{{- /* The New Relic logs exporter, otlp_http/newrelic_logs */ -}}
+{{- $logsStoreQueueBytes = add $logsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $logsMiBPerMinute $logs) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}
+{{- end -}}
 {{- $metricsStoreQueueBytes := include "otel.queueBytes" (dict "MiBPerMinute" (dig "metrics" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int -}}
 {{- if $.Values.targets.newrelic.enabled -}}
 {{- $metricsStoreQueueBytes = add $metricsStoreQueueBytes (include "otel.queueBytes" (dict "MiBPerMinute" (dig "newrelic" "MiBPerMinute" $metricsMiBPerMinute $metrics) "maxElapsedMinutes" $maxElapsedMinutes "rateHeadroomPct" $rateHeadroomPct) | int) -}}

@@ -2,7 +2,8 @@
 
 # Works out what a change affects, for the CI workflow, .github/workflows/ci.yaml. Prints name=value lines, for
 # $GITHUB_OUTPUT, each true or false, which checks to run:
-# - otel: the otel-cluster, otel-node, otel-gateway and otel-forwarder collector charts, bin/ci-otel-collectors.sh
+# - otel: the otel-cluster, otel-node, otel-gateway, otel-forwarder and host-config collector charts,
+#   bin/ci-otel-collectors.sh
 # - grafana: the grafana chart, its dashboards, its alert payload test, its alert rules and their template test,
 #   bin/ci-grafana.sh, and the loki chart's Chart.yaml, whose appVersion is the Loki the alert rules' test runs
 # - mimir: the mimir chart, bin/ci-mimir.sh
@@ -30,7 +31,7 @@ function changed() {
     if grep -Eq "$1" <<<"${files}"; then echo true; else echo false; fi
 }
 
-echo "otel=$(changed '^(otel/(cluster|node|gateway|forwarder)/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
+echo "otel=$(changed '^(otel/(cluster|node|gateway|forwarder)/|otel/host/config/|lib/obs-lib/|bin/ci-otel-collectors\.sh)')"
 echo "grafana=$(changed '^(grafana/grafana/|grafana/payload-test/|grafana/rules-template-test/|lib/obs-lib/|loki/loki/Chart\.yaml|bin/ci-grafana(-alerting|-rules)?\.sh)')"
 echo "mimir=$(changed '^(mimir/mimir/|lib/obs-lib/|bin/ci-mimir\.sh)')"
 echo "victoria_metrics=$(changed '^(victoria-metrics/victoria-metrics/|lib/obs-lib/|bin/ci-victoria-metrics\.sh)')"

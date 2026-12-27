@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Checks the otel-cluster, otel-node and otel-gateway collector charts, for CI, see .github/workflows/ci.yaml:
+# Checks the otel-cluster, otel-node, otel-gateway, otel-forwarder and host-config collector charts, for CI, see
+# .github/workflows/ci.yaml:
 # - renders each chart with New Relic, VictoriaMetrics, OpenShift and Kubernetes values, and validates each collector
 #   config with otelcol-contrib validate, the collector version the charts deploy
 # - checks the Prometheus label processors, transform/prometheus_job_names and transform/prometheus_metrics_path, are
@@ -19,17 +20,22 @@
 # - runs the copy-utilities init container command of otel-gateway, otel-cluster, otel-node and otel-forwarder, as
 #   rendered, twice on the same directory, as the kubelet does after a node restart, and checks both runs succeed
 # - checks otel-gateway's targets.newrelic.lowDataMode: off by default with an unchanged config, its processors only in
-#   the New Relic pipelines, an invalid minSeverity fails, and runs its filters in otelcol-contrib on sample metrics
-#   and logs, checking which are sent to New Relic
+#   the New Relic pipelines, including the New Relic logs pipeline when targets.newrelic.logs is on, an invalid
+#   minSeverity fails, and runs its filters in otelcol-contrib on sample metrics and logs, checking which are sent to
+#   New Relic
 # - checks otel-gateway's recreate-statefulset hook, a pre-upgrade and pre-rollback Job: its expected
 #   volumeClaimTemplates match the StatefulSet's, with VictoriaMetrics, with Mimir and with both, and runs its script,
 #   as rendered, with a kubectl stub, checking it deletes the StatefulSet and its pods, --cascade=foreground, only when the live
 #   StatefulSet's volumeClaimTemplates differ
 # - checks otel-forwarder's recreate-statefulset hook in the same way, with and without the VictoriaMetrics and Loki
 #   targets
+# - checks targets.newrelic.logs, the logs to New Relic: off by default, the otel-node, otel-gateway, otel-forwarder and
+#   host-config configs validate with it on, in direct and forward mode, the log pipelines send to New Relic's own
+#   exporter, and runs the gateway's resource/newrelic_logs processor and otlp_http/newrelic_container_logs exporter, as
+#   rendered, on a sample container log, sending to a local server, checking the path, api-key and attributes
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.8
+# Version: 1.9
 
 set -euo pipefail
 
@@ -74,7 +80,7 @@ fi
 
 # The environment variables the collectors' configs read, and the file otel-node's init container writes, for
 # metricsgeneration/calculate_percentage
-export K8S_POD_NAME=pod K8S_NODE_NAME=node K8S_NODE_IP=10.0.0.1 K8S_POD_IP=10.0.0.2 K8S_NAMESPACE=otel
+export K8S_POD_NAME=pod K8S_POD_UID=uid K8S_NODE_NAME=node K8S_NODE_IP=10.0.0.1 K8S_POD_IP=10.0.0.2 K8S_NAMESPACE=otel
 # otel-node's hostmetrics root_path, the host's filesystem in the pod
 mkdir -p "${WORK}/hostfs"
 cat > "${WORK}/processor-config.yaml" <<'EOF'
@@ -86,7 +92,7 @@ rules:
     scale_by: 4
 EOF
 
-for chart in otel/cluster/collector otel/node/collector otel/gateway/collector; do
+for chart in otel/cluster/collector otel/node/collector otel/gateway/collector otel/forwarder/collector otel/host/config; do
     helm dependency build "${ROOT}/${chart}" >/dev/null
 done
 
@@ -723,6 +729,22 @@ for config in gateway-nr-vm-loki-ldm gateway-forward-ldm; do
         fail "${config}: metrics/nr's last processor but one is '${got}', want interval/newrelic_low_data"
     fi
 done
+# With targets.newrelic.logs on, the logs filter is also in the New Relic logs pipeline, before its other processors
+for mode in direct forward; do
+    config="gateway-${mode}-ldm-nrlogs"
+    render otel/gateway/collector "${config}" "${common[@]}" --set mode="${mode}" --set mceDnsSuffix=ci.local \
+        --set targets.newrelic.lowDataMode.enabled=true --set targets.newrelic.logs.enabled=true
+    want="logs/k8s_events_newrelic logs/newrelic_logs "
+    got="$(pipelines_with "${config}" filter/newrelic_low_data_logs)"
+    if [[ "${got}" != "${want}" ]]; then
+        fail "${config}: filter/newrelic_low_data_logs is in pipelines '${got}', want '${want}'"
+    fi
+    got="$(yq '.service.pipelines["logs/newrelic_logs"].processors | join(" ")' "${WORK}/${config}.yaml")"
+    want="memory_limiter filter/newrelic_low_data_logs resource/newrelic_logs resource/chart batch/logs"
+    if [[ "${got}" != "${want}" ]]; then
+        fail "${config}: logs/newrelic_logs' processors are '${got}', want '${want}'"
+    fi
+done
 render otel/gateway/collector gateway-nr-ldm-nointerval "${common[@]}" --set targets.newrelic.lowDataMode.enabled=true \
     --set targets.newrelic.lowDataMode.metricsInterval= --set 'targets.newrelic.lowDataMode.dropMetrics=null'
 if [[ "$(pipelines_with gateway-nr-ldm-nointerval interval/newrelic_low_data)$(pipelines_with gateway-nr-ldm-nointerval filter/newrelic_low_data_metrics)" != "" ]]; then
@@ -864,6 +886,13 @@ if [[ "$(recreate_want gateway recreate-vm)" != "otel-logs-storage:5Gi: otel-met
     "$(recreate_want gateway recreate-mimir)" != "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-mimir-storage:5Gi:" ]]; then
     fail "recreate-vm, recreate-mimir: the hook expects '$(recreate_want gateway recreate-vm)' and '$(recreate_want gateway recreate-mimir)'"
 fi
+# New Relic logs' persistent queue is in the logs store, so the hook expects the larger logs PVC too
+manifests otel/gateway/collector recreate-nrlogs --set clusterType=k8s --set targets.newrelic.logs.enabled=true \
+    --set logs.newrelic.MiBPerMinute=100
+check_recreate gateway recreate-nrlogs
+if [[ "$(recreate_want gateway recreate-nrlogs)" != "otel-logs-storage:10Gi: otel-metrics-storage:5Gi:" ]]; then
+    fail "recreate-nrlogs: the hook expects '$(recreate_want gateway recreate-nrlogs)', want otel-logs-storage:10Gi: otel-metrics-storage:5Gi:"
+fi
 manifests otel/gateway/collector recreate-off "${gateway[@]}" --set recreateStatefulSet.enabled=false
 check_recreate_off gateway recreate-off
 recreate_script gateway recreate-mimir
@@ -894,6 +923,13 @@ if [[ "$(P=forwarder-recreate-statefulset yq 'select(.kind == "Role" and .metada
     "$(yq 'select(.kind == "StatefulSet") | .metadata.name' "${WORK}/recreate-fwd-vm-manifests.yaml")" != "forwarder-collector" ]]; then
     fail "recreate-fwd-vm: the forwarder hook's Role isn't limited to the forwarder-collector StatefulSet"
 fi
+# The forwarder's New Relic logs queue is in its logs store too
+manifests otel/forwarder/collector recreate-fwd-nrlogs "${forwarder[@]}" --set targets.newrelic.enabled=true \
+    --set targets.newrelic.logs.enabled=true --set logs.newrelic.MiBPerMinute=1000
+check_recreate forwarder recreate-fwd-nrlogs
+if [[ "$(recreate_want forwarder recreate-fwd-nrlogs)" != "otel-logs-storage:74Gi: otel-metrics-storage:50Gi:" ]]; then
+    fail "recreate-fwd-nrlogs: the hook expects '$(recreate_want forwarder recreate-fwd-nrlogs)', want otel-logs-storage:74Gi: otel-metrics-storage:50Gi:"
+fi
 manifests otel/forwarder/collector recreate-fwd-off "${forwarder[@]}" --set recreateStatefulSet.enabled=false
 check_recreate_off forwarder recreate-fwd-off
 recreate_script forwarder recreate-fwd-vm
@@ -903,6 +939,155 @@ recreate_run forwarder "$(recreate_want forwarder recreate-fwd-none) " true
 recreate_run forwarder "$(recreate_want forwarder recreate-fwd-vm-loki) " true
 recreate_run forwarder "otel-logs-storage:50Gi: otel-metrics-storage:50Gi: otel-victoriametrics-storage:10Gi: " true
 recreate_run forwarder "otel-logs-storage:50Gi:gp3 otel-metrics-storage:50Gi:gp3 otel-victoriametrics-storage:5Gi:gp3 " true
+
+echo "Checking targets.newrelic.logs, the logs to New Relic"
+export NEW_RELIC_LICENSE_KEY=test-key SPLUNK_HEC_TOKEN=test-token OTEL_MCE_DNS_SUFFIX=apps.example.com
+nrlogs=(--set targets.newrelic.logs.enabled=true)
+fwd=(--set mode=forward --set mceDnsSuffix=apps.example.com)
+render otel/gateway/collector gateway-k8s-default --set clusterType=k8s
+render otel/gateway/collector gateway-k8s-nrlogs "${common[@]}" --set clusterType=k8s "${nrlogs[@]}"
+render otel/gateway/collector gateway-k8s-all --set clusterType=k8s --set targets.loki.enabled=true "${nrlogs[@]}" \
+    --set hostSuffix=-x --set debug.enabled=true --set pipelines.newrelic_logs.debug=true
+render otel/gateway/collector gateway-osc-nrlogs "${common[@]}" --set clusterType=osc "${nrlogs[@]}" --set auditLogging=true
+render otel/gateway/collector gateway-osc-nrlogs-forward "${common[@]}" --set clusterType=osc "${nrlogs[@]}" "${fwd[@]}"
+render otel/forwarder/collector forwarder-default --set clusterType=k8s --set mceDnsSuffix=apps.example.com
+render otel/forwarder/collector forwarder-nrlogs --set clusterType=k8s --set mceDnsSuffix=apps.example.com "${nrlogs[@]}"
+render otel/node/collector node-k8s-nrlogs "${common[@]}" --set clusterType=k8s "${nrlogs[@]}"
+for mode in direct forward both; do
+    helm template test "${ROOT}/otel/host/config" --set mode="${mode}" --set mceDnsSuffix=apps.example.com \
+        --set paths.storage="${WORK}/host-storage" "${nrlogs[@]}" > "${WORK}/host-${mode}-nrlogs.yaml"
+    if ! "${OTELCOL}" validate --config="${WORK}/host-${mode}-nrlogs.yaml" >"${WORK}/host-${mode}-nrlogs-validate.log" 2>&1; then
+        cat "${WORK}/host-${mode}-nrlogs-validate.log" >&2
+        fail "host-${mode}-nrlogs: otelcol-contrib validate"
+    fi
+done
+
+# yq_is <config> <expression> <want>: the expression's value in the rendered config
+function yq_is() {
+    local got
+    got="$(yq -o=json -I0 "$2" "${WORK}/$1.yaml")"
+    if [[ "${got}" != "$3" ]]; then
+        fail "$1: $2 is ${got}, want $3"
+    fi
+}
+# Off by default, nothing sends logs to New Relic but the Kubernetes events
+yq_is gateway-k8s-default '.service.pipelines | has("logs/newrelic_logs")' false
+yq_is gateway-k8s-default '.exporters | has("otlp_http/newrelic_container_logs")' false
+yq_is forwarder-default '.service.pipelines["logs/newrelic"].exporters' '["otlp_http/newrelic"]'
+yq_is node-osc-nr '.service.pipelines | has("logs")' false
+# On, with only New Relic taking the logs
+yq_is node-k8s-nrlogs '.service.pipelines.logs.exporters' '["otlp_http/logs"]'
+yq_is gateway-k8s-nrlogs '.service.pipelines["logs/cluster_logs"].exporters' '["forward/newrelic_logs"]'
+yq_is gateway-k8s-nrlogs '.service.pipelines["logs/newrelic_logs"].exporters' '["otlp_http/newrelic_container_logs"]'
+yq_is gateway-k8s-nrlogs '.exporters["otlp_http/newrelic_container_logs"].sending_queue.storage' '"file_storage/logs"'
+yq_is gateway-osc-nrlogs '.service.pipelines["logs/clf_logs"].exporters' '["forward/logs"]'
+yq_is gateway-osc-nrlogs '.service.pipelines["logs/clf_audit_logs"].exporters' '["forward/newrelic_logs"]'
+yq_is gateway-osc-nrlogs '.service.pipelines["logs/controlplane_logs"].exporters' '["forward/newrelic_logs"]'
+yq_is gateway-osc-nrlogs-forward '.service.pipelines["logs/newrelic_logs"].exporters' '["otlp_http/forward_newrelic_container_logs"]'
+yq_is gateway-osc-nrlogs-forward '.exporters["otlp_http/forward_newrelic_container_logs"].endpoint' '"https://otel-newrelic-logs.apps.example.com"'
+yq_is forwarder-nrlogs '.service.pipelines["logs/newrelic"].exporters' '["otlp_http/newrelic_logs"]'
+yq_is host-forward-nrlogs '.exporters["otlp_http/forward_newrelic_logs"].endpoint' '"https://otel-newrelic-logs.apps.example.com"'
+yq_is host-both-nrlogs '.service.pipelines["logs/journald"].exporters' \
+    '["otlp_http/forward_logs","otlp_http/forward_newrelic_logs","splunk_hec","otlp_http/newrelic_logs"]'
+# With Splunk and Loki too, each gets the logs
+yq_is gateway-k8s-all '.service.pipelines["logs/cluster_logs"].exporters' \
+    '["forward/splunk","forward/loki","forward/newrelic_logs"]'
+yq_is gateway-k8s-all '.service.pipelines["logs/newrelic_logs"].processors' \
+    '["memory_limiter","transform/add_pipeline_newrelic_logs","resource/newrelic_logs","resource/chart","transform/log_node_name_suffix","transform/log_resource_node_name_suffix","batch/logs"]'
+# targets.newrelic.logs without targets.newrelic sends nothing to New Relic. The Splunk logs pipeline still validates
+# without New Relic, its resource/chart processor isn't only defined with the New Relic processors
+render otel/gateway/collector gateway-k8s-nrlogs-no-nr --set clusterType=k8s --set targets.newrelic.enabled=false "${nrlogs[@]}"
+yq_is gateway-k8s-nrlogs-no-nr '.service.pipelines | has("logs/newrelic_logs")' false
+yq_is gateway-k8s-nrlogs-no-nr '.service.pipelines["logs/splunk"].exporters' '["splunk_hec"]'
+
+echo "Sending a sample container log through the gateway's New Relic logs processor and exporter"
+nr="${WORK}/newrelic-logs"
+mkdir -p "${nr}"
+# otlpjsonfile reads a JSON document per line
+jq -c . > "${nr}/input.json" <<'EOF_LOG'
+{"resourceLogs": [{"resource": {"attributes": [
+  {"key": "k8s.namespace.name", "value": {"stringValue": "voters"}},
+  {"key": "k8s.pod.name", "value": {"stringValue": "voters-api-0"}},
+  {"key": "k8s.container.name", "value": {"stringValue": "api"}},
+  {"key": "com.splunk.sourcetype", "value": {"stringValue": "kube:container:api"}},
+  {"key": "com.splunk.source", "value": {"stringValue": "/var/log/pods/voters_voters-api-0_uid/api/0.log"}}]},
+  "scopeLogs": [{"logRecords": [{"timeUnixNano": "1700000000000000000", "severityText": "ERROR",
+    "body": {"stringValue": "vote rejected"}}]}]}]}
+EOF_LOG
+# A server that accepts OTLP/HTTP JSON, gzip compressed or not, and logs each request's path, api-key header and body
+cat > "${nr}/server.py" <<'EOF_PY'
+import gzip, http.server, json, sys
+out = sys.argv[1]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.headers.get("Content-Encoding") == "gzip":  # The exporter's default compression
+            body = gzip.decompress(body)
+        with open(out, "a") as f:
+            f.write(json.dumps({"path": self.path, "api_key": self.headers.get("api-key"),
+                                "body": json.loads(body)}) + "\n")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b"{}")
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_port, flush=True)
+server.serve_forever()
+EOF_PY
+python3 -I "${nr}/server.py" "${nr}/requests.jsonl" > "${nr}/port" &
+server_pid=$!
+for _ in $(seq 1 20); do
+    if [[ -s "${nr}/port" ]]; then break; fi
+    sleep 0.25
+done
+# The rendered processor and exporter, the exporter sending JSON to the local server without the persistent queue
+yq '.processors["resource/newrelic_logs"]' "${WORK}/gateway-k8s-nrlogs.yaml" > "${nr}/processor.yaml"
+PORT="$(cat "${nr}/port")" yq '.exporters["otlp_http/newrelic_container_logs"] |
+    .endpoint = "http://127.0.0.1:" + env(PORT) | .encoding = "json" | del(.sending_queue.storage)' \
+    "${WORK}/gateway-k8s-nrlogs.yaml" > "${nr}/exporter.yaml"
+cat > "${nr}/config.yaml" <<EOF_CONFIG
+receivers:
+  otlpjsonfile:
+    include: [${nr}/input.json]
+    start_at: beginning
+processors:
+  resource/newrelic_logs: \${file:${nr}/processor.yaml}
+exporters:
+  otlp_http/newrelic_container_logs: \${file:${nr}/exporter.yaml}
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    logs:
+      receivers: [otlpjsonfile]
+      processors: [resource/newrelic_logs]
+      exporters: [otlp_http/newrelic_container_logs]
+EOF_CONFIG
+"${OTELCOL}" --config="${nr}/config.yaml" >"${nr}/collector.log" 2>&1 &
+collector_pid=$!
+for _ in $(seq 1 60); do
+    if [[ -s "${nr}/requests.jsonl" ]]; then break; fi
+    sleep 0.5
+done
+kill "${collector_pid}" "${server_pid}" 2>/dev/null || true
+wait "${collector_pid}" "${server_pid}" 2>/dev/null || true
+collector_pid=""
+server_pid=""
+if [[ ! -s "${nr}/requests.jsonl" ]]; then
+    cat "${nr}/collector.log" >&2
+    fail "newrelic logs: nothing sent to the local server"
+else
+    got="$(head -1 "${nr}/requests.jsonl" | jq -r '[.path, .api_key,
+        (.body.resourceLogs[0].resource.attributes | map(.key + "=" + .value.stringValue) | sort | join(",")),
+        .body.resourceLogs[0].scopeLogs[0].logRecords[0].body.stringValue] | join(" ")')"
+    want="/v1/logs test-key cluster.role=hst,k8s.cluster.name=ci,k8s.container.name=api,k8s.namespace.name=voters,k8s.pod.name=voters-api-0 vote rejected"
+    if [[ "${got}" != "${want}" ]]; then
+        fail "newrelic logs: sent '${got}', want '${want}'"
+    fi
+fi
 
 if ((failures > 0)); then
     echo "${failures} check(s) failed" >&2
