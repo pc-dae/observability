@@ -255,6 +255,18 @@ Set `global.corp` to use a mirror registry, an image pull secret, a proxy and ad
 
 The charts depend on the `obs-lib` library chart, so run `helm dependency build` before rendering them locally, e.g. `helm dependency build otel/gateway/config` then `helm dependency build otel/gateway/collector`.
 
+## Changing the gateway's storage
+
+The gateway is a StatefulSet with a volume claim template for each persistent queue: `otel-logs-storage` and `otel-metrics-storage` always, `otel-victoriametrics-storage`, `otel-mimir-storage` and `otel-loki-storage` when those targets are on. Kubernetes doesn't let a StatefulSet's `volumeClaimTemplates` change, so without help an upgrade that switches a metrics target, e.g. VictoriaMetrics to Mimir, turns one on or off, or changes a queue's size or `storage.storageClassName`, fails with `spec.volumeClaimTemplates: ... field is immutable`, and Flux rolls it back.
+
+The chart's `gateway-recreate-statefulset` hook, a Job that runs before each upgrade and rollback, handles this. It compares the live `gateway-collector` StatefulSet's volume claim templates, their names, sizes and storage class, with the ones the release renders. When they differ it runs `kubectl delete statefulset gateway-collector --cascade=orphan`, which leaves the pods running, and the upgrade then creates the StatefulSet again. The new StatefulSet adopts the pods and rolls them onto its templates, creating the new volumes' PersistentVolumeClaims. When nothing changed, or there is no StatefulSet yet, it does nothing. Its ServiceAccount's Role can only get and delete `statefulsets/gateway-collector` in `otelNamespace`.
+
+- The PersistentVolumeClaims of a target that was turned off, e.g. `otel-victoriametrics-storage-gateway-collector-0`, are left, as a StatefulSet never deletes them. Delete them when their queue is no longer needed.
+- A larger queue size changes the template, but not the existing claims, which keep their size. Resize those by hand, where the storage class allows expansion.
+- The Job uses `recreateStatefulSet.kubectlImage`, `registry.k8s.io/kubectl`, pulled from the mirror when one is set, with busybox's shell, as the kubectl image has none. Set `recreateStatefulSet.enabled` to false to turn it off, an upgrade that changes the templates then needs the StatefulSet deleted by hand, as above.
+
+`bin/ci-otel-collectors.sh`, run by CI, checks the hook expects the volume claim templates the StatefulSet renders, with VictoriaMetrics, with Mimir and with both, and runs its script, as rendered, with a stub kubectl.
+
 ## A gateway that refuses all data
 
 The gateway, and the node and cluster collectors, start each pipeline with a `memory_limiter` processor. Above its soft limit it refuses what the receivers get, and the senders keep it in their persistent queues and retry. When upstream collectors replay a backlog, e.g. after the cluster slept or the gateway restarted, the gateway's live heap can stay above the soft limit even after a forced GC, without reaching the container's memory limit. It then refuses everything, nothing restarts it, and no metrics or logs reach the backends: Grafana's `KubernetesMetricsMissing` or `KubernetesMetricsAbsent` alert fires, see [Alert rules](../grafana/README.md#alert-rules).

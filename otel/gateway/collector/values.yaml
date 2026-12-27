@@ -153,6 +153,13 @@ auditLogging: true # Set to true on management clusters or CRC to process auditl
 selfScrapeInterval: 60s
 storage: # Not currently used, uses default storage class
   storageClassName: ""
+# A StatefulSet's volumeClaimTemplates are immutable, and the gateway's change when a metrics target is switched on or
+# off, e.g. VictoriaMetrics to Mimir, or a queue's size or the storage class changes. A pre-upgrade and pre-rollback
+# hook Job deletes the gateway-collector StatefulSet, leaving its pods, when they change, and the upgrade creates it
+# again. See otel/README.md, "Changing the gateway's storage"
+recreateStatefulSet:
+  enabled: true
+  kubectlImage: registry.k8s.io/kubectl:v1.37.4 # Pulled from the mirror when global.corp.mirrorRegistry is set
 
 # The collector's memory_limiter processor, the first processor in each pipeline. Its hard limit is limitPercentage of
 # the container's memory limit, its soft limit spikeLimitPercentage below that. Above the soft limit the receivers'

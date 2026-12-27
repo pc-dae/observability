@@ -1,0 +1,157 @@
+{{- /*
+A StatefulSet's volumeClaimTemplates are immutable, so an upgrade that changes them, e.g. switching the metrics target
+from VictoriaMetrics to Mimir, adding or removing one, or a new queue size or storage class, fails with "field is
+immutable". Before an upgrade or rollback this Job compares the live gateway-collector StatefulSet's volumeClaimTemplates
+with the ones the release renders, and when they differ deletes the StatefulSet with --cascade=orphan, leaving its pods
+and their PersistentVolumeClaims. The upgrade then creates the StatefulSet again, which adopts the pods and rolls them
+onto the new templates. See otel/README.md, "Changing the gateway's storage"
+*/ -}}
+{{- $recreate := default dict .Values.recreateStatefulSet -}}
+{{- if dig "enabled" true $recreate -}}
+{{- $claims := include "otel.gatewayClaims" . | fromYamlArray -}}
+{{- $want := list -}}
+{{- range $claims }}{{ $want = append $want (printf "%s:%s:%s" .name .size .storageClassName) }}{{ end -}}
+{{- $hook := dict "helm.sh/hook" "pre-upgrade,pre-rollback" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway-recreate-statefulset
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    {{- toYaml (merge (dict "helm.sh/hook-weight" "-10") $hook) | nindent 4 }}
+{{- with include "corp.imagePullSecrets" . }}
+imagePullSecrets:
+  {{- . | nindent 2 }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-recreate-statefulset
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    {{- toYaml (merge (dict "helm.sh/hook-weight" "-10") $hook) | nindent 4 }}
+rules:
+  # Only the gateway's StatefulSet. kubectl delete --wait watches it, with a metadata.name field selector
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["gateway-collector"]
+    verbs: ["get", "list", "watch", "delete"]
+{{- if eq .Values.clusterType "crc" }}
+  - apiGroups: ["security.openshift.io"]
+    resourceNames: ["restricted-v2"]
+    resources: ["securitycontextconstraints"]
+    verbs: ["use"]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gateway-recreate-statefulset
+  namespace: {{ .Values.otelNamespace }}
+  annotations:
+    {{- toYaml (merge (dict "helm.sh/hook-weight" "-10") $hook) | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: gateway-recreate-statefulset
+    namespace: {{ .Values.otelNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gateway-recreate-statefulset
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gateway-recreate-statefulset
+  namespace: {{ .Values.otelNamespace }}
+  labels:
+    app: gateway-recreate-statefulset
+  annotations:
+    {{- toYaml (merge (dict "helm.sh/hook-weight" "0") $hook) | nindent 4 }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: gateway-recreate-statefulset
+    spec:
+      serviceAccountName: gateway-recreate-statefulset
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        {{- with (include "otel.platformValues" . | fromYaml).podSecurityContext }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: utils-volume
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+      initContainers:
+        # The kubectl image has no shell, run the script with busybox's
+        - name: copy-utilities
+          image: {{ include "corp.image" (list $ "docker.io/library/busybox:stable-musl") }}
+          command: ["sh", "-c", "cp -f /bin/busybox /utils/busybox && for t in sh; do ln -sf /utils/busybox /utils/$t || exit 1; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: utils-volume
+              mountPath: /utils
+      containers:
+        - name: recreate
+          image: {{ include "corp.image" (list $ (dig "kubectlImage" "registry.k8s.io/kubectl:v1.37.4" $recreate)) }}
+          command:
+            - /utils/sh
+            - -c
+            - |
+              set -eu
+              NAMESPACE={{ .Values.otelNamespace | quote }}
+              WANT={{ join " " $want | quote }}
+              LIVE="$(/bin/kubectl get statefulset gateway-collector -n "$NAMESPACE" --ignore-not-found \
+                -o jsonpath='{range .spec.volumeClaimTemplates[*]}{.metadata.name}:{.spec.resources.requests.storage}:{.spec.storageClassName}{" "}{end}')"
+              LIVE="${LIVE% }"
+              if [ -z "$LIVE" ]; then
+                echo "No StatefulSet gateway-collector in $NAMESPACE, nothing to do"
+                exit 0
+              fi
+              if [ "$LIVE" = "$WANT" ]; then
+                echo "The volumeClaimTemplates are unchanged: $LIVE"
+                exit 0
+              fi
+              echo "The volumeClaimTemplates change from '$LIVE' to '$WANT'"
+              echo "Deleting StatefulSet gateway-collector, leaving its pods, the release creates it again"
+              exec /bin/kubectl delete statefulset gateway-collector -n "$NAMESPACE" --cascade=orphan --wait=true \
+                --timeout=120s
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: utils-volume
+              mountPath: /utils
+            - name: tmp
+              mountPath: /tmp
+{{- end }}
