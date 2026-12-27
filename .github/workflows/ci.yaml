@@ -24,6 +24,7 @@ jobs:
     outputs:
       otel: ${{ steps.changes.outputs.otel }}
       grafana: ${{ steps.changes.outputs.grafana }}
+      mimir: ${{ steps.changes.outputs.mimir }}
       charts: ${{ steps.changes.outputs.charts }}
       scripts: ${{ steps.changes.outputs.scripts }}
       workflows: ${{ steps.changes.outputs.workflows }}
@@ -61,6 +62,15 @@ jobs:
             grafana/rules-template-test/go.sum
       - name: Check the dashboards, the grafana chart and its alert payload
         run: bin/ci-grafana.sh
+
+  mimir:
+    needs: changes
+    if: needs.changes.outputs.mimir == 'true'
+    runs-on: pc-dae-observability-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render the mimir chart in both modes, and run Mimir with its monolithic config
+        run: bin/ci-mimir.sh
 
   charts:
     needs: changes

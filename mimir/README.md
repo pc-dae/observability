@@ -3,7 +3,9 @@
 
 # Mimir
 
-The `mimir` Helm chart deploys Grafana Mimir on an OpenShift (osc) or AWS EKS cluster, as a second metrics target for the otel gateway beside VictoriaMetrics. It runs in microservices mode, so each component scales on its own, with bundled MinIO object storage and Kafka ingest storage.
+The `mimir` Helm chart deploys Grafana Mimir, a metrics target for the otel gateway, beside or instead of VictoriaMetrics. By default, `mode: distributed`, for OpenShift (osc) and AWS EKS clusters, it runs in microservices mode, so each component scales on its own, with bundled MinIO object storage and Kafka ingest storage.
+
+On Kind and other small clusters set `mode: monolithic` instead, one Mimir process with its blocks on its own volume, see [Monolithic mode](#monolithic-mode).
 
 The chart wraps the upstream [mimir-distributed](https://github.com/grafana/mimir/tree/main/operations/helm/charts/mimir-distributed) chart 6.2.3 (Mimir 3.2.7), configured under the `mimir-distributed:` key in `values.yaml`.
 
@@ -31,9 +33,53 @@ The ingesters and store-gateways are spread over three logical zones, as in the 
 
 MinIO and Kafka are single pods with persistent volumes. They aren't highly available, so losing the MinIO volume loses the blocks, and while Kafka is down Mimir can't accept writes. The otel gateway retries until Kafka is back. For production, use an external S3 bucket, see [External S3](#external-s3), and a replicated Kafka.
 
+## Monolithic mode
+
+`mode: monolithic` runs every Mimir component in one process, `-target=all`, Mimir's [monolithic mode](https://grafana.com/docs/mimir/latest/references/architecture/deployment-modes/#monolithic-mode). The chart renders it itself, [`templates/monolithic.yaml`](mimir/templates/monolithic.yaml), there's no upstream chart, Flux HelmRelease, MinIO, Kafka or rollout-operator:
+
+| Resource | Purpose |
+| --- | --- |
+| StatefulSet `mimir`, one replica | Mimir, image `grafana/mimir` at the chart's `appVersion`. The blocks, the ingester's TSDB and WAL and the compactor's working files are on its `data` volume, `monolithic.storage.size`, 10Gi |
+| Service `mimir-gateway`, port 80 | The same name and port as distributed mode's nginx gateway, so the [endpoints](#endpoints) are the same and the otel gateway's `targets.mimir.endpoint` and the grafana chart's `datasources.mimir.url` defaults work in both modes |
+| ConfigMap `mimir-config` | Mimir's configuration |
+| Ingress `mimir` | When `mimir-distributed.gateway.ingress.enabled` is true, from the same values as distributed mode, every path to `mimir-gateway`. On osc the Route in `templates/route.yaml` instead |
+
+The rings are in memory and the blocks on the pod's own volume, so it only runs one replica and scales vertically, with `monolithic.resources`, 512Mi requested and a 2Gi limit by default, and `GOMEMLIMIT` at `monolithic.goMemLimitPercentage`, 85%, of the limit. Mimir writes the samples to the WAL, so a restart doesn't lose them, but while the pod is down the otel gateway queues the metrics and retries. It's for Kind and small clusters, not production.
+
+Its configuration is the monolithic defaults, then `mimir-distributed.mimir.structuredConfig`, so the single tenant, usage statistics and [limits](#limits) settings are the same as distributed mode's, then `retention.period`, then `monolithic.structuredConfig`, which wins. `scaling`, `resources` and `storage` are distributed mode only. The ruler runs too, as `-target=all` includes it, with no rules it does nothing. The pod has the `app.kubernetes.io/name: mimir` and `app.kubernetes.io/component: monolithic` labels and serves its metrics on port 8080, as distributed mode's components do, so add `monolithic` to otel-cluster's `backends` entry for Mimir's components to scrape it, see [otel](../otel/README.md#victoriametrics-and-loki-metrics) and the example below.
+
+For a Kind cluster, sending the otel gateway's metrics to Mimir only, with Mimir Grafana's default data source:
+
+```yaml
+# mimir chart
+mode: monolithic
+mimir-distributed:
+  gateway:
+    ingress:
+      enabled: true # Optional, the same values as distributed mode, see Endpoints
+# otel-gateway
+targets:
+  victoriametrics:
+    enabled: false
+  mimir:
+    enabled: true # http://mimir-gateway.mimir.svc/otlp
+# otel-node and otel-cluster keep targets.victoriametrics enabled, it makes them send the Prometheus format metrics to the
+# gateway. otel-cluster's backends: turn off victoria-metrics and victoria-metrics-operator, add
+#   mimir: {enabled: true, target: victoriametrics, namespace: mimir, podLabel: app.kubernetes.io/component, podLabelValue: monolithic, port: 8080}
+# grafana
+datasources:
+  default: mimir
+  victoriametrics:
+    enabled: false
+  mimir:
+    enabled: true # http://mimir-gateway.mimir.svc/prometheus
+```
+
+The New Relic Comparison dashboards and `metrics-tests` use MetricsQL, so they only work with VictoriaMetrics, see the repository's [README](../README.md#mimir-and-scaling-victoriametrics-and-loki).
+
 ## Local configuration
 
-The wrapper exposes stable local values, which are mapped onto the upstream values. If one of the upstream values is also set under `mimir-distributed:`, the upstream value wins.
+In distributed mode the wrapper exposes stable local values, which are mapped onto the upstream values. If one of the upstream values is also set under `mimir-distributed:`, the upstream value wins.
 
 | Local value | Default | Upstream value |
 | --- | --- | --- |
