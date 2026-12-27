@@ -25,9 +25,11 @@
 #   volumeClaimTemplates match the StatefulSet's, with VictoriaMetrics, with Mimir and with both, and runs its script,
 #   as rendered, with a kubectl stub, checking it deletes the StatefulSet and its pods, --cascade=foreground, only when the live
 #   StatefulSet's volumeClaimTemplates differ
+# - checks otel-forwarder's recreate-statefulset hook in the same way, with and without the VictoriaMetrics and Loki
+#   targets
 # Needs helm, yq, jq, python3 and curl, downloads otelcol-contrib unless OTELCOL is set to its path.
 # Usage: bin/ci-otel-collectors.sh
-# Version: 1.7
+# Version: 1.8
 
 set -euo pipefail
 
@@ -765,13 +767,14 @@ if run_processor gateway-nr-vm-loki-ldm filter/newrelic_low_data_logs "${WORK}/l
     fi
 fi
 
-# A StatefulSet's volumeClaimTemplates are immutable, so otel-gateway's pre-upgrade and pre-rollback hook deletes the
-# StatefulSet and its pods, not orphaning them, when the release's differ from the live ones, pc-dae/observability#49
-echo "Checking otel-gateway's recreate-statefulset hook"
-# recreate_want <name>: the volumeClaimTemplates the hook's script expects, from ${WORK}/<name>-manifests.yaml
+# A StatefulSet's volumeClaimTemplates are immutable, so otel-gateway's and otel-forwarder's pre-upgrade and
+# pre-rollback hooks delete the StatefulSet and its pods, not orphaning them, when the release's differ from the live
+# ones, pc-dae/observability#49 and #51
+# recreate_want <prefix> <name>: the volumeClaimTemplates <prefix>-recreate-statefulset's script expects, from
+# ${WORK}/<name>-manifests.yaml
 function recreate_want() {
-    yq 'select(.kind == "Job" and .metadata.name == "gateway-recreate-statefulset") |
-        .spec.template.spec.containers[0].command[2]' "${WORK}/$1-manifests.yaml" | sed -n 's/^WANT="\(.*\)"$/\1/p'
+    P="$1-recreate-statefulset" yq 'select(.kind == "Job" and .metadata.name == env(P)) |
+        .spec.template.spec.containers[0].command[2]' "${WORK}/$2-manifests.yaml" | sed -n 's/^WANT="\(.*\)"$/\1/p'
 }
 # sts_claims <name>: the rendered StatefulSet's volumeClaimTemplates, in the format the hook compares
 function sts_claims() {
@@ -779,40 +782,35 @@ function sts_claims() {
         .metadata.name + ":" + .spec.resources.requests.storage + ":" + (.spec.storageClassName // "")' \
         "${WORK}/$1-manifests.yaml" | tr '\n' ' ' | sed 's/ $//'
 }
-# The switch the hook is for, VictoriaMetrics to Mimir, and other storage changes
-manifests otel/gateway/collector recreate-vm "${gateway[@]}"
-manifests otel/gateway/collector recreate-mimir "${gateway[@]}" --set targets.victoriametrics.enabled=false \
-    --set targets.mimir.enabled=true
-manifests otel/gateway/collector recreate-both-loki "${gateway[@]}" --set targets.mimir.enabled=true \
-    --set targets.loki.enabled=true --set storage.storageClassName=gp3 --set metrics.mimir.storage.size=7Gi
-for name in recreate-vm recreate-mimir recreate-both-loki; do
-    want="$(recreate_want "${name}")"
-    got="$(sts_claims "${name}")"
-    if [[ -z "${want}" || "${want}" != "${got}" ]]; then
-        fail "${name}: the hook expects volumeClaimTemplates '${want}', the StatefulSet has '${got}'"
-    fi
-    for kind in ServiceAccount Role RoleBinding Job; do
-        hook="$(K="${kind}" yq 'select(.kind == env(K) and .metadata.name == "gateway-recreate-statefulset") |
-            .metadata.annotations["helm.sh/hook"]' "${WORK}/${name}-manifests.yaml")"
-        if [[ "${hook}" != "pre-upgrade,pre-rollback" ]]; then
-            fail "${name}: ${kind} gateway-recreate-statefulset is hook '${hook}', want pre-upgrade,pre-rollback"
+# check_recreate <prefix> <name>...: each render's hook expects the StatefulSet's volumeClaimTemplates, and its four
+# resources are pre-upgrade and pre-rollback hooks
+function check_recreate() {
+    local prefix="$1" name want got kind hook
+    shift
+    for name in "$@"; do
+        want="$(recreate_want "${prefix}" "${name}")"
+        got="$(sts_claims "${name}")"
+        if [[ -z "${want}" || "${want}" != "${got}" ]]; then
+            fail "${name}: the hook expects volumeClaimTemplates '${want}', the StatefulSet has '${got}'"
         fi
+        for kind in ServiceAccount Role RoleBinding Job; do
+            hook="$(K="${kind}" P="${prefix}-recreate-statefulset" yq 'select(.kind == env(K) and
+                .metadata.name == env(P)) | .metadata.annotations["helm.sh/hook"]' "${WORK}/${name}-manifests.yaml")"
+            if [[ "${hook}" != "pre-upgrade,pre-rollback" ]]; then
+                fail "${name}: ${kind} ${prefix}-recreate-statefulset is hook '${hook}', want pre-upgrade,pre-rollback"
+            fi
+        done
     done
-done
-if [[ "$(recreate_want recreate-vm)" != "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-victoriametrics-storage:5Gi:" ||
-    "$(recreate_want recreate-mimir)" != "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-mimir-storage:5Gi:" ]]; then
-    fail "recreate-vm, recreate-mimir: the hook expects '$(recreate_want recreate-vm)' and '$(recreate_want recreate-mimir)'"
-fi
-manifests otel/gateway/collector recreate-off "${gateway[@]}" --set recreateStatefulSet.enabled=false
-if [[ -n "$(yq 'select(.metadata.name == "gateway-recreate-statefulset") | .kind' "${WORK}/recreate-off-manifests.yaml")" ]]; then
-    fail "recreateStatefulSet.enabled=false still renders the hook"
-fi
-
-# Runs the hook's script, as rendered for Mimir, with a kubectl stub that returns the live StatefulSet's
-# volumeClaimTemplates, empty when it doesn't exist, and records the commands. recreate_run <live> <want deleted>
+}
+# check_recreate_off <prefix> <name>: the render, with recreateStatefulSet.enabled=false, has no hook
+function check_recreate_off() {
+    if [[ -n "$(P="$1-recreate-statefulset" yq 'select(.metadata.name == env(P)) | .kind' "${WORK}/$2-manifests.yaml")" ]]; then
+        fail "$2: recreateStatefulSet.enabled=false still renders the hook"
+    fi
+}
+# The hook's script, with a kubectl stub that returns the live StatefulSet's volumeClaimTemplates, empty when it
+# doesn't exist, and records the commands
 mkdir -p "${WORK}/recreate"
-yq 'select(.kind == "Job" and .metadata.name == "gateway-recreate-statefulset") | .spec.template.spec.containers[0].command[2]' \
-    "${WORK}/recreate-mimir-manifests.yaml" > "${WORK}/recreate/script.sh"
 cat > "${WORK}/recreate/kubectl" <<'STUB'
 #!/bin/sh
 echo "$*" >> "${STUB_LOG}"
@@ -823,28 +821,88 @@ case "$1" in
 esac
 STUB
 chmod +x "${WORK}/recreate/kubectl"
-sed -i "s#/bin/kubectl#${WORK}/recreate/kubectl#g" "${WORK}/recreate/script.sh"
+# recreate_script <prefix> <name>: writes the hook's script, as rendered in <name>, to ${WORK}/recreate/<prefix>.sh,
+# calling the stub
+function recreate_script() {
+    P="$1-recreate-statefulset" yq 'select(.kind == "Job" and .metadata.name == env(P)) |
+        .spec.template.spec.containers[0].command[2]' "${WORK}/$2-manifests.yaml" |
+        sed "s#/bin/kubectl#${WORK}/recreate/kubectl#g" > "${WORK}/recreate/$1.sh"
+    # The stub doesn't evaluate the jsonpath, so check it reads the live templates in the format WANT has
+    # shellcheck disable=SC2016
+    if ! grep -qF '{range .spec.volumeClaimTemplates[*]}{.metadata.name}:{.spec.resources.requests.storage}:{.spec.storageClassName}{" "}{end}' \
+        "${WORK}/recreate/$1.sh"; then
+        fail "$2: $1-recreate-statefulset doesn't read the live name:size:storageClassName of each volumeClaimTemplate"
+    fi
+}
+# recreate_run <prefix> <live> <want deleted>: runs ${WORK}/recreate/<prefix>.sh against the live volumeClaimTemplates
 function recreate_run() {
-    local live="$1" deleted="$2" log="${WORK}/recreate/kubectl.log"
+    local prefix="$1" live="$2" deleted="$3" log="${WORK}/recreate/kubectl.log"
     rm -f "${log}"
-    if ! STUB_LOG="${log}" STUB_LIVE="${live}" sh "${WORK}/recreate/script.sh" >"${WORK}/recreate/out.log" 2>&1; then
+    if ! STUB_LOG="${log}" STUB_LIVE="${live}" sh "${WORK}/recreate/${prefix}.sh" >"${WORK}/recreate/out.log" 2>&1; then
         cat "${WORK}/recreate/out.log" >&2
-        fail "recreate-statefulset with live '${live}': the script failed"
+        fail "${prefix}-recreate-statefulset with live '${live}': the script failed"
         return
     fi
     if [[ "${deleted}" == true ]]; then
-        if ! grep -qx 'delete statefulset gateway-collector -n otel --cascade=foreground --wait=true --timeout=480s' "${log}"; then
-            fail "recreate-statefulset with live '${live}': didn't delete the StatefulSet with --cascade=foreground: $(cat "${log}")"
+        if ! grep -qx "delete statefulset ${prefix}-collector -n otel --cascade=foreground --wait=true --timeout=480s" "${log}"; then
+            fail "${prefix}-recreate-statefulset with live '${live}': didn't delete the StatefulSet with --cascade=foreground: $(cat "${log}")"
         fi
     elif grep -q '^delete' "${log}"; then
-        fail "recreate-statefulset with live '${live}': deleted the StatefulSet, want it left"
+        fail "${prefix}-recreate-statefulset with live '${live}': deleted the StatefulSet, want it left"
     fi
 }
-recreate_run "" false
-recreate_run "$(recreate_want recreate-mimir) " false
-recreate_run "$(recreate_want recreate-vm) " true
-recreate_run "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-mimir-storage:10Gi: " true
-recreate_run "otel-logs-storage:5Gi:gp3 otel-metrics-storage:5Gi:gp3 otel-mimir-storage:5Gi:gp3 " true
+
+echo "Checking otel-gateway's recreate-statefulset hook"
+# The switch the hook is for, VictoriaMetrics to Mimir, and other storage changes
+manifests otel/gateway/collector recreate-vm "${gateway[@]}"
+manifests otel/gateway/collector recreate-mimir "${gateway[@]}" --set targets.victoriametrics.enabled=false \
+    --set targets.mimir.enabled=true
+manifests otel/gateway/collector recreate-both-loki "${gateway[@]}" --set targets.mimir.enabled=true \
+    --set targets.loki.enabled=true --set storage.storageClassName=gp3 --set metrics.mimir.storage.size=7Gi
+check_recreate gateway recreate-vm recreate-mimir recreate-both-loki
+if [[ "$(recreate_want gateway recreate-vm)" != "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-victoriametrics-storage:5Gi:" ||
+    "$(recreate_want gateway recreate-mimir)" != "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-mimir-storage:5Gi:" ]]; then
+    fail "recreate-vm, recreate-mimir: the hook expects '$(recreate_want gateway recreate-vm)' and '$(recreate_want gateway recreate-mimir)'"
+fi
+manifests otel/gateway/collector recreate-off "${gateway[@]}" --set recreateStatefulSet.enabled=false
+check_recreate_off gateway recreate-off
+recreate_script gateway recreate-mimir
+recreate_run gateway "" false
+recreate_run gateway "$(recreate_want gateway recreate-mimir) " false
+recreate_run gateway "$(recreate_want gateway recreate-vm) " true
+recreate_run gateway "otel-logs-storage:5Gi: otel-metrics-storage:5Gi: otel-mimir-storage:10Gi: " true
+recreate_run gateway "otel-logs-storage:5Gi:gp3 otel-metrics-storage:5Gi:gp3 otel-mimir-storage:5Gi:gp3 " true
+
+echo "Checking otel-forwarder's recreate-statefulset hook"
+# Turning the VictoriaMetrics and Loki targets on and off, and other storage changes
+forwarder=(--set mceDnsSuffix=example.com --set targets.splunk.enabled=false --set targets.newrelic.enabled=false)
+manifests otel/forwarder/collector recreate-fwd-none "${forwarder[@]}"
+manifests otel/forwarder/collector recreate-fwd-vm "${forwarder[@]}" --set targets.victoriametrics.enabled=true
+manifests otel/forwarder/collector recreate-fwd-loki "${forwarder[@]}" --set targets.loki.enabled=true
+manifests otel/forwarder/collector recreate-fwd-vm-loki "${forwarder[@]}" --set targets.victoriametrics.enabled=true \
+    --set targets.loki.enabled=true --set storage.storageClassName=gp3 --set metrics.victoriametrics.storage.size=7Gi
+manifests otel/forwarder/collector recreate-fwd-crc "${forwarder[@]}" --set clusterType=crc \
+    --set targets.victoriametrics.enabled=true
+check_recreate forwarder recreate-fwd-none recreate-fwd-vm recreate-fwd-loki recreate-fwd-vm-loki recreate-fwd-crc
+if [[ "$(recreate_want forwarder recreate-fwd-none)" != "otel-logs-storage:50Gi: otel-metrics-storage:50Gi:" ||
+    "$(recreate_want forwarder recreate-fwd-vm)" != "otel-logs-storage:50Gi: otel-metrics-storage:50Gi: otel-victoriametrics-storage:5Gi:" ||
+    "$(recreate_want forwarder recreate-fwd-loki)" != "otel-logs-storage:50Gi: otel-metrics-storage:50Gi: otel-loki-storage:5Gi:" ]]; then
+    fail "recreate-fwd-none, recreate-fwd-vm, recreate-fwd-loki: the hook expects '$(recreate_want forwarder recreate-fwd-none)', '$(recreate_want forwarder recreate-fwd-vm)' and '$(recreate_want forwarder recreate-fwd-loki)'"
+fi
+if [[ "$(P=forwarder-recreate-statefulset yq 'select(.kind == "Role" and .metadata.name == env(P)) |
+    .rules[0].resourceNames[0]' "${WORK}/recreate-fwd-vm-manifests.yaml")" != "forwarder-collector" ||
+    "$(yq 'select(.kind == "StatefulSet") | .metadata.name' "${WORK}/recreate-fwd-vm-manifests.yaml")" != "forwarder-collector" ]]; then
+    fail "recreate-fwd-vm: the forwarder hook's Role isn't limited to the forwarder-collector StatefulSet"
+fi
+manifests otel/forwarder/collector recreate-fwd-off "${forwarder[@]}" --set recreateStatefulSet.enabled=false
+check_recreate_off forwarder recreate-fwd-off
+recreate_script forwarder recreate-fwd-vm
+recreate_run forwarder "" false
+recreate_run forwarder "$(recreate_want forwarder recreate-fwd-vm) " false
+recreate_run forwarder "$(recreate_want forwarder recreate-fwd-none) " true
+recreate_run forwarder "$(recreate_want forwarder recreate-fwd-vm-loki) " true
+recreate_run forwarder "otel-logs-storage:50Gi: otel-metrics-storage:50Gi: otel-victoriametrics-storage:10Gi: " true
+recreate_run forwarder "otel-logs-storage:50Gi:gp3 otel-metrics-storage:50Gi:gp3 otel-victoriametrics-storage:5Gi:gp3 " true
 
 if ((failures > 0)); then
     echo "${failures} check(s) failed" >&2
