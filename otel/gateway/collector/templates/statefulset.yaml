@@ -78,7 +78,7 @@ spec:
             name: {{ .Values.customCA.configMapName | default "custom-ca" }}
         {{- end }}
         {{- with include "corp.caVolumes" . }}{{ . | nindent 8 }}{{- end }}
-        {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+        {{- range include "otel.gatewayRemoteTargets" . | splitList " " | compact }}
         {{- with include "otel.targetTLSVolumes" (dict "name" . "root" $) }}{{ . | nindent 8 }}{{- end }}
         {{- end }}
 
@@ -259,6 +259,15 @@ spec:
               containerPort: 4330
               protocol: TCP
             {{- end }}
+            {{- if include "otel.gatewayTraces" . }}
+            # Applications' traces, OTLP over gRPC and HTTP, for the traces targets
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            {{- end }}
             - name: health-check
               containerPort: 13133
               protocol: TCP
@@ -297,7 +306,7 @@ spec:
                   key: licenseKey
             {{- end }}
             {{- end }}
-            {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+            {{- range include "otel.gatewayRemoteTargets" . | splitList " " | compact }}
             {{- with include "otel.targetAuthEnv" (dict "name" . "root" $) }}{{ . | nindent 12 }}{{- end }}
             {{- end }}
             - name: K8S_POD_NAME
@@ -347,7 +356,7 @@ spec:
               readOnly: true
             {{- end }}
             {{- with include "corp.caVolumeMounts" . }}{{ . | nindent 12 }}{{- end }}
-            {{- range include "otel.remoteTargets" . | splitList " " | compact }}
+            {{- range include "otel.gatewayRemoteTargets" . | splitList " " | compact }}
             {{- with include "otel.targetTLSVolumeMounts" (dict "name" . "root" $) }}{{ . | nindent 12 }}{{- end }}
             {{- end }}
             - name: otel-logs-storage

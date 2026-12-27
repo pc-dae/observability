@@ -45,6 +45,14 @@ targets:
       # and control plane logs, to New Relic, using the newrelic-key secret. Set it in otel-node too, so the node
       # collectors send the container logs to the gateway. The queue is sized from logs.newrelic.MiBPerMinute
       enabled: false
+    traces:
+      # Send the traces applications send to the gateway to New Relic, using the newrelic-key secret, see traces below
+      # and otel/README.md. New Relic shows them in its distributed tracing and APM pages, and they can be queried with
+      # NRQL, FROM Span. Only supported when mode is direct
+      enabled: false
+      # Percentage of the traces sent to New Relic, the rest are dropped, e.g. for an account with an ingest limit.
+      # Whole traces are kept or dropped, on their trace ID. 100 sends them all, Tempo still gets them all
+      samplingPercentage: 100
   splunk:
     enabled: true # Splunk exporter, logs are only sent to it when logging.enabled is also true
     endpoint: https://splunk-hec.kuberenetes.local.internal
@@ -100,6 +108,21 @@ targets:
     auth:
       type: none
       secretName: mimir-auth
+    tls:
+      caConfigMap: ""
+      caKey: ""
+      clientCertSecret: ""
+      serverName: ""
+      insecureSkipVerify: false
+  # The traces applications send to the gateway, see traces below, sent to Tempo using OTLP by the traces/tempo
+  # pipeline. Only supported when mode is direct. The exporter adds /v1/traces to the endpoint. Tempo is deployed by
+  # the tempo chart in this repository.
+  tempo:
+    enabled: false
+    endpoint: http://tempo.tempo.svc:4318
+    auth:
+      type: none
+      secretName: tempo-auth
     tls:
       caConfigMap: ""
       caKey: ""
@@ -443,6 +466,22 @@ metrics: # Metrics exporter settings
     rebound_needed_threshold_mib: 100
     rebound_trigger_threshold_mib: 10
     check_interval: 5s
+
+# Traces exporter settings, used when targets.tempo or targets.newrelic.traces is enabled. Applications send OTLP
+# traces to the gateway-collector Service, gRPC on port 4317 and HTTP on 4318, e.g. with the OpenTelemetry SDKs'
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://gateway-collector.<otelNamespace>.svc:4318. The gateway adds the pod's Kubernetes
+# attributes, from the connection's IP address, and k8s.cluster.name. Each target has an in-memory sending queue of its
+# own, so a slow or failing target doesn't hold up the other, and queued spans are lost when the gateway restarts.
+traces:
+  queueSize: 1000 # Batches in each target's in-memory sending queue
+  consumers: 4
+  initialInterval: 5s
+  maxInterval: 30s
+  timeout: 30s
+  batch:
+    sendBatchSize: 512 # Spans
+    sendBatchMaxSize: 1024
+    timeout: 2s
 
 pipelines:
   nodes:

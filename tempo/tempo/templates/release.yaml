@@ -1,0 +1,56 @@
+{{- /*
+The upstream tempo chart, Tempo's single binary, with the stable local settings and the global.corp mirror and image
+pull secret added to .Values.tempo. Tempo doesn't access the internet, so the proxy and custom-ca are not used.
+*/}}
+{{- $corp := include "corp.settings" . | fromYaml }}
+{{- $values := deepCopy .Values.tempo }}
+{{- /* Map the stable local settings onto their upstream paths. merge keeps values already set under tempo:, so
+overrides of the upstream paths win over the local settings; the local settings fill in the rest. The local defaults
+are not repeated under tempo: in values.yaml, so changing a local setting takes effect. */}}
+{{- $local := dict
+      "tempo" (dict
+        "resources" (deepCopy .Values.resources)
+        "retention" .Values.retention.period)
+      "persistence" (dict "size" .Values.storage.size)
+}}
+{{- with .Values.storage.storageClass }}
+{{- $_ := set $local.persistence "storageClassName" . }}
+{{- end }}
+{{- /* GOMEMLIMIT, goMemLimitPercentage of the memory limit when it is in Mi or Gi */}}
+{{- $limit := dig "tempo" "resources" "limits" "memory" "" $values | default (dig "limits" "memory" "" .Values.resources) | toString }}
+{{- $pct := int .Values.goMemLimitPercentage }}
+{{- if or (lt $pct 0) (gt $pct 100) }}
+{{- fail "goMemLimitPercentage must be 0 to 100" }}
+{{- end }}
+{{- if and (gt $pct 0) (regexMatch "^[0-9]+(Mi|Gi)$" $limit) }}
+{{- $mib := int (trimSuffix "Mi" (trimSuffix "Gi" $limit)) }}
+{{- if hasSuffix "Gi" $limit }}{{- $mib = mul $mib 1024 }}{{- end }}
+{{- $env := dig "tempo" "extraEnv" list $values }}
+{{- $env = append $env (dict "name" "GOMEMLIMIT" "value" (printf "%dMiB" (div (mul $mib $pct) 100))) }}
+{{- $_ := set $local.tempo "extraEnv" $env }}
+{{- end }}
+{{- if .Values.metricsGenerator.enabled }}
+{{- /* The generator only runs the processors the overrides enable */}}
+{{- $_ := set $local.tempo "metricsGenerator" (dict "enabled" true "remoteWriteUrl" .Values.metricsGenerator.remoteWriteUrl) }}
+{{- $_ := set $local.tempo "overrides" (dict "defaults" (dict "metrics_generator" (dict "processors" .Values.metricsGenerator.processors))) }}
+{{- end }}
+{{- $values = merge $values $local }}
+{{- with $corp.mirror }}
+{{- include "obs.set" (dict "values" $values "path" (list "global" "imageRegistry") "value" .) }}
+{{- end }}
+{{- /* The tempo chart takes a list of secret names */}}
+{{- $names := list }}
+{{- range $corp.pullSecrets }}{{- $names = append $names .name }}{{- end }}
+{{- include "obs.append" (dict "values" $values "path" (list "tempo" "pullSecrets") "items" $names) }}
+{{- /* On OpenShift the upstream chart's fixed runAsUser, runAsGroup and fsGroup are outside the namespace's allowed
+range, so remove them and let the restricted-v2 SCC assign them. A null value deletes the upstream default. */}}
+{{- if has .Values.clusterType (list "crc" "osc") }}
+{{- range list "fsGroup" "runAsGroup" "runAsUser" }}
+{{- if not (hasKey (dig "securityContext" dict $values) .) }}
+{{- include "obs.set" (dict "values" $values "path" (list "securityContext" .) "value" nil) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $upstream := .Values.upstream.tempo }}
+{{- $name := $upstream.releaseName | default (printf "%s-upstream" .Release.Name) }}
+{{- include "obs.upstreamRelease" (dict "root" . "upstream" $upstream "name" $name "values" $values) }}

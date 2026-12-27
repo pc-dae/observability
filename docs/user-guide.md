@@ -162,6 +162,7 @@ Apps are described in `local-cluster/apps/inputs/apps.yaml` in the cluster confi
 | `victoria-metrics` | `victoria-metrics` | `victoria-metrics/victoria-metrics`, with an ingress at `victoria-metrics.<dnsSuffix>` |
 | `loki` | `loki` | `loki/loki`, with an ingress at `loki.<dnsSuffix>`, Loki has no UI so `/` redirects to `/services` |
 | `mimir` | `mimir` | `mimir/mimir`, OpenShift and EKS only, with an ingress or route at `mimir.<dnsSuffix>` |
+| `tempo` | `tempo` | `tempo/tempo`, Tempo for traces, no ingress, Grafana queries it in the cluster |
 | `grafana` | `grafana` | `grafana/grafana`, with an ingress at `grafana.<dnsSuffix>` |
 | `splunk` | `splunk` | `splunk/splunk-enterprise`, with ingresses at `splunk.<dnsSuffix>` and `splunk-hec.<dnsSuffix>` |
 | `nr-agent` | `newrelic` | `newrelic/nr-agent`, the New Relic Kubernetes agent |

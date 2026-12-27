@@ -14,6 +14,9 @@ The Grafana chart now lives in the grafana-community repository; the copy in the
 | VictoriaMetrics | `victoriametrics` | `http://vmsingle-vm.victoria-metrics.svc:8428`, or `http://vmselect-vm.victoria-metrics.svc:8481/select/0/prometheus` for the victoria-metrics chart's `mode: cluster` |
 | Mimir | `mimir` | `http://mimir-gateway.mimir.svc/prometheus`, only provisioned when `datasources.mimir.enabled` is true |
 | Loki | `loki` | `http://loki.loki.svc:3100`, or `http://loki-gateway.loki.svc` for the loki chart's `mode: distributed` |
+| Tempo | `tempo` | `http://tempo.tempo.svc:3200`, only provisioned when `datasources.tempo.enabled` is true, see [tempo](../tempo/README.md) |
+
+The Tempo data source links each span to its pod's logs in the Loki data source, selecting on the span's `k8s.namespace.name` and `k8s.pod.name`, which the otel gateway adds. Its service map uses the metrics Tempo's metrics generator writes, when the tempo chart's `metricsGenerator` is enabled, from the data source `datasources.tempo.serviceMapDatasource`, or `datasources.default` when that is empty.
 
 Each data source has `jsonData.manageAlerts: false`. Every alert rule is Grafana-managed, see [Alert rules](#alert-rules), and VictoriaMetrics, Mimir and Loki run no ruler Grafana can reach, so Grafana doesn't ask them for data-source-managed rules. Otherwise it would each time someone opens Alerting → Alert rules, and log a 502 error for each, which `KubePodLogErrors` counts for Grafana's own pod. Set it to `true` on a data source whose backend gets a ruler, e.g. vmalert, to see and edit its rules in Grafana.
 

@@ -96,6 +96,17 @@ spec:
     protocol: TCP
     targetPort: 4330
   {{- end }}
+  {{- if include "otel.gatewayTraces" . }}
+  - name: otlp-grpc
+    port: 4317
+    protocol: TCP
+    targetPort: 4317
+    appProtocol: grpc
+  - name: otlp-http
+    port: 4318
+    protocol: TCP
+    targetPort: 4318
+  {{- end }}
   selector:
     app: gateway-collector
   sessionAffinity: None

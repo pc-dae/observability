@@ -41,6 +41,20 @@ targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, 
 {{- $nrLogs := and $nr (dig "logs" "enabled" false (default dict .Values.targets.newrelic)) }}
 {{- /* Any target that takes the logs, so the log pipelines are needed */}}
 {{- $logTargets := or $splunk $loki $nrLogs }}
+{{- /* Traces applications send to the gateway, to Tempo and New Relic, each by a pipeline of its own */}}
+{{- $tempo := dig "tempo" "enabled" false .Values.targets }}
+{{- $nrTracesValues := default dict .Values.targets.newrelic.traces }}
+{{- $nrTraces := and $nr (dig "enabled" false $nrTracesValues) }}
+{{- $traceTargets := or $tempo $nrTraces }}
+{{- $traces := default dict .Values.traces }}
+{{- $tracesBatch := default dict $traces.batch }}
+{{- $nrTracesSampling := float64 (dig "samplingPercentage" 100 $nrTracesValues) }}
+{{- if and $nrTraces (or (le $nrTracesSampling 0.0) (gt $nrTracesSampling 100.0)) }}
+{{- fail (printf "targets.newrelic.traces.samplingPercentage is %v, it must be above 0 and at most 100" $nrTracesSampling) }}
+{{- end }}
+{{- if and $traceTargets (ne .Values.mode "direct") }}
+{{- fail "targets.tempo and targets.newrelic.traces are only supported when mode is 'direct', the forwarder has no traces targets" }}
+{{- end }}
 {{- if and $mimir (ne .Values.mode "direct") }}
 {{- fail "targets.mimir is only supported when mode is 'direct', the forwarder has no Mimir target" }}
 {{- end }}
@@ -55,7 +69,7 @@ targets.victoriametrics is enabled, the gateway writes them to VictoriaMetrics, 
 {{- if not (or $nr $splunk $vm $mimir $loki) }}
 {{- fail "at least one of targets.newrelic, targets.splunk, targets.victoriametrics, targets.mimir and targets.loki must be enabled" }}
 {{- end }}
-{{- $remoteTargets := include "otel.remoteTargets" . | splitList " " | compact }}
+{{- $remoteTargets := include "otel.gatewayRemoteTargets" . | splitList " " | compact }}
 {{- if eq .Values.mode "forward" }}
 {{- if $splunk }}{{- $_ := set $queueGaugeExporters "otlp_http/forward_logs" (dig "forward_logs" "MiBPerMinute" $logsMiBPerMinute $logs | float64) }}{{- end }}
 {{- if $nr }}
@@ -186,7 +200,7 @@ receivers:
                 pod: ${K8S_POD_NAME}
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_exporter_enqueue_size_bytes_(sum|count|bucket)|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds"
+              regex: "otelcol_receiver_accepted_metric_points|otelcol_exporter_queue_size|otelcol_exporter_queue_capacity|otelcol_exporter_sent_metric_points|otelcol_exporter_send_failed_metric_points|otelcol_exporter_sent_log_records|otelcol_exporter_send_failed_log_records|otelcol_exporter_enqueue_size_bytes_(sum|count|bucket)|otelcol_process_uptime|otelcol_process_memory_rss|otelcol_processor_incoming_items|otelcol_processor_batch_metadata_cardinality|otelcol_process_runtime_heap_alloc_bytes|otelcol_process_runtime_total_sys_memory_bytes|otelcol_receiver_refused_metric_points|otelcol_process_cpu_seconds{{ if $traceTargets }}|otelcol_receiver_accepted_spans|otelcol_receiver_refused_spans|otelcol_exporter_sent_spans|otelcol_exporter_send_failed_spans{{ end }}"
               action: keep
 
   {{- if not (default false .Values.test.receive_fail) }}
@@ -244,6 +258,16 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4330
+  {{- end }}
+
+  {{- if $traceTargets }}
+  # Applications' traces, OTLP over gRPC and HTTP on the standard ports, for Tempo and New Relic
+  otlp/traces:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
   {{- end }}
 
   {{- end }} # End test
@@ -857,6 +881,19 @@ processors:
     send_batch_size: {{ default 1000 $logs.batch.sendBatchSize }}
     send_batch_max_size: {{ default 2000 $logs.batch.sendBatchMaxSize }}
 
+  {{- if $traceTargets }}
+  batch/traces:
+    timeout: {{ default "2s" $tracesBatch.timeout }}
+    send_batch_size: {{ default 512 $tracesBatch.sendBatchSize }}
+    send_batch_max_size: {{ default 1024 $tracesBatch.sendBatchMaxSize }}
+  {{- end }}
+
+  {{- if and $nrTraces (lt $nrTracesSampling 100.0) }}
+  # targets.newrelic.traces.samplingPercentage of the traces to New Relic, whole traces, on their trace ID
+  probabilistic_sampler/newrelic_traces:
+    sampling_percentage: {{ $nrTracesSampling }}
+  {{- end }}
+
   {{- $memoryLimiter := default dict .Values.memoryLimiter }}
   {{- $limitPct := int (dig "limitPercentage" 75 $memoryLimiter) }}
   {{- $spikePct := int (dig "spikeLimitPercentage" 15 $memoryLimiter) }}
@@ -1171,6 +1208,50 @@ exporters:
       enabled: true
       initial_interval: {{ default "5s" $logs.initialInterval }}
       max_interval: {{ default "30s" $logs.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
+  {{- if $tempo }}
+  # Tempo's OTLP receiver, the exporter adds /v1/traces. An in-memory queue, see traces in values.yaml
+  otlp_http/tempo:
+    endpoint: {{ .Values.targets.tempo.endpoint | quote }}
+    {{- with include "otel.targetExporterSecurity" (dict "name" "tempo" "root" $) }}{{ . | nindent 4 }}{{- end }}
+    timeout: {{ default "30s" $traces.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 1000 $traces.queueSize | int }}
+      num_consumers: {{ default 4 $traces.consumers | int }}
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $traces.initialInterval }}
+      max_interval: {{ default "30s" $traces.maxInterval }}
+      max_elapsed_time: {{ $retryMaxElapsed }}
+  {{- end }}
+
+  {{- if $nrTraces }}
+  # Traces to New Relic's OTLP endpoint. Separate from otlp_http/newrelic, so the traces have a queue of their own and
+  # a backlog of spans doesn't hold up the metrics
+  otlp_http/newrelic_traces:
+    {{- if (default false .Values.test.newrelic_fail) }} # Used for testing failures
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4366"
+    {{- else }}
+    endpoint: "{{ default "https://otlp.nr-data.net" .Values.targets.newrelic.endpoint }}:4318"
+    {{- end }}
+    headers:
+      api-key: "${env:NEW_RELIC_LICENSE_KEY}"
+    {{- if .Values.customCA.enabled }}
+    tls:
+      ca_file: /etc/pki/tls/certs/ca-bundle.crt
+    {{- end }}
+    timeout: {{ default "30s" $traces.timeout }}
+    sending_queue:
+      enabled: true
+      queue_size: {{ default 1000 $traces.queueSize | int }}
+      num_consumers: {{ default 4 $traces.consumers | int }}
+    retry_on_failure:
+      enabled: true
+      initial_interval: {{ default "5s" $traces.initialInterval }}
+      max_interval: {{ default "30s" $traces.maxInterval }}
       max_elapsed_time: {{ $retryMaxElapsed }}
   {{- end }}
 
@@ -1680,6 +1761,37 @@ service:
         {{- if .Values.pipelines.k8s_events_newrelic.debug }}
         - file/k8s_events_newrelic
         {{- end }}
+    {{- end }}
+
+    {{- if $tempo }}
+    # Separate from the New Relic traces pipeline, each gets its own copy of the spans, so a slow or failing Tempo
+    # doesn't hold up New Relic, or the other way round
+    traces/tempo:
+      receivers:
+        - otlp/traces
+      processors:
+        - memory_limiter
+        - k8sattributes
+        - resource/cluster
+        - batch/traces
+      exporters:
+        - otlp_http/tempo
+    {{- end }}
+
+    {{- if $nrTraces }}
+    traces/newrelic:
+      receivers:
+        - otlp/traces
+      processors:
+        - memory_limiter
+        {{- if lt $nrTracesSampling 100.0 }}
+        - probabilistic_sampler/newrelic_traces
+        {{- end }}
+        - k8sattributes
+        - resource/cluster
+        - batch/traces
+      exporters:
+        - otlp_http/newrelic_traces
     {{- end }}
     {{- end }} # End test
 {{- end }} # End Define
