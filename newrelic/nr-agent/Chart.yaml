@@ -1,7 +1,7 @@
 apiVersion: v2
 name: nr-agent
 description: New Relic Kubernetes agent, for comparing its data with the otel collectors' on Kind and OpenShift clusters, the upstream chart is deployed by a Flux HelmRelease
-version: 0.2.6
+version: 0.3.0
 appVersion: "8.0.30"
 dependencies:
   - name: obs-lib
