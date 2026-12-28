@@ -307,6 +307,40 @@ alerting:
         count: 100
         for: 15m
 
+# Grafana service accounts and their tokens, e.g. the Claude agent's read-only Viewer token for its Grafana MCP server,
+# kept in a Kubernetes Secret per account and pushed to Vault, see README.md's Service account tokens. A Helm
+# post-install and post-upgrade hook Job, and a CronJob, run files/service-account-tokens.py, which logs in with the
+# admin Secret, grafana.admin, creates each service account, and a token when the Secret's doesn't work, and deletes
+# its older tokens. Needs External Secrets Operator's PushSecret, v0.9 or later, for remoteKey.
+serviceAccountTokens:
+  enabled: false
+  # The Vault-backed SecretStore in the release namespace the PushSecrets write with. pc-dae-gitops gives every app
+  # namespace one called vault. Its Vault role's policy must allow writing to each remoteKey
+  secretStoreName: vault
+  # Python's official image, the script uses its standard library only
+  image: docker.io/library/python:3.13.18-alpine3.23
+  schedule: "*/30 * * * *" # the CronJob's, how soon a token revoked in Grafana, or lost with its database, comes back
+  waitSeconds: 300 # how long the CronJob's Job waits for Grafana to be ready before it fails
+  hookWaitSeconds: 120 # how long the hook Job waits, then leaves the tokens to the CronJob, keep it under the release's timeout
+  pushRefreshInterval: 5m # how often the PushSecrets write the Secrets to Vault
+  # Grafana's URL, http://<grafana.fullnameOverride>.<release namespace>.svc:<grafana.service.port> when empty
+  grafanaUrl: ""
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  accounts: []
+  # - name: claude-agent # the Grafana service account's name
+  #   role: Viewer # Viewer, Editor, Admin or None
+  #   secretName: claude-grafana-viewer-token # the Kubernetes Secret in the release namespace that holds the token
+  #   secretKey: GRAFANA_SERVICE_ACCOUNT_TOKEN # the token's key in the Secret, and the property written to Vault
+  #   # The Vault path the PushSecret writes, relative to the store's KV mount, Vault then holds
+  #   # {"GRAFANA_SERVICE_ACCOUNT_TOKEN": "<token>"} there. Empty, no PushSecret, the token is only in the Secret
+  #   remoteKey: apps/grafana/claude-grafana-viewer-token
+  #   secondsToLive: 0 # the token's lifetime, 0 never expires. The CronJob replaces an expired one
+
 # Corporate environment settings. pc-dae-gitops clusters set them from the cluster-config ConfigMap, see lib/obs-lib
 # and README.md
 global:

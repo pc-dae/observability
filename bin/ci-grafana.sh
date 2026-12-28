@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 
 # Checks the grafana chart, for CI, see .github/workflows/ci.yaml: every dashboard is valid JSON with a title and a
-# unique uid, the chart lints and renders, its alerting.github values, bin/ci-grafana-alerting.sh, and its alerting.rules,
-# bin/ci-grafana-rules.sh. The Tempo data source is only provisioned when datasources.tempo.enabled is true, its span to
-# logs query reaches Grafana with its variables escaped, so they are not expanded as environment variables, and its
-# service map uses datasources.tempo.serviceMapDatasource or the default data source.
+# unique uid, the chart lints and renders, its alerting.github values, bin/ci-grafana-alerting.sh, its alerting.rules,
+# bin/ci-grafana-rules.sh, and its serviceAccountTokens, bin/ci-grafana-tokens.sh. The Tempo data source is only
+# provisioned when datasources.tempo.enabled is true, its span to logs query reaches Grafana with its variables escaped,
+# so they are not expanded as environment variables, and its service map uses datasources.tempo.serviceMapDatasource or
+# the default data source.
 # Usage: bin/ci-grafana.sh
-# Version: 1.3
+# Version: 1.4
 
 set -euo pipefail
 
@@ -91,3 +92,4 @@ fi
 
 "${ROOT}/bin/ci-grafana-alerting.sh"
 "${ROOT}/bin/ci-grafana-rules.sh"
+"${ROOT}/bin/ci-grafana-tokens.sh"
