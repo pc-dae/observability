@@ -46,6 +46,16 @@ MinIO and Kafka are single pods with persistent volumes. They aren't highly avai
 
 The rings are in memory and the blocks on the pod's own volume, so it only runs one replica and scales vertically, with `monolithic.resources`, 512Mi requested and a 2Gi limit by default, and `GOMEMLIMIT` at `monolithic.goMemLimitPercentage`, 85%, of the limit. Mimir writes the samples to the WAL, so a restart doesn't lose them, but while the pod is down the otel gateway queues the metrics and retries. It's for Kind and small clusters, not production.
 
+The `data` volume's claim is kept when the StatefulSet is deleted or scaled down, Kubernetes' default, so a new StatefulSet reuses it. Set `monolithic.storage.persistentVolumeClaimRetentionPolicy`, the StatefulSet's [`persistentVolumeClaimRetentionPolicy`](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#persistentvolumeclaim-retention), `whenDeleted` and `whenScaled`, each `Retain` or `Delete`, to change that. With `whenDeleted: Delete`, deleting the StatefulSet deletes its volume and all of Mimir's data, e.g. to move it to another `monolithic.storage.storageClass`, which can't be changed on an existing claim template, without deleting the PVC by hand:
+
+```yaml
+monolithic:
+  storage:
+    storageClass: local-node
+    persistentVolumeClaimRetentionPolicy:
+      whenDeleted: Delete
+```
+
 Its configuration is the monolithic defaults, then `mimir-distributed.mimir.structuredConfig`, so the single tenant, usage statistics and [limits](#limits) settings are the same as distributed mode's, then `retention.period`, then `monolithic.structuredConfig`, which wins. `scaling`, `resources` and `storage` are distributed mode only. The ruler runs too, as `-target=all` includes it, with no rules it does nothing. The pod has the `app.kubernetes.io/name: mimir` and `app.kubernetes.io/component: monolithic` labels and serves its metrics on port 8080, as distributed mode's components do, so add `monolithic` to otel-cluster's `backends` entry for Mimir's components to scrape it, see [otel](../otel/README.md#victoriametrics-and-loki-metrics) and the example below.
 
 For a Kind cluster, sending the otel gateway's metrics to Mimir only, with Mimir Grafana's default data source:

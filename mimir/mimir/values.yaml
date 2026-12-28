@@ -31,6 +31,13 @@ monolithic:
   storage:
     size: 10Gi
     storageClass: "" # The cluster's default storage class when empty
+    # The StatefulSet's persistentVolumeClaimRetentionPolicy, whenDeleted and whenScaled, each Retain or Delete. Empty
+    # uses Kubernetes' default, Retain for both, so deleting the StatefulSet leaves the data PVC for the next one. With
+    # whenDeleted: Delete, deleting the StatefulSet deletes the volume and all of Mimir's data, e.g. to move it to
+    # another storage class, which a claim template can't change, e.g.
+    #   persistentVolumeClaimRetentionPolicy:
+    #     whenDeleted: Delete
+    persistentVolumeClaimRetentionPolicy: {}
   # Mimir's configuration, merged over the monolithic defaults in templates/monolithic.yaml and
   # mimir-distributed.mimir.structuredConfig, these values win, e.g.
   #   structuredConfig:

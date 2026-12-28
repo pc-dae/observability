@@ -1,7 +1,7 @@
 apiVersion: v2
 name: mimir
 description: Grafana Mimir, in microservices mode with bundled MinIO object storage and Kafka ingest storage, deployed by a Flux HelmRelease of the upstream chart, or in monolithic mode, one process with filesystem storage for Kind, a metrics target for the otel gateway
-version: 0.2.0
+version: 0.3.0
 appVersion: "3.2.7"
 dependencies:
   - name: obs-lib
