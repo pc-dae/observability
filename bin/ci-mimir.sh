@@ -5,14 +5,15 @@
 #   monolithic, the chart's own StatefulSet, Service and Ingress, and refuses another mode
 # - the monolithic resources pass kubeconform, the Service is mimir-gateway on port 80, as in distributed mode, the
 #   Ingress uses mimir-distributed.gateway.ingress and sends every path to it, osc renders the Route and no Ingress,
-#   OpenShift gets no fixed user, the corporate mirror and pull secret are used, and GOMEMLIMIT is a percentage of the
-#   memory limit
+#   OpenShift gets no fixed user, the corporate mirror and pull secret are used, GOMEMLIMIT is a percentage of the
+#   memory limit, and the StatefulSet's persistentVolumeClaimRetentionPolicy is only set when
+#   monolithic.storage.persistentVolumeClaimRetentionPolicy is
 # - Mimir runs with the rendered monolithic config, the chart's appVersion from its release, accepts an OTLP push,
 #   names the metric as the otel gateway's VictoriaMetrics exporter does, and answers a PromQL query for it
 # Needs helm, yq, jq and curl. Downloads kubeconform KUBECONFORM_VERSION unless KUBECONFORM is set to its path, and
 # Mimir, checked against its release's checksum, unless MIMIR is set to its path.
 # Usage: bin/ci-mimir.sh
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -82,6 +83,8 @@ check "GOMEMLIMIT is 85% of the 2Gi limit" \
 check "the Ingress sends mimir.example.com/ to mimir-gateway" \
     '[.[] | select(.kind == "Ingress") | .spec.rules[] | select(.host == "mimir.example.com") | .http.paths[] | select(.path == "/" and .pathType == "Prefix" and .backend.service.name == "mimir-gateway")] | length == 1' \
     "${work}/mono.yaml"
+check "no persistentVolumeClaimRetentionPolicy by default, Kubernetes' Retain" \
+    '[.[] | select(.kind == "StatefulSet") | .spec | has("persistentVolumeClaimRetentionPolicy")] == [false]' "${work}/mono.yaml"
 check "the Ingress has the TLS secret" '[.[] | select(.kind == "Ingress") | .spec.tls[0].secretName] == ["mimir-tls"]' "${work}/mono.yaml"
 yq 'select(.kind == "ConfigMap" and .metadata.name == "mimir-config") | .data["mimir.yaml"]' "${work}/mono.yaml" >"${work}/mimir.yaml"
 check "the limits and retention are those of distributed mode" \
@@ -90,11 +93,15 @@ check "the limits and retention are those of distributed mode" \
 
 helm template t "${CHART}" -n mimir --set mode=monolithic --set clusterType=k8s --set retention.period=30d \
     --set monolithic.structuredConfig.server.log_level=debug --set monolithic.goMemLimitPercentage=0 \
-    --set monolithic.resources.limits.memory=3Gi >"${work}/mono-set.yaml"
+    --set monolithic.resources.limits.memory=3Gi \
+    --set monolithic.storage.persistentVolumeClaimRetentionPolicy.whenDeleted=Delete >"${work}/mono-set.yaml"
 yq 'select(.kind == "ConfigMap") | .data["mimir.yaml"]' "${work}/mono-set.yaml" >"${work}/mimir-set.yaml"
 check "retention.period and monolithic.structuredConfig are used" \
     '.[0] | .limits.compactor_blocks_retention_period == "30d" and .server.log_level == "debug" and .server.http_listen_port == 8080' \
     "${work}/mimir-set.yaml"
+check "monolithic.storage.persistentVolumeClaimRetentionPolicy is the StatefulSet's" \
+    '[.[] | select(.kind == "StatefulSet") | .spec.persistentVolumeClaimRetentionPolicy] == [{"whenDeleted": "Delete"}]' \
+    "${work}/mono-set.yaml"
 check "goMemLimitPercentage 0 sets no GOMEMLIMIT" \
     '[.[] | select(.kind == "StatefulSet") | .spec.template.spec.containers[0].env[] | select(.name == "GOMEMLIMIT")] | length == 0' \
     "${work}/mono-set.yaml"
@@ -126,7 +133,7 @@ if [[ -z "${KUBECONFORM:-}" ]]; then
     tar -xzf "${work}/kubeconform/${tarball}" -C "${work}/kubeconform" kubeconform
     KUBECONFORM="${work}/kubeconform/kubeconform"
 fi
-"${KUBECONFORM}" -strict -summary "${work}/mono.yaml" || fail "kubeconform the monolithic resources"
+"${KUBECONFORM}" -strict -summary "${work}/mono.yaml" "${work}/mono-set.yaml" || fail "kubeconform the monolithic resources"
 
 echo "--- run Mimir with the rendered monolithic config"
 if [[ -z "${MIMIR:-}" ]]; then
