@@ -1,5 +1,6 @@
-> **Confidentiality:** Internal
-> **Document Status:** DRAFT - UNREVIEWED
+> **Classification:** Internal
+> **Document Status:** Draft v0.1
+> **Review Status:** Unreviewed AI output
 
 # Grafana
 
@@ -317,6 +318,65 @@ A value you don't set keeps its default. Rendering fails if a `percent` isn't a 
 
 [`bin/ci-grafana-rules.sh`](../bin/ci-grafana-rules.sh) checks them: the rendered `rules.yaml`'s structure and uids, that the metrics rules query the default data source, VictoriaMetrics or Mimir, or `datasource`, and the logs rules `logsDatasource`, that every query keeps `cluster`, that the `logs` and `resources` thresholds replace their rules' placeholders, and that invalid values fail. `promtool` parses every metrics query and annotation as a Prometheus rule. Then it renders the upstream chart and runs Grafana, the chart's `appVersion`, with its `rules.yaml`, VictoriaMetrics with sample kube-state-metrics, kubelet, cadvisor and node-exporter series for two clusters, and Loki, the loki chart's `appVersion`, with sample pod logs sent with OTLP. It checks through Grafana's API that every rule loads and evaluates without error, fires for the series it should, with the `cluster` label and its description rendered, and for no others.
 
+## Service account tokens
+
+`serviceAccountTokens` creates Grafana service accounts and their tokens, and keeps each token in a Kubernetes Secret. It can also push the token to Vault. It's built for the Claude agent's read-only Grafana MCP server, which needs a Viewer token. Before this, a human had to create that token in Grafana's UI for each cluster. It's off by default, so a cluster that doesn't set it sees no change:
+
+```yaml
+serviceAccountTokens:
+  enabled: true
+  secretStoreName: vault # the Vault-backed SecretStore in the release namespace, pc-dae-gitops gives every app namespace one
+  accounts:
+    - name: claude-agent # the Grafana service account
+      role: Viewer # Viewer, Editor, Admin or None
+      secretName: claude-grafana-viewer-token # the Kubernetes Secret in the release namespace
+      secretKey: GRAFANA_SERVICE_ACCOUNT_TOKEN # the key in the Secret, and the property written to Vault
+      remoteKey: apps/grafana/claude-grafana-viewer-token # the Vault path, relative to the store's KV mount, empty to not push
+      secondsToLive: 0 # the token's lifetime, 0 never expires
+```
+
+[`files/service-account-tokens.py`](grafana/files/service-account-tokens.py) does the work. It uses only Python's standard library and runs on Python's official image, `serviceAccountTokens.image`. It logs in with the admin Secret, `grafana.admin.existingSecret`, or the upstream chart's `grafana` Secret when that's empty, and waits for `/api/health` to report the database ok. Then, for each account, it:
+
+- finds the service account by name, or creates it, and sets its role and enables it if those have changed
+- leaves the Secret alone if the token it holds still works and belongs to that service account, checked with `/api/user`
+- otherwise creates a token named `<name>-<timestamp>-<random>`, writes it to the Secret, creating the Secret if needed, and deletes the account's other tokens
+
+It's idempotent, and never prints a token.
+
+**When it runs.** It runs in two ways:
+
+- **A Helm `post-install,post-upgrade` hook Job**, `<release>-sa-tokens-hook`, so the tokens are made as soon as Grafana is ready. Grafana is deployed by its own HelmRelease, which may still be installing. So the hook waits at most `hookWaitSeconds`, 120 by default, and exits 0 if Grafana isn't ready or an account fails. It never fails the release.
+- **A CronJob**, `<release>-sa-tokens`, every 30 minutes by default (`schedule`). It catches up after the hook, and recreates a token that was revoked in Grafana, has expired (`secondsToLive`), or was lost with Grafana's database. Without `grafana.persistence`, Grafana's database is lost each time its pod restarts. The CronJob's Job fails if Grafana isn't ready within `waitSeconds`, so a failed Job shows a real problem.
+
+To make the tokens straight away, without waiting for the schedule, run `kubectl -n grafana create job --from=cronjob/grafana-sa-tokens grafana-sa-tokens-now`.
+
+**Permissions.** The Job's ServiceAccount, `<release>-sa-tokens`, has a Role that can `get`, `update` and `patch` only the accounts' Secrets. It also needs `create` on Secrets, and Kubernetes can't limit `create` to resource names. The Secrets are created by the script, not by Helm, so uninstalling the chart leaves them in place.
+
+**Vault.** Each account with a `remoteKey` gets an External Secrets Operator `PushSecret`, `external-secrets.io/v1alpha1`, named after its Secret. Every `pushRefreshInterval`, 5 minutes by default, it writes `{"<secretKey>": "<token>"}` to `remoteKey` with the `secretStoreName` SecretStore, with `updatePolicy: Replace` and `deletionPolicy: None`. That is the shape the claude-* runner sets' `envFromSecrets` reads. The PushSecret reports an error until the script has made the Secret. It reports `permission denied` until the store's Vault role has a policy that allows writing to that path. Meanwhile, the Secret still works in the release namespace. This needs External Secrets Operator v0.9 or later, and the clusters run v0.12.1.
+
+Rendering fails in these cases:
+
+- `accounts` is empty.
+- An account has no `name`, `secretName` or `secretKey`.
+- An account's `role` isn't `Viewer`, `Editor`, `Admin` or `None`.
+- Two accounts have the same name or Secret.
+- A `secretName` or `secretKey` isn't valid.
+- An account has a `remoteKey` but `secretStoreName` is empty.
+
+[`bin/ci-grafana-tokens.sh`](../bin/ci-grafana-tokens.sh), run by `bin/ci-grafana.sh`, tests the feature:
+
+- **Rendering.** With it off, nothing new is rendered. With it on, it checks the objects, the Role, the hook, the CronJob, the environment and the PushSecrets, and checks that invalid values fail.
+- **Validation.** It validates the objects with `kubeconform`, the PushSecret against External Secrets Operator v0.12.1's CRDs.
+- **The script.** It runs the script against Grafana, the chart's `appVersion`, and a stub Kubernetes API, and checks that it:
+  - waits for Grafana to start
+  - gives up when Grafana doesn't start, and exits 0 as the hook
+  - creates the service account and its token
+  - leaves a working token alone
+  - replaces an invalid token, a revoked token, another account's token and a missing Secret, deleting the old tokens
+  - changes the role
+  - fails, or exits 0 as the hook, when the Kubernetes API refuses
+  - never prints a token
+
 ## Chart dependencies
 
 The chart doesn't list the upstream grafana chart as a dependency. Its `templates/release.yaml` renders a Flux HelmRepository and HelmRelease for it, called `<release>-upstream`, with the values under `grafana:` and the corporate environment settings, see [obs-lib](../lib/obs-lib/README.md). Installing the chart therefore needs Flux. The upstream chart version is set by `upstream.grafana`.
@@ -414,3 +474,29 @@ It was also deployed by Flux on a pc-dae-gitops Kind cluster, with an nginx ingr
 | VictoriaMetrics - operator | 25/29 |
 
 EKS has not been tested.
+
+## AI Generation Disclosure
+
+| Field | Value |
+| --- | --- |
+| AI Involvement | Co-authored. The Service account tokens section was drafted by the Claude agent for issue #61. |
+| AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
+| AI Platform | Claude Code, the Claude agent's GitHub Actions workflow |
+| Human Accountable | To be named by the pull request's approving reviewer |
+| Date of Generation | 28 December 2026 |
+| Document Status | Draft v0.1 |
+| Review Status | Unreviewed AI output |
+| Classification | Internal |
+| Intended Audience and Distribution Scope | The repository's maintainers and the operators of the pc-dae-gitops clusters, internal only |
+| Personal Data | No |
+| Known Limitations | The serviceAccountTokens feature was tested in CI against Grafana 13.2.3 and a stub Kubernetes API, not yet on a cluster. EKS has not been tested. |
+
+## Input Document Register
+
+| Ref | Title | Type | Author/Source | Date | Classification | How Used |
+| --- | --- | --- | --- | --- | --- | --- |
+| IDR-001 | Grafana chart: create service account tokens, e.g. the Claude agent's Viewer token, and push them to Vault (pc-dae/observability#61) | GitHub issue | Claude agent, raised from pc-dae-gitops/aws-eks-voters#330 | 28 December 2026 | Internal | The requirements for serviceAccountTokens |
+| IDR-002 | Auto generate Grafana token for Claude (pc-dae-gitops/aws-eks-voters#330) | GitHub issue | pc-dae-gitops/aws-eks-voters | December 2026 | Internal | Why the token is needed |
+| IDR-003 | The grafana chart, its values and CI scripts | Source code | pc-dae/observability | 28 December 2026 | Internal | The conventions followed |
+| IDR-004 | The cluster's grafana namespace: its vault SecretStore and the PushSecret CRD | Kubernetes cluster state | k8s-paul-carlton-pauls-macbook-air, read only | 28 December 2026 | Internal | The SecretStore name and the PushSecret version |
+| IDR-005 | Grafana's service account HTTP API | AI Training Data / General Knowledge | Grafana Labs, checked against Grafana 13.2.3 in CI | N/A | Public | The API calls the script makes |
