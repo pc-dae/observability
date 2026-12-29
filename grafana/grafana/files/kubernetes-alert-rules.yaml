@@ -297,18 +297,30 @@ rules:
   # e.g. a Kustomization waiting on DependencyNotReady. Its exported_namespace label, the object's namespace, is
   # relabelled as namespace, so the alert names it as the other rules do, when it is set. Suspended objects, which a
   # human stopped, aren't checked.
+  #
+  # A HelmRelease that keeps failing switches its Ready condition between False, after a failed upgrade and its
+  # rollback, and Unknown, while helm-controller retries, for up to the release's timeout. Each switch ends the series
+  # of the old ready value, so a rule on ready="False" alone would resolve on every retry and fire again. So
+  # FluxReconciliationFailure takes the objects whose Ready was False at any time in the last 30 minutes, longer than a
+  # release's timeout plus the time it is False between retries, and that aren't Ready now: it stays firing through the
+  # retries, and resolves as soon as the object is Ready, or 30 minutes after it was last False.
   - name: FluxReconciliationFailure
     severity: warning
     for: 10m
     expr: >-
       max by (cluster, customresource_kind, namespace, name) (
-        label_replace(gotk_resource_info{ready="False",suspended!="true"}, "namespace", "$1", "exported_namespace", "(.+)")
+        label_replace(max_over_time(gotk_resource_info{ready="False",suspended!="true"}[30m]), "namespace", "$1", "exported_namespace", "(.+)")
       ) == 1
+      unless on (cluster, customresource_kind, namespace, name)
+      max by (cluster, customresource_kind, namespace, name) (
+        label_replace(gotk_resource_info{ready="True"}, "namespace", "$1", "exported_namespace", "(.+)")
+      )
     summary: Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is not Ready.
     description: >-
       Flux {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} in cluster
-      {{ $labels.cluster }} has had its Ready condition False for 10 minutes. Run flux get all -A, or kubectl describe
-      the object, for its reason and message, e.g. DependencyNotReady, BuildFailed or a failed health check.
+      {{ $labels.cluster }} has had its Ready condition False, or Unknown while it retries after being False in the
+      last 30 minutes, for 10 minutes. Run flux get all -A, or kubectl describe the object, for its reason and message,
+      e.g. DependencyNotReady, BuildFailed, a failed health check or a failed Helm upgrade.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
   - name: FluxReconciliationStuck
