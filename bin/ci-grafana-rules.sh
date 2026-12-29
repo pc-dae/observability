@@ -16,12 +16,13 @@
 #   kubelet and node-exporter series for two clusters, and a Loki data source, Loki LOKI_VERSION, the loki chart's
 #   appVersion, with sample pod logs sent with OTLP, and checks through Grafana's API that the rules load and evaluate
 #   without error, that each fires for the series it should, with the cluster label and the annotations rendered, and
-#   for no others, that Grafana logs no error expanding them, and that the Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable
-#   selects
+#   for no others, that Grafana logs no error expanding them, that FluxReconciliationFailure stays firing while a
+#   HelmRelease's Ready switches between False and Unknown as it retries, and resolves once it is True, and that the
+#   Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable selects
 # Needs helm, yq, jq, curl, Go and python3. Downloads promtool, Grafana, VictoriaMetrics and Loki from their
 # projects' releases, checking their checksums.
 # Usage: bin/ci-grafana-rules.sh, KEEP_WORK=1 keeps its work directory, with Grafana's and VictoriaMetrics' logs
-# Version: 1.1
+# Version: 1.2
 
 set -euo pipefail
 
@@ -487,11 +488,33 @@ printf 'kube_pod_container_status_restarts_total{cluster="test",job="kube-state-
 printf 'kube_pod_container_status_restarts_total{cluster="test",job="kube-state-metrics",namespace="apps",pod="oom",container="app"} 1\n' >"${work}/oom-after.prom"
 printf 'kube_pod_container_status_restarts_total{cluster="test",job="kube-state-metrics",namespace="apps",pod="error",container="app"} 4\n' >"${work}/steady.prom"
 printf 'kube_node_info{cluster="gone",job="kube-state-metrics",node="g1"} 1\n' >"${work}/gone.prom"
+# Flux HelmReleases whose Ready condition changes, as helm-controller's retries switch it between False and Unknown:
+# flapping was False, then Unknown for 6 minutes while it retried, and is False again, retrying was False and has been
+# Unknown, retrying, for 9 minutes, and recovered was False and has been True for 4 minutes
+# flux_hr <name> <ready>: the HelmRelease's gotk_resource_info series
+function flux_hr() {
+    printf 'gotk_resource_info{cluster="test",job="kube-state-metrics",customresource_group="helm.toolkit.fluxcd.io",customresource_kind="HelmRelease",customresource_version="v2",exported_namespace="apps",name="%s",ready="%s",suspended="false"} 1\n' "$1" "$2"
+}
+flux_hr flapping False >"${work}/flux-flapping-false.prom"
+flux_hr flapping Unknown >"${work}/flux-flapping-unknown.prom"
+flux_hr retrying False >"${work}/flux-retrying-false.prom"
+flux_hr retrying Unknown >"${work}/flux-retrying-unknown.prom"
+flux_hr recovered False >"${work}/flux-recovered-false.prom"
+flux_hr recovered True >"${work}/flux-recovered-true.prom"
+cat "${work}/flux-flapping-false.prom" "${work}/flux-retrying-unknown.prom" "${work}/flux-recovered-true.prom" >"${work}/flux-now.prom"
 push "${work}/oom-before.prom" 900 840 780 720 660 600 540 480 420 360
 push "${work}/gone.prom" 1800 1740 1680 1620 1560 1500 1440 1380 1320 1260 1200
 push "${work}/samples.prom" 600 540 480 420 360 300 240 180 120 60
 push "${work}/steady.prom" 600 540 480 420 360 300 240 180 120 60
 push "${work}/oom-after.prom" 300 240 180 120 60
+flux_history_now="$(date +%s)"
+push "${work}/flux-flapping-false.prom" 1500 1440 1380 1320 1260 1200 1140
+push "${work}/flux-flapping-unknown.prom" 1080 1020 960 900 840 780 720
+push "${work}/flux-flapping-false.prom" 660 600 540 480 420 360 300 240 180 120 60
+push "${work}/flux-retrying-false.prom" 1200 1140 1080 1020 960 900 840 780 720 660 600
+push "${work}/flux-retrying-unknown.prom" 540 480 420 360 300 240 180 120 60
+push "${work}/flux-recovered-false.prom" 1200 1140 1080 1020 960 900 840 780 720 660 600 540 480 420 360 300
+push "${work}/flux-recovered-true.prom" 240 180 120 60
 push "${work}/usage.prom" 600 540 480 420 360 300 240 180 120 60
 push_counters "${work}/counters.prom" 600 540 480 420 360 300 240 180 120 110 100 90 80 70 60 50 40 30 20 10
 for _ in $(seq 1 60); do
@@ -508,6 +531,7 @@ push_logs history || fail "pushing logs to Loki"
         push "${work}/samples.prom" 0
         push "${work}/steady.prom" 0
         push "${work}/oom-after.prom" 0
+        push "${work}/flux-now.prom" 0
         push "${work}/usage.prom" 0
         push_counters "${work}/counters.prom" 0
         push_logs now || true
@@ -546,8 +570,8 @@ expected='{
   "KubeNodeMemoryHigh": [{"node": "warm"}, {"node": "hot"}],
   "KubePodLogErrors": [{"namespace": "apps", "pod": "noisy", "container": "app"}, {"namespace": "apps", "pod": "textual", "container": "app"}],
   "KubePodLogWarnings": [{"namespace": "apps", "pod": "chatty", "container": "app"}],
-  "FluxReconciliationFailure": [{"customresource_kind": "Kustomization", "namespace": "flux-system", "name": "waiting"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "web"}],
-  "FluxReconciliationStuck": [{"customresource_kind": "HelmRelease", "namespace": "flux-system", "name": "reconciling"}],
+  "FluxReconciliationFailure": [{"customresource_kind": "Kustomization", "namespace": "flux-system", "name": "waiting"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "web"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "flapping"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "retrying"}],
+  "FluxReconciliationStuck": [{"customresource_kind": "HelmRelease", "namespace": "flux-system", "name": "reconciling"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "retrying"}],
   "KubernetesMetricsMissing": [{"cluster": "gone"}],
   "KubernetesMetricsAbsent": []
 }'
@@ -616,6 +640,37 @@ else
     jq -e '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[] | select(.labels.pod == "noisy") | .annotations.logs_query][0] ==
         "{k8s_cluster_name=\"test\", k8s_namespace_name=\"apps\", k8s_pod_name=\"noisy\", k8s_container_name=\"app\"} | detected_level=~\"error|critical|fatal\""' "${rules_json}" >/dev/null ||
         fail "KubePodLogErrors' logs_query isn't rendered with its labels: $(jq -c '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[].annotations.logs_query]' "${rules_json}")"
+fi
+
+# FluxReconciliationFailure must stay firing while a HelmRelease's Ready switches between False and Unknown, as its for
+# needs the series every evaluation, so check its query over the history: flapping and retrying have a series at every
+# step since they were first False, and recovered none once it is True
+echo "--- FluxReconciliationFailure bridges a HelmRelease's retries"
+flux_expr="$(yq '.rules[] | select(.name == "FluxReconciliationFailure") | .expr' "${RULES_FILE}")"
+flux_range="${work}/flux-range.json"
+if curl -sSfG "http://127.0.0.1:${vm_port}/api/v1/query_range" --data-urlencode "query=${flux_expr}" \
+    --data-urlencode "start=$((flux_history_now - 1380))" --data-urlencode "end=$((flux_history_now - 30))" \
+    --data-urlencode "step=60s" --data-urlencode "nocache=1" >"${flux_range}"; then
+    # flux_steps <name>: the timestamps, relative to the history's now, at which the query has a series for the object
+    function flux_steps() {
+        jq -c --arg name "$1" --argjson now "${flux_history_now}" \
+            '[.data.result[] | select(.metric.name == $name) | .values[][0] | . - $now | floor]' "${flux_range}"
+    }
+    for name in flapping retrying; do
+        steps="$(flux_steps "${name}")"
+        first=-1380
+        [[ "${name}" == retrying ]] && first=-1140
+        jq -e --argjson first "${first}" 'length > 0 and min <= $first + 60 and max >= -90 and
+            ([range(1; length) as $i | .[$i] - .[$i - 1]] | all(. <= 60))' <<<"${steps}" >/dev/null ||
+            fail "FluxReconciliationFailure's query has gaps for ${name}, which kept failing and retrying: at ${steps}s"
+    done
+    steps="$(flux_steps recovered)"
+    jq -e 'length > 0 and min <= -1000 and max <= -180' <<<"${steps}" >/dev/null ||
+        fail "FluxReconciliationFailure's query wasn't there while recovered was False, or stayed once it was True: at ${steps}s"
+    jq -e '[.data.result[].metric.name] | unique == ["flapping", "recovered", "retrying", "waiting", "web"]' "${flux_range}" >/dev/null ||
+        fail "FluxReconciliationFailure's query returned other objects: $(jq -c '[.data.result[].metric.name] | unique' "${flux_range}")"
+else
+    fail "querying FluxReconciliationFailure's expr over the history"
 fi
 
 # The Kubernetes / Logs dashboard's Level variable selects lines on Loki's detected_level, so check its panels' queries
