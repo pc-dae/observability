@@ -352,7 +352,11 @@ To make the tokens straight away, without waiting for the schedule, run `kubectl
 
 **Permissions.** The Job's ServiceAccount, `<release>-sa-tokens`, has a Role that can `get`, `update` and `patch` only the accounts' Secrets. It also needs `create` on Secrets, and Kubernetes can't limit `create` to resource names. The Secrets are created by the script, not by Helm, so uninstalling the chart leaves them in place.
 
-**Vault.** Each account with a `remoteKey` gets an External Secrets Operator `PushSecret`, `external-secrets.io/v1alpha1`, named after its Secret. Every `pushRefreshInterval`, 5 minutes by default, it writes `{"<secretKey>": "<token>"}` to `remoteKey` with the `secretStoreName` SecretStore, with `updatePolicy: Replace` and `deletionPolicy: None`. That is the shape the claude-* runner sets' `envFromSecrets` reads. The PushSecret reports an error until the script has made the Secret. It reports `permission denied` until the store's Vault role has a policy that allows writing to that path. Meanwhile, the Secret still works in the release namespace. This needs External Secrets Operator v0.9 or later, and the clusters run v0.12.1.
+**Vault.** Each account with a `remoteKey` gets an External Secrets Operator `PushSecret`, `external-secrets.io/v1alpha1`, named after its Secret. Every `pushRefreshInterval`, 5 minutes by default, it writes `{"<secretKey>": "<token>"}` to `remoteKey` with the `secretStoreName` SecretStore, with `updatePolicy: Replace` and `deletionPolicy: None`. That is the shape the claude-* runner sets' `envFromSecrets` reads. The PushSecret reports an error until the script has made the Secret. It reports `permission denied` until the store's Vault role has a policy that allows writing to that path. Meanwhile, the Secret still works in the release namespace.
+
+The PushSecrets are Helm `post-install,post-upgrade` hooks, not release objects, so the release doesn't wait for them. Helm waits only for hook Jobs and Pods, and treats any other hook as ready once it's created. A PushSecret Vault refuses stays `Errored`, which kstatus reads as `InProgress`. As a release object, it would time out every upgrade and rollback of the chart, and block changes to Grafana's alert rules, dashboards and data sources. As a hook, the error shows only on the PushSecret itself, and on whatever reads the token from Vault, e.g. the runners' ExternalSecret. Each upgrade replaces the PushSecrets (`before-hook-creation`). If one is deleted, the next upgrade recreates it. Helm doesn't delete hooks on uninstall, so uninstalling the chart leaves the PushSecrets in place, run `kubectl -n <namespace> delete pushsecret -l app.kubernetes.io/component=service-account-tokens` to remove them. Vault keeps the token either way, as `deletionPolicy` is `None`.
+
+This needs External Secrets Operator v0.9 or later, and the clusters run v0.12.1.
 
 Rendering fails in these cases:
 
@@ -365,7 +369,7 @@ Rendering fails in these cases:
 
 [`bin/ci-grafana-tokens.sh`](../bin/ci-grafana-tokens.sh), run by `bin/ci-grafana.sh`, tests the feature:
 
-- **Rendering.** With it off, nothing new is rendered. With it on, it checks the objects, the Role, the hook, the CronJob, the environment and the PushSecrets, and checks that invalid values fail.
+- **Rendering.** With it off, nothing new is rendered. With it on, it checks the objects, the Role, the hook, the CronJob, the environment and the PushSecrets, that every PushSecret is a hook the release doesn't wait for, and checks that invalid values fail.
 - **Validation.** It validates the objects with `kubeconform`, the PushSecret against External Secrets Operator v0.12.1's CRDs.
 - **The script.** It runs the script against Grafana, the chart's `appVersion`, and a stub Kubernetes API, and checks that it:
   - waits for Grafana to start
@@ -479,7 +483,7 @@ EKS has not been tested.
 
 | Field | Value |
 | --- | --- |
-| AI Involvement | Co-authored. The Service account tokens section was drafted by the Claude agent for issue #61, and the Flux alert rules' description edited for issue #63. |
+| AI Involvement | Co-authored. The Service account tokens section was drafted by the Claude agent for issue #61, and edited for issue #65, the PushSecrets as hooks. The Flux alert rules' description was edited for issue #63. |
 | AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
 | AI Platform | Claude Code, the Claude agent's GitHub Actions workflow |
 | Human Accountable | To be named by the pull request's approving reviewer |
@@ -489,7 +493,7 @@ EKS has not been tested.
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The repository's maintainers and the operators of the pc-dae-gitops clusters, internal only |
 | Personal Data | No |
-| Known Limitations | The serviceAccountTokens feature was tested in CI against Grafana 13.2.3 and a stub Kubernetes API, not yet on a cluster. FluxReconciliationFailure's 30-minute window was tested in CI against sample series, not yet on a cluster. EKS has not been tested. |
+| Known Limitations | The serviceAccountTokens feature was tested in CI against Grafana 13.2.3 and a stub Kubernetes API, not yet on a cluster. FluxReconciliationFailure's 30-minute window was tested in CI against sample series, not yet on a cluster. That the release doesn't wait for the PushSecret hooks was checked against Helm v4.2.4's and helm-controller v1.6.5's source and in rendering, not yet on a cluster. EKS has not been tested. |
 
 ## Input Document Register
 
@@ -502,3 +506,6 @@ EKS has not been tested.
 | IDR-005 | Grafana's service account HTTP API | AI Training Data / General Knowledge | Grafana Labs, checked against Grafana 13.2.3 in CI | N/A | Public | The API calls the script makes |
 | IDR-006 | FluxReconciliationFailure resolves and re-fires while a HelmRelease keeps failing (pc-dae/observability#63) | GitHub issue | Claude agent, raised from pc-dae-gitops/aws-eks-voters#389 | 29 December 2026 | Internal | The problem and the suggested change to the Flux rules |
 | IDR-007 | pc-dae-gitops/aws-eks-voters HelmReleases' timeouts | Source code | pc-dae-gitops/aws-eks-voters | 29 December 2026 | Internal | The longest HelmRelease timeout, 20 minutes, which set the 30-minute window |
+| IDR-008 | grafana chart: an unwritable serviceAccountTokens PushSecret fails the whole release's upgrade and rollback (pc-dae/observability#65) | GitHub issue | Claude agent, raised from pc-dae-gitops/aws-eks-voters#394 | 29 December 2026 | Internal | The problem and the suggested change |
+| IDR-009 | Helm v4.2.4 `pkg/kube/statuswait.go` and helm-controller v1.6.5 `internal/action/wait.go`, https://github.com/helm/helm/blob/v4.2.4/pkg/kube/statuswait.go and https://github.com/fluxcd/helm-controller/blob/v1.6.5/internal/action/wait.go | Source code | Helm and Flux projects | 29 December 2026 | Public | That hooks other than Jobs and Pods aren't waited for |
+| IDR-010 | The cluster's grafana HelmRelease and PushSecret | Kubernetes cluster state | k8s-paul-carlton-pauls-macbook-air, read only | 29 December 2026 | Internal | The failure and the helm-controller version |
