@@ -2,7 +2,8 @@
 
 # Checks the grafana chart's serviceAccountTokens, for CI, see bin/ci-grafana.sh, which runs it:
 # - helm template with it off renders nothing new, with it on the ServiceAccount, Role, RoleBinding, ConfigMap, CronJob,
-#   hook Job and a PushSecret per account with a remoteKey, and rendering fails for invalid values
+#   hook Job and a PushSecret per account with a remoteKey, a hook the release doesn't wait for, and rendering fails for
+#   invalid values
 # - kubeconform: the Kubernetes objects against Kubernetes' schemas, the PushSecret against External Secrets
 #   Operator's CRDs at ESO_VERSION
 # - end to end: runs files/service-account-tokens.py, the script the Jobs run, against Grafana GRAFANA_VERSION, the
@@ -104,6 +105,12 @@ check "the pods run as non-root with the script's ServiceAccount" \
     "[${job}, ${cron}] | all(.serviceAccountName == \"grafana-sa-tokens\" and .securityContext.runAsNonRoot and .containers[0].securityContext.readOnlyRootFilesystem and .containers[0].command == [\"python3\", \"-I\", \"/scripts/service-account-tokens.py\"])" "${t}"
 check "only the account with a remoteKey is pushed to Vault" \
     '[.[] | select(.kind == "PushSecret") | .spec] == [{"refreshInterval": "5m", "updatePolicy": "Replace", "deletionPolicy": "None", "secretStoreRefs": [{"name": "vault", "kind": "SecretStore"}], "selector": {"secret": {"name": "claude-grafana-viewer-token"}}, "data": [{"match": {"secretKey": "GRAFANA_SERVICE_ACCOUNT_TOKEN", "remoteRef": {"remoteKey": "apps/grafana/claude-grafana-viewer-token", "property": "GRAFANA_SERVICE_ACCOUNT_TOKEN"}}}]}]' "${t}"
+# A PushSecret Vault refuses stays Errored, which kstatus reads as InProgress, so the release mustn't wait for it, see
+# issue #65: each one is a hook, which Helm treats as ready once it's created, with the release's ownership annotations
+check "the PushSecrets are post-install and post-upgrade hooks the release doesn't wait for" \
+    '[.[] | select(.kind == "PushSecret") | .metadata.annotations] == [{"helm.sh/hook": "post-install,post-upgrade", "helm.sh/hook-delete-policy": "before-hook-creation", "meta.helm.sh/release-name": "grafana", "meta.helm.sh/release-namespace": "grafana"}]' "${t}"
+check "no PushSecret anywhere in the chart is a release object" \
+    '[.[] | select(.kind == "PushSecret" and (.metadata.annotations."helm.sh/hook" // "") == "")] == []' "${work}/on-all.yaml"
 helm template grafana "${CHART}" --namespace grafana -f "${work}/on.yaml" --set grafana.admin.existingSecret= \
     --set global.corp.mirrorRegistry=mirror.example.com --set global.corp.imagePullSecretName=pull |
     yq 'select(.kind == "CronJob")' >"${work}/corp.yaml"
