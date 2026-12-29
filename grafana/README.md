@@ -479,17 +479,17 @@ EKS has not been tested.
 
 | Field | Value |
 | --- | --- |
-| AI Involvement | Co-authored. The Service account tokens section was drafted by the Claude agent for issue #61. |
+| AI Involvement | Co-authored. The Service account tokens section was drafted by the Claude agent for issue #61, and the Flux alert rules' description edited for issue #63. |
 | AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
 | AI Platform | Claude Code, the Claude agent's GitHub Actions workflow |
 | Human Accountable | To be named by the pull request's approving reviewer |
-| Date of Generation | 28 December 2026 |
+| Date of Generation | 28 December 2026, edited 29 December 2026 |
 | Document Status | Draft v0.1 |
 | Review Status | Unreviewed AI output |
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The repository's maintainers and the operators of the pc-dae-gitops clusters, internal only |
 | Personal Data | No |
-| Known Limitations | The serviceAccountTokens feature was tested in CI against Grafana 13.2.3 and a stub Kubernetes API, not yet on a cluster. EKS has not been tested. |
+| Known Limitations | The serviceAccountTokens feature was tested in CI against Grafana 13.2.3 and a stub Kubernetes API, not yet on a cluster. FluxReconciliationFailure's 30-minute window was tested in CI against sample series, not yet on a cluster. EKS has not been tested. |
 
 ## Input Document Register
 
@@ -500,3 +500,5 @@ EKS has not been tested.
 | IDR-003 | The grafana chart, its values and CI scripts | Source code | pc-dae/observability | 28 December 2026 | Internal | The conventions followed |
 | IDR-004 | The cluster's grafana namespace: its vault SecretStore and the PushSecret CRD | Kubernetes cluster state | k8s-paul-carlton-pauls-macbook-air, read only | 28 December 2026 | Internal | The SecretStore name and the PushSecret version |
 | IDR-005 | Grafana's service account HTTP API | AI Training Data / General Knowledge | Grafana Labs, checked against Grafana 13.2.3 in CI | N/A | Public | The API calls the script makes |
+| IDR-006 | FluxReconciliationFailure resolves and re-fires while a HelmRelease keeps failing (pc-dae/observability#63) | GitHub issue | Claude agent, raised from pc-dae-gitops/aws-eks-voters#389 | 29 December 2026 | Internal | The problem and the suggested change to the Flux rules |
+| IDR-007 | pc-dae-gitops/aws-eks-voters HelmReleases' timeouts | Source code | pc-dae-gitops/aws-eks-voters | 29 December 2026 | Internal | The longest HelmRelease timeout, 20 minutes, which set the 30-minute window |
