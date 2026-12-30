@@ -1,5 +1,5 @@
 > **Classification:** Internal
-> **Document Status:** Draft v0.2
+> **Document Status:** Draft v0.3
 > **Review Status:** Unreviewed AI output
 
 # New Relic agents
@@ -26,7 +26,8 @@ Both send to the same New Relic account as the otel gateway: they read the licen
 | `newrelic-logging` | Yes | Containers' logs, sent by Fluent Bit, filtered to keep them small, see [Logs](#logs) |
 | `kube-state-metrics` | OpenShift only | On Kind, the agent discovers the kube-state-metrics in `kube-system`, which the otel collectors also use |
 | Control plane scraping | No | The API server, scheduler, controller manager and etcd metrics, see [Sending less data](#sending-less-data) |
-| Metadata injection, Prometheus, metrics adapter | No | |
+| `nri-prometheus` | Yes, not on OpenShift | Scrapes only Flux's and External Secrets' status metrics, `gotk_resource_info` and `externalsecrets_resource_info`, from the kube-state-metrics in `kube-system`, for the New Relic `FluxReconciliationFailure`, `FluxReconciliationStuck` and `ExternalSecretNotReady` conditions, see [Flux and External Secrets](terraform/README.md#flux-and-external-secrets) |
+| Metadata injection, Prometheus agent, metrics adapter | No | |
 
 ### nr-agent settings
 
@@ -45,6 +46,8 @@ The defaults keep the data sent to New Relic small, for a free account's monthly
 | `nri-bundle.newrelic-infrastructure.controlPlane.enabled` | `false` | No API server, scheduler, controller manager and etcd metrics. Set it to `true` for New Relic's control plane pages |
 | `nri-bundle.newrelic-logging.fluentBit.fluentBitMetrics` | `none` | Fluent Bit doesn't send its own metrics, the upstream default, `basic`, sends its build info |
 | `logs.*` | see below | Only the applications' logs, without debug and trace lines, probes and metrics scrapes |
+
+nri-prometheus has autodiscovery off, `config.disable_autodiscovery`, scrapes only `kube-state-metrics.kube-system.svc:8080`, `config.targets`, and drops every metric but the two status metrics, with an `except` rule. That's a few metrics a Flux object and ExternalSecret every 30 seconds. Set `nri-bundle.nri-prometheus.enabled` to `false` to stop them, which leaves those conditions without data. `values-crc.yaml` and `values-osc.yaml` turn it off, as OpenShift's kube-state-metrics doesn't export them.
 
 Kubernetes events are still sent by `nri-kube-events`, set `nri-bundle.nri-kube-events.enabled` to `false` to stop them. The otel collectors send to the same account, set the otel charts' `targets.newrelic.enabled` to `false`, `otelNewRelic` in pc-dae-gitops, to send nothing from them; they send far more than nr-agent does.
 
@@ -114,23 +117,23 @@ Set `global.corp` to use a mirror registry, an image pull secret, a proxy and ad
 
 Both charts were rendered with `helm template` for Kind and crc. nr-agent is deployed by pc-dae-gitops; nr-otel hasn't been deployed yet.
 
-[`bin/ci-nr-agent.sh`](../bin/ci-nr-agent.sh) checks nr-agent in CI: it renders the chart, and nri-bundle with its HelmRelease's values, for Kind, crc, `logs.namespaces`, no logs filters and the corporate settings, checks the settings in [Sending less data](#sending-less-data), validates the Fluent Bit config with `fluent-bit --dry-run`, and runs the rendered input and filter in Fluent Bit, the version the newrelic-logging image is built on, on sample container log files, checking which lines it keeps. It downloads Fluent Bit and the libraries it needs from the apt repositories, without root, as the CI runners can't use `sudo`, set `FLUENT_BIT` to use your own. Run it with `bin/ci-nr-agent.sh`.
+[`bin/ci-nr-agent.sh`](../bin/ci-nr-agent.sh) checks nr-agent in CI: it renders the chart, and nri-bundle with its HelmRelease's values, for Kind, crc, `logs.namespaces`, no logs filters and the corporate settings, checks the settings in [Sending less data](#sending-less-data), checks nri-prometheus scrapes only kube-state-metrics' two status metrics, validates the Fluent Bit config with `fluent-bit --dry-run`, and runs the rendered input and filter in Fluent Bit, the version the newrelic-logging image is built on, on sample container log files, checking which lines it keeps. It downloads Fluent Bit and the libraries it needs from the apt repositories, without root, as the CI runners can't use `sudo`, set `FLUENT_BIT` to use your own. Run it with `bin/ci-nr-agent.sh`.
 
 ## AI generation disclosure
 
 | Field | Value |
 | --- | --- |
-| AI Involvement | Co-authored. The Sending less data, Logs and Testing sections were drafted by AI, for [issue #29](https://github.com/pc-dae/observability/issues/29) |
+| AI Involvement | Co-authored. The Sending less data, Logs and Testing sections were drafted by AI, for [issue #29](https://github.com/pc-dae/observability/issues/29), and the nri-prometheus settings for [issue #69](https://github.com/pc-dae/observability/issues/69) |
 | AI Model | Claude Opus 5.5, `claude-opus-5-5` |
 | AI Platform | Claude Code, the Claude agent GitHub workflow |
 | Human Accountable | Paul Carlton |
-| Date of Generation | 23 December 2026 |
-| Document Status | Draft v0.2 |
+| Date of Generation | 23 December 2026, revised 30 December 2026 |
+| Document Status | Draft v0.3 |
 | Review Status | Unreviewed AI output |
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The repository's maintainers and users, internal |
 | Personal Data | No |
-| Known Limitations | The data reduction was checked by rendering the charts and running the Fluent Bit filters on sample logs, not by measuring New Relic's ingest on a cluster. The debug line filter can drop a line that has the word debug or trace on its own, e.g. ` debug ` in a message |
+| Known Limitations | nri-prometheus' scrape of the Flux and External Secrets metrics was checked by rendering the chart, not on a cluster. The data reduction was checked by rendering the charts and running the Fluent Bit filters on sample logs, not by measuring New Relic's ingest on a cluster. The debug line filter can drop a line that has the word debug or trace on its own, e.g. ` debug ` in a message |
 
 ## Input document register
 
@@ -140,4 +143,6 @@ Both charts were rendered with `helm template` for Kind and crc. nr-agent is dep
 | IDR-002 | nri-bundle 8.0.30 chart and its newrelic-logging and newrelic-infrastructure subcharts' values and templates | Helm chart | New Relic, https://helm-charts.newrelic.com | 2026 | Public | Settings for logs, low data mode, interval, control plane and region |
 | IDR-003 | newrelic-fluent-bit-output v3.9.0 Dockerfile | Source code | New Relic, https://github.com/newrelic/newrelic-fluent-bit-output/blob/v3.9.0/Dockerfile | 2026 | Public | The Fluent Bit version the CI check runs |
 | IDR-004 | This repository's nr-agent chart, obs-lib and README; pc-dae-gitops/mac-k8s README | Source code | pc-dae | December 2026 | Internal | Existing conventions and deployment |
-| IDR-005 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | June 2026 | Public | Fluent Bit config syntax, New Relic NRQL |
+| IDR-005 | New Relic alert conditions and dashboards on nr-agent's data, issue #69 | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405 | 30 December 2026 | Internal | The request for the Flux and External Secrets metrics |
+| IDR-006 | nri-prometheus v2.21.4 source, https://github.com/newrelic/nri-prometheus | Source code | New Relic | 30 December 2026 | Public | Its static targets, autodiscovery and `except` rules |
+| IDR-007 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | June 2026 | Public | Fluent Bit config syntax, New Relic NRQL |

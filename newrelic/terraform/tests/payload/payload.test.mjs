@@ -101,3 +101,45 @@ test("tag values with quotes and backslashes are escaped", () => {
   assert.equal(alert.labels.cluster, 'a"b\\c');
   assert.equal(alert.labels["k8s.cluster.name"], 'a"b\\c');
 });
+
+// nr-agent's conditions facet by nri-kubernetes' attributes, its logs' by newrelic-logging's, the Flux and
+// ExternalSecret conditions by kube-state-metrics' labels and the APM conditions by the Java agent's tags.namespace
+const sourceTags = {
+  "nr-agent": { clusterName: ["voters"], namespaceName: ["voters"], podName: ["voters-api-0"], containerName: ["api"] },
+  logs: { cluster_name: ["voters"], namespace_name: ["voters"], pod_name: ["voters-api-0"], container_name: ["api"] },
+  flux: {
+    clusterName: ["voters"],
+    customresource_kind: ["HelmRelease"],
+    exported_namespace: ["voters"],
+    name: ["voters-api"],
+  },
+};
+
+for (const [source, rawTag] of Object.entries(sourceTags)) {
+  test(`the ${source} facets are the cluster, namespace and pod labels`, () => {
+    const { alert } = alertOf(render({ ...issue, accumulations: { ...issue.accumulations, rawTag } }));
+    assert.equal(alert.labels.cluster, "voters");
+    assert.equal(alert.labels.namespace, "voters");
+    assert.equal(alert.labels.pod, source === "flux" ? "" : "voters-api-0");
+    for (const [key, [value]] of Object.entries(rawTag)) {
+      assert.equal(alert.labels[key], value);
+    }
+  });
+}
+
+test("an APM issue has its app's namespace and no cluster", () => {
+  const { alert } = alertOf(
+    render({
+      ...issue,
+      accumulations: {
+        ...issue.accumulations,
+        conditionName: ["ApmErrorRateHigh"],
+        rawTag: { appName: ["voters-api"], "tags.namespace": ["voters"] },
+      },
+    }),
+  );
+  assert.equal(alert.labels.alertname, "ApmErrorRateHigh");
+  assert.equal(alert.labels.cluster, "");
+  assert.equal(alert.labels.namespace, "voters");
+  assert.equal(alert.labels.appName, "voters-api");
+});

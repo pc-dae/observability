@@ -11,7 +11,7 @@
 # Needs curl, jq, yq, kubectl, Node.js with npm and Python 3. Downloads OpenTofu and kubeconform unless TOFU and
 # KUBECONFORM are set to their paths.
 # Usage: bin/ci-newrelic.sh
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -82,12 +82,14 @@ for crd in externalsecrets.external-secrets.io terraforms.infra.contrib.fluxcd.i
             "${work}/crd.json" >"${work}/schemas/${kind}_${version}.json"
     done
 done
-# The variables the <app>-infra Kustomization substitutes, appName, and cluster-config's GitHubOrg and GitHubRepo. The
-# single quotes keep them literal, for sed and grep
+# The variables the <app>-infra Kustomization substitutes, appName, and cluster-config's GitHubOrg and GitHubRepo, and
+# the defaults of vaultSecretsPrefix, newrelicSources and newrelicSynthetic. The single quotes keep them literal, for sed
+# and grep
 # shellcheck disable=SC2016
 kubectl kustomize "${FLUX_DIR}" |
     sed -e 's/\${appName}/newrelic/g' -e 's/\${GitHubOrg}/pc-dae-gitops/g' -e 's/\${GitHubRepo}/aws-eks-voters/g' \
-        -e 's/\${vaultSecretsPrefix:=}//g' >"${work}/flux.yaml"
+        -e 's/\${vaultSecretsPrefix:=}//g' -e 's/\${newrelicSources:=\(\[[^]]*\]\)}/\1/g' \
+        -e 's/\${newrelicSynthetic:=\([a-z]*\)}/\1/g' >"${work}/flux.yaml"
 # shellcheck disable=SC2016
 if grep -n '\${' "${work}/flux.yaml"; then
     echo "FAIL: newrelic/flux uses a variable the <app>-infra Kustomization doesn't substitute" >&2
@@ -97,6 +99,15 @@ fi
     "${work}/flux.yaml"
 # The Terraform object's path and vars must match the module
 yq -e 'select(.kind == "Terraform") | .spec.path == "./newrelic/terraform"' "${work}/flux.yaml" >/dev/null
+# The defaults of the cluster-config settings it substitutes: the nr-agent source, without the synthetic prober's
+[[ "$(yq -o json -I0 'select(.kind == "Terraform") | .spec.vars[] | select(.name == "sources") | .value' "${work}/flux.yaml")" == '["nr-agent"]' ]] || {
+    echo "FAIL: the Terraform object's sources default isn't [nr-agent]" >&2
+    exit 1
+}
+[[ "$(yq 'select(.kind == "Terraform") | .spec.vars[] | select(.name == "synthetic") | .value | tag + " " + tostring' "${work}/flux.yaml")" == "!!bool false" ]] || {
+    echo "FAIL: the Terraform object's synthetic default isn't false" >&2
+    exit 1
+}
 for name in $(yq 'select(.kind == "Terraform") | .spec.vars[].name' "${work}/flux.yaml"); do
     grep -q "^variable \"${name}\"" "${TF_DIR}/variables.tf" || {
         echo "FAIL: the Terraform object sets ${name}, which newrelic/terraform/variables.tf doesn't declare" >&2

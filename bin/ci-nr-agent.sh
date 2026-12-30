@@ -9,10 +9,12 @@
 #   with the New Relic output swapped for the null output, as stock Fluent Bit doesn't have it
 # - runs the rendered tail input and grep filter in Fluent Bit on sample container log files and checks which lines it
 #   keeps: logs.namespaces, logs.excludeNamespaces and logs.excludeLines
+# - checks nri-prometheus scrapes only kube-state-metrics, for Flux's and External Secrets' status metrics, which the New
+#   Relic Flux and ExternalSecret alert conditions use, keeping them in low data mode, and is off on OpenShift
 # Needs helm, yq, curl, apt-get and dpkg-deb. Downloads Fluent Bit from its apt repository, without root, unless
 # FLUENT_BIT is set to its path.
 # Usage: bin/ci-nr-agent.sh
-# Version: 1.3
+# Version: 1.4
 
 set -euo pipefail
 
@@ -193,15 +195,36 @@ function run_filters() {
 }
 
 # Kind, the defaults
+# nri-prometheus: only the kube-state-metrics target, no autodiscovery, every metric but the Flux and External Secrets
+# status metrics dropped, by an except rule, which nri-prometheus applies before any other ignore rule, so low data
+# mode's own rule, which the chart adds, doesn't drop them
+function check_prometheus() {
+    local name="$1" config
+    config="$(yq 'select(.kind == "ConfigMap" and .metadata.name == "nr-agent-upstream-nri-prometheus") | .data["config.yaml"]' \
+        "${WORK}/${name}-upstream.yaml")"
+    [[ -n "${config}" ]] || { fail "${name}: nri-prometheus isn't deployed"; return; }
+    [[ "$(yq '.cluster_name' <<<"${config}")" == "ci" ]] || fail "${name}: nri-prometheus has no cluster_name"
+    [[ "$(yq '.disable_autodiscovery' <<<"${config}")" == "true" ]] || fail "${name}: nri-prometheus discovers targets"
+    [[ "$(yq -o json -I0 '[.targets[].urls[]]' <<<"${config}")" == '["http://kube-state-metrics.kube-system.svc:8080/metrics"]' ]] ||
+        fail "${name}: nri-prometheus' targets aren't only kube-state-metrics"
+    [[ "$(yq -o json -I0 '[.transformations[].ignore_metrics[].except // [] | .[]] | sort' <<<"${config}")" == '["externalsecrets_resource_info","gotk_resource_info"]' ]] ||
+        fail "${name}: nri-prometheus doesn't keep only gotk_resource_info and externalsecrets_resource_info"
+    yq -e '[.transformations[].ignore_metrics[].prefixes // [] | .[]] | any_c(. == "kube_")' <<<"${config}" >/dev/null ||
+        fail "${name}: nri-prometheus has lost low data mode's ignore rule"
+}
+
 if render kind; then
     check_minimal kind
     dry_run kind
     run_filters kind "keep voters error,keep voters info,keep voters request,keep voters word,keep-all default info,"
+    check_prometheus kind
 fi
 
 # OpenShift
 if render crc -f "${CHART}/values-crc.yaml"; then
     check_minimal crc
+    yq 'select(.kind == "Deployment") | .metadata.name' "${WORK}/crc-upstream.yaml" | grep -q nri-prometheus &&
+        fail "crc: nri-prometheus is deployed, OpenShift's kube-state-metrics has no Flux or External Secrets metrics"
 fi
 
 # Only the voters namespace, the tail input's Path, which the DaemonSet's PATH env var sets

@@ -14,3 +14,7 @@ nri-bundle:
 
   kube-state-metrics:
     enabled: true
+
+  # Its kube-state-metrics doesn't export Flux's and External Secrets' status metrics, see values.yaml
+  nri-prometheus:
+    enabled: false

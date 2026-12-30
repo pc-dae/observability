@@ -117,8 +117,26 @@ nri-bundle:
               Skip_Long_Lines   On
               Refresh_Interval  10
 
+  # Flux's and External Secrets' status, gotk_resource_info and externalsecrets_resource_info, from the custom resource
+  # state metrics of the kube-state-metrics in kube-system, see pc-dae-gitops/mac-k8s's README, for the New Relic
+  # FluxReconciliationFailure, FluxReconciliationStuck and ExternalSecretNotReady alert conditions, see
+  # ../terraform/README.md. Only that service is scraped, autodiscovery is off, and every other metric is dropped, so
+  # it sends a few metrics per Flux object and ExternalSecret. Each has clusterName and k8s.cluster.name. Turned off on
+  # OpenShift, whose kube-state-metrics doesn't export them
   nri-prometheus:
-    enabled: false
+    enabled: true
+    config:
+      disable_autodiscovery: true
+      targets:
+        - description: kube-state-metrics' Flux and External Secrets status metrics
+          urls:
+            - http://kube-state-metrics.kube-system.svc:8080/metrics
+      transformations:
+        - description: Only Flux's and External Secrets' status
+          ignore_metrics:
+            - except:
+                - gotk_resource_info
+                - externalsecrets_resource_info
 
   newrelic-prometheus-agent:
     enabled: false

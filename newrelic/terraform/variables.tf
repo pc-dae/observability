@@ -1,5 +1,5 @@
 variable "account_id" {
-  description = "The New Relic account the dashboards and alerts are created in, the one the otel gateway sends to"
+  description = "The New Relic account the dashboards and alerts are created in, the one nr-agent and the otel gateway send to"
   type        = number
 }
 
@@ -25,17 +25,65 @@ variable "name_prefix" {
   default     = ""
 }
 
+variable "sources" {
+  description = <<-EOT
+    The Kubernetes data in the account, which decides the alert conditions and dashboards: nr-agent, the New Relic
+    Kubernetes agent, the newrelic/nr-agent chart, and otel, the otel collectors with the otel gateway's newrelic target.
+    Both makes each source's conditions, in policies of their own, so each problem opens an issue from each
+  EOT
+  type        = list(string)
+  default     = ["nr-agent"]
+  validation {
+    condition     = alltrue([for s in var.sources : contains(["nr-agent", "otel"], s)])
+    error_message = "sources may only contain nr-agent and otel."
+  }
+}
+
+variable "synthetic" {
+  description = "Create the synthetic prober's conditions and Synthetic probes dashboard, which need the prober and the otel gateways"
+  type        = bool
+  default     = false
+}
+
 variable "dashboards_enabled" {
-  description = "Create the OpenTelemetry collectors and synthetic probes dashboards"
+  description = "Create the dashboards: Kubernetes for nr-agent, OpenTelemetry collectors for otel, Voters APM for apm and Synthetic probes for synthetic"
   type        = bool
   default     = true
+}
+
+variable "apm" {
+  description = <<-EOT
+    The APM conditions and dashboard for apps, the New Relic Java agent's NEW_RELIC_APP_NAMEs, the voters apps by
+    default: errorRate, the percentage of failed transactions, responseTime, the web transactions' 95th percentile in
+    seconds, and throughput, the fewest transactions a minute, each with a duration in seconds, a multiple of 60
+  EOT
+  type = object({
+    enabled      = optional(bool, true)
+    apps         = optional(list(string), ["voters-api", "sim-api"])
+    errorRate    = optional(object({ percent = optional(number, 5), duration = optional(number, 300) }), {})
+    responseTime = optional(object({ seconds = optional(number, 2), duration = optional(number, 300) }), {})
+    throughput   = optional(object({ perMinute = optional(number, 1), duration = optional(number, 600) }), {})
+  })
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for d in [var.apm.errorRate.duration, var.apm.responseTime.duration, var.apm.throughput.duration] : d >= 60 && d % 60 == 0
+    ])
+    error_message = "apm durations must be multiples of 60 seconds, the conditions' aggregation window."
+  }
+  validation {
+    condition     = alltrue([for a in var.apm.apps : can(regex("^[^']+$", a))])
+    error_message = "apm.apps names can't have single quotes."
+  }
 }
 
 variable "alerts" {
   description = <<-EOT
     The alert conditions, the New Relic equivalents of the grafana chart's alerting.rules. disabled names conditions to
-    leave out, e.g. ["KubeJobFailed"]. resources are the CPU and memory thresholds, as the grafana chart's
-    alerting.rules.resources: percent, a whole number from 1 to 100, and duration, how many seconds the usage must be above it
+    leave out, e.g. ["KubeJobFailed"], from every source. resources are the CPU and memory thresholds, as the grafana
+    chart's alerting.rules.resources: percent, a whole number from 1 to 100, and duration, how many seconds the usage
+    must be above it. logs are the log conditions' thresholds, as alerting.rules.logs
   EOT
   type = object({
     enabled        = optional(bool, true)
@@ -47,7 +95,11 @@ variable "alerts" {
       nodeCPU         = optional(object({ percent = optional(number, 75), duration = optional(number, 60) }), {})
       nodeMemory      = optional(object({ percent = optional(number, 70), duration = optional(number, 60) }), {})
     }), {})
-    synthetic = optional(bool, true)
+    # KubePodLogErrors and KubePodLogWarnings: more than count lines in each window seconds, for duration seconds
+    logs = optional(object({
+      errors   = optional(object({ count = optional(number, 10), window = optional(number, 300), duration = optional(number, 300) }), {})
+      warnings = optional(object({ count = optional(number, 100), window = optional(number, 300), duration = optional(number, 900) }), {})
+    }), {})
   })
   default = {}
 
@@ -61,13 +113,19 @@ variable "alerts" {
     condition     = alltrue([for r in values(var.alerts.resources) : r.duration >= 60 && r.duration % 60 == 0])
     error_message = "alerts.resources duration values must be multiples of 60 seconds, the conditions' aggregation window."
   }
+  validation {
+    condition = alltrue([
+      for l in values(var.alerts.logs) : l.window >= 60 && l.window % 60 == 0 && l.duration >= l.window && l.duration % l.window == 0 && l.count >= 0
+    ])
+    error_message = "alerts.logs windows must be multiples of 60 seconds, and durations multiples of their window."
+  }
 }
 
 variable "github" {
   description = <<-EOT
     Sends the alerts to GitHub as repository_dispatch events, as the grafana chart's alerting.github does, so the
     configuration repository's alerts workflow opens an issue for each. repositories are the configuration
-    repositories, each with the clusters, k8s.cluster.name values, whose alerts it gets. default names the repository
+    repositories, each with the clusters, the cluster names nr-agent and the otel collectors are given, whose alerts it gets. default names the repository
     that gets the alerts no entry's clusters match, including those without a cluster, e.g. KubernetesMetricsAbsent
   EOT
   type = object({
