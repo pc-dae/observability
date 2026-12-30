@@ -17,12 +17,13 @@
 #   appVersion, with sample pod logs sent with OTLP, and checks through Grafana's API that the rules load and evaluate
 #   without error, that each fires for the series it should, with the cluster label and the annotations rendered, and
 #   for no others, that Grafana logs no error expanding them, that FluxReconciliationFailure stays firing while a
-#   HelmRelease's Ready switches between False and Unknown as it retries, and resolves once it is True, and that the
+#   HelmRelease's Ready switches between False and Unknown as it retries, and resolves once it is True, that
+#   ExternalSecretNotReady fires for ExternalSecrets and PushSecrets whose Ready is False, with their reason, and that the
 #   Kubernetes / Logs dashboard's panels select the lines of the levels its Level variable selects
 # Needs helm, yq, jq, curl, Go and python3. Downloads promtool, Grafana, VictoriaMetrics and Loki from their
 # projects' releases, checking their checksums.
 # Usage: bin/ci-grafana-rules.sh, KEEP_WORK=1 keeps its work directory, with Grafana's and VictoriaMetrics' logs
-# Version: 1.2
+# Version: 1.3
 
 set -euo pipefail
 
@@ -121,6 +122,8 @@ check "the math expression, which Grafana reads raw" "${group}.rules[0].data[1].
 check "no data source has data-source-managed rules, so Grafana doesn't probe for a ruler" '[.datasources."datasources.yaml".datasources[] | select(.type | IN("prometheus", "loki")) | select(.jsonData.manageAlerts != false) | .uid] == []' "${v}"
 check "mixin runbooks" "${group}.rules[0].annotations.runbook_url == \"https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping\"" "${v}"
 check "the Flux rules query gotk_resource_info, for not Ready and stuck objects" "([${group}.rules[] | select(.title == \"FluxReconciliationFailure\" and .for == \"10m\" and (.data[0].model.expr | contains(\"gotk_resource_info{ready=\\\"False\\\"\")))] | length) == 1 and ([${group}.rules[] | select(.title == \"FluxReconciliationStuck\" and .for == \"30m\" and (.data[0].model.expr | contains(\"gotk_resource_info{ready=\\\"Unknown\\\"\")))] | length) == 1" "${v}"
+
+check "ExternalSecretNotReady queries externalsecrets_resource_info for Ready False, by kind, namespace, name and reason" "([${group}.rules[] | select(.title == \"ExternalSecretNotReady\" and .for == \"15m\" and (.data[0].model.expr | contains(\"externalsecrets_resource_info{ready=\\\"False\\\"}\") and contains(\"by (cluster, kind, namespace, name, reason)\")))] | length) == 1" "${v}"
 
 echo "--- alerting.rules with Mimir"
 render "${work}/mimir.yaml" --set alerting.rules.enabled=true --set datasources.mimir.enabled=true --set datasources.default=mimir
@@ -386,6 +389,10 @@ gotk_resource_info{customresource_group="kustomize.toolkit.fluxcd.io",customreso
 gotk_resource_info{customresource_group="kustomize.toolkit.fluxcd.io",customresource_kind="Kustomization",customresource_version="v1",exported_namespace="flux-system",name="paused",ready="False",suspended="true"} 1
 gotk_resource_info{customresource_group="helm.toolkit.fluxcd.io",customresource_kind="HelmRelease",customresource_version="v2",exported_namespace="flux-system",name="reconciling",ready="Unknown",suspended="false"} 1
 gotk_resource_info{customresource_group="helm.toolkit.fluxcd.io",customresource_kind="HelmRelease",customresource_version="v2",namespace="apps",name="web",ready="False"} 1
+externalsecrets_resource_info{customresource_group="external-secrets.io",customresource_kind="PushSecret",customresource_version="v1alpha1",exported_namespace="grafana",name="viewer-token",ready="False",reason="Errored"} 1
+externalsecrets_resource_info{customresource_group="external-secrets.io",customresource_kind="ExternalSecret",customresource_version="v1beta1",exported_namespace="apps",name="db-creds",ready="False",reason="SecretSyncedError"} 1
+externalsecrets_resource_info{customresource_group="external-secrets.io",customresource_kind="ExternalSecret",customresource_version="v1beta1",exported_namespace="apps",name="synced",ready="True",reason="SecretSynced"} 1
+externalsecrets_resource_info{customresource_group="external-secrets.io",customresource_kind="PushSecret",customresource_version="v1alpha1",exported_namespace="apps",name="pushed",ready="True",reason="Synced"} 1
 """
 with open(sys.argv[1], "w") as out:
     for line in series.strip().splitlines():
@@ -572,6 +579,7 @@ expected='{
   "KubePodLogWarnings": [{"namespace": "apps", "pod": "chatty", "container": "app"}],
   "FluxReconciliationFailure": [{"customresource_kind": "Kustomization", "namespace": "flux-system", "name": "waiting"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "web"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "flapping"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "retrying"}],
   "FluxReconciliationStuck": [{"customresource_kind": "HelmRelease", "namespace": "flux-system", "name": "reconciling"}, {"customresource_kind": "HelmRelease", "namespace": "apps", "name": "retrying"}],
+  "ExternalSecretNotReady": [{"kind": "PushSecret", "namespace": "grafana", "name": "viewer-token", "reason": "Errored"}, {"kind": "ExternalSecret", "namespace": "apps", "name": "db-creds", "reason": "SecretSyncedError"}],
   "KubernetesMetricsMissing": [{"cluster": "gone"}],
   "KubernetesMetricsAbsent": []
 }'
@@ -636,6 +644,9 @@ else
     jq -e --arg name FluxReconciliationFailure --arg key name --arg value web "${description} |
         startswith(\"Flux HelmRelease apps/web in cluster test has had its Ready condition False\")" "${rules_json}" >/dev/null ||
         fail "FluxReconciliationFailure's description doesn't name the object: $(jq -c --arg name FluxReconciliationFailure --arg key name --arg value web "${description}" "${rules_json}")"
+    jq -e --arg name ExternalSecretNotReady --arg key name --arg value viewer-token "${description} |
+        startswith(\"PushSecret grafana/viewer-token in cluster test has had its Ready condition False, reason Errored, for 15 minutes.\")" "${rules_json}" >/dev/null ||
+        fail "ExternalSecretNotReady's description doesn't name the object and its reason: $(jq -c --arg name ExternalSecretNotReady --arg key name --arg value viewer-token "${description}" "${rules_json}")"
     # shellcheck disable=SC2016
     jq -e '[.data.groups[].rules[] | select(.name == "KubePodLogErrors") | .alerts[] | select(.labels.pod == "noisy") | .annotations.logs_query][0] ==
         "{k8s_cluster_name=\"test\", k8s_namespace_name=\"apps\", k8s_pod_name=\"noisy\", k8s_container_name=\"app\"} | detected_level=~\"error|critical|fatal\""' "${rules_json}" >/dev/null ||

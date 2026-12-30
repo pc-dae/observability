@@ -337,6 +337,34 @@ rules:
       reconciliation is stuck. Run flux get all -A, or kubectl describe the object, and check its controller's logs.
     runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
 
+  # ExternalSecrets and PushSecrets that aren't Ready, from kube-state-metrics' custom resource state metric
+  # externalsecrets_resource_info, one series per object, with its Ready condition's status in ready and reason in
+  # reason, configured by the cluster's configuration repository as gotk_resource_info is. External Secrets' own
+  # externalsecret_status_condition, on its controller's metrics port, has no reason, and v0.12.1 has no PushSecret
+  # equivalent, only pushsecret_reconcile_duration, so the rule doesn't use them. An ExternalSecret that can't sync keeps
+  # its Secret's last value, and a PushSecret that a Helm hook creates doesn't fail its release, so neither shows up
+  # anywhere but in its status without this rule. Its customresource_kind label is relabelled as kind and
+  # exported_namespace as namespace. reason is a label, ESO's reasons are a few fixed values, e.g. SecretSyncedError or
+  # Errored, the condition's message, with the error, is only in the object's status.
+  - name: ExternalSecretNotReady
+    severity: warning
+    for: 15m
+    expr: >-
+      max by (cluster, kind, namespace, name, reason) (
+        label_replace(label_replace(
+          externalsecrets_resource_info{ready="False"},
+          "namespace", "$1", "exported_namespace", "(.+)"),
+          "kind", "$1", "customresource_kind", "(.+)")
+      ) == 1
+    summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} is not Ready."
+    description: >-
+      {{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} in cluster {{ $labels.cluster }} has had its
+      Ready condition False, reason {{ with $labels.reason }}{{ . }}{{ else }}not given{{ end }}, for 15 minutes. An
+      ExternalSecret keeps its Secret's last value and a PushSecret leaves the secret in its store as it was. Run
+      kubectl describe on it for its condition's message, e.g. a 403 from Vault, and check its SecretStore and the
+      external-secrets controller's logs.
+    runbook: https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules
+
   # A cluster whose metrics stop arriving: its otel collectors, its kube-state-metrics or the path to the data source is
   # broken. It had kube-state-metrics' node metrics in the last 3 hours, but has none now. After 3 hours without them
   # the alert resolves, e.g. for a cluster that was removed.
