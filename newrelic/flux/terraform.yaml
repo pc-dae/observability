@@ -25,6 +25,13 @@ spec:
     - kind: Secret
       name: ${appName}-tf-vars
   vars:
+    # The Kubernetes data the cluster sends to New Relic, nr-agent, otel or both, which decides the conditions and
+    # dashboards, and whether to add the synthetic prober's, from the cluster-config ConfigMap's newrelicSources, e.g.
+    # '[nr-agent, otel]', and newrelicSynthetic, see ../terraform/README.md
+    - name: sources
+      value: ${newrelicSources:=[nr-agent]}
+    - name: synthetic
+      value: ${newrelicSynthetic:=false}
     # The alerts go to this cluster's configuration repository, as its Grafana's do. They go to GitHub once the
     # tf-vars secret has a github_token
     - name: github

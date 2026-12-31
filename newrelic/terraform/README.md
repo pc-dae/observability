@@ -1,23 +1,52 @@
 > **Classification:** Internal
-> **Document Status:** Draft v0.1
+> **Document Status:** Draft v0.2
 > **Review Status:** Unreviewed AI output
 
 # New Relic dashboards and alerts
 
-Terraform, for OpenTofu or Terraform, that creates dashboards, alert conditions and GitHub notifications in the New Relic account the otel gateways send to. They're the New Relic versions of the grafana chart's dashboards and alert rules. tofu-controller applies it as an app's `infra`, from the `Terraform` object in [`../flux`](../flux), see [Deploying](#deploying).
+Terraform, for OpenTofu or Terraform, that creates dashboards, alert conditions and GitHub notifications in the New Relic account the clusters send to. They're the New Relic versions of the grafana chart's dashboards and alert rules. tofu-controller applies it as an app's `infra`, from the `Terraform` object in [`../flux`](../flux), see [Deploying](#deploying).
 
 | File | Creates |
 | --- | --- |
-| [`dashboards.tf`](dashboards.tf) | The **OpenTelemetry collectors** and **Synthetic probes** dashboards |
-| [`alerts.tf`](alerts.tf) | The **Kubernetes**, **Kubernetes platform** and **Synthetic probes** alert policies, and their NRQL alert conditions |
-| [`notifications.tf`](notifications.tf) | A webhook destination, channel and workflow for each GitHub repository, which send the alerts as `repository_dispatch` events, as Grafana's GitHub contact points do |
+| [`dashboards.tf`](dashboards.tf) | The **Kubernetes**, **Voters APM**, **OpenTelemetry collectors** and **Synthetic probes** dashboards |
+| [`alerts.tf`](alerts.tf) | The alert policies, see [Alert conditions](#alert-conditions), and their NRQL alert conditions |
+| [`notifications.tf`](notifications.tf) | A webhook destination and channel for each GitHub repository, and a workflow for each repository and route, which send the alerts as `repository_dispatch` events, as Grafana's GitHub contact points do |
 | [`templates/github-payload.hbs`](templates/github-payload.hbs) | The webhook's payload template |
+
+## Sources
+
+`sources` says which Kubernetes data the account gets, and so which conditions and dashboards there are:
+
+| Source | Data | Conditions | Dashboard |
+| --- | --- | --- | --- |
+| `nr-agent`, the default | The New Relic Kubernetes agent, the [`nr-agent`](../nr-agent) chart's nri-bundle: its `K8s*Sample` events, its containers' logs and its nri-prometheus' Flux and External Secrets status metrics | The **Kubernetes**, **Kubernetes platform** and **Kubernetes logs** policies | **Kubernetes** |
+| `otel` | The otel collectors, with the otel gateway's `targets.newrelic`, `otelNewRelic` in pc-dae-gitops | The **Kubernetes (otel)** and **Kubernetes platform (otel)** policies | **OpenTelemetry collectors** |
+
+Set `sources = ["nr-agent", "otel"]` for both. Each source then has its own conditions, with the same names, in its own policies. A problem both sources see opens two New Relic issues, and so two GitHub issues, one from each. Use both while you compare them, and drop one once you've chosen.
+
+Two more sets don't depend on `sources`:
+
+- `apm`, on by default: the **APM** policy and the **Voters APM** dashboard, for the voters apps' New Relic Java agent, `votersNewRelic` in the voters repository, see [APM](#apm).
+- `synthetic`, off by default: the **Synthetic probes** policy and dashboard. They need the [synthetic prober](../../synthetic/prober/README.md) and the otel gateways it probes.
 
 ## Dashboards
 
-Both dashboards have a **Cluster** variable, the `k8s.cluster.name` values to show. It shows all clusters by default.
+Each dashboard has a variable, the clusters, or for **Voters APM** the apps, to show. It shows all of them by default.
 
-**OpenTelemetry collectors**, from the metrics each collector scrapes from itself, `prometheus/self`. They're labelled with `otelcol_component` (`gateway`, `node`, `cluster`, `forwarder` or `vm_collector`) and `k8s.pod.name`:
+**Kubernetes**, for `nr-agent`, from nri-kubernetes' `K8sNodeSample`, `K8sPodSample`, `K8sContainerSample`, `K8sVolumeSample`, `K8sDeploymentSample`, `K8sStatefulsetSample`, `K8sDaemonsetSample`, `K8sPersistentVolumeSample` and `K8sPersistentVolumeClaimSample` events, the `gotk_resource_info` and `externalsecrets_resource_info` metrics, and the containers' `Log` lines. It replaces Grafana's Kubernetes views:
+
+| Page | Charts |
+| --- | --- |
+| Overview | Nodes and those not ready, pods by status, containers waiting, container restarts in the last hour, and tables of the pods not running and the containers waiting, with their reason |
+| Nodes | Each node's CPU and memory working set as a share of its allocatable, root file system used, running pods, and a table of the nodes now |
+| Pods | Pods by status, container restarts, the containers using the most of their CPU and memory limits, and the Deployments, StatefulSets and DaemonSets missing pods |
+| Volumes | The PersistentVolumeClaims' volumes' used space, now and over time, and the PersistentVolumes and claims that aren't `Bound` |
+| Flux and secrets | The Flux objects and the ExternalSecrets and PushSecrets that aren't Ready, and the Flux objects by Ready status |
+| Logs | Error lines a minute by namespace, the containers logging errors, and all lines a minute by namespace |
+
+**Voters APM**, for `apm`, from the Java agent's `Transaction` and `TransactionError` events: throughput, error rate, the web transactions' 95th percentile and average response time, the slowest transactions, the errors, and database and external call time.
+
+**OpenTelemetry collectors**, for `otel`, from the metrics each collector scrapes from itself, `prometheus/self`. They're labelled with `otelcol_component` (`gateway`, `node`, `cluster`, `forwarder` or `vm_collector`) and `k8s.pod.name`:
 
 | Page | Charts |
 | --- | --- |
@@ -25,39 +54,84 @@ Both dashboards have a **Cluster** variable, the `k8s.cluster.name` values to sh
 | Exporters | For each exporter: bytes enqueued a minute (`otelcol_exporter_enqueue_size_bytes`), metric points and log records sent a minute, send failures a minute, queue size and the share of the queue used. Also a table of each queue's size, capacity and configured MiB a minute |
 | Receivers | For each receiver: metric points accepted and refused a minute. Items into each processor a minute |
 
-**Synthetic probes**, from the prober's `synthetic.cluster.probe.duration` and the gateways' canary metric. It shows each cluster's last outcome, last duration and the seconds since its last probe. It also has the share of probes that succeeded, probe durations, failed probes by outcome, and the canary gateways the prober discovers. See [synthetic/prober](../../synthetic/prober/README.md).
+**Synthetic probes**, for `synthetic`, from the prober's `synthetic.cluster.probe.duration` and the gateways' canary metric. It shows each cluster's last outcome, last duration and the seconds since its last probe. It also has the share of probes that succeeded, probe durations, failed probes by outcome, and the canary gateways the prober discovers. See [synthetic/prober](../../synthetic/prober/README.md).
 
 ## Alert conditions
 
-Each condition matches a rule in the grafana chart's [`kubernetes-alert-rules.yaml`](../../grafana/grafana/files/kubernetes-alert-rules.yaml): the same name, severity and pending period (`for`). The CPU and memory thresholds are the same defaults, and the `alerts.resources` variable sets them as `alerting.rules.resources` does. Each NRQL query is faceted by `k8s.cluster.name` and the attributes that say what's wrong. So each facet becomes a separate incident, as each series is a separate alert in Grafana. The PromQL labels become New Relic attributes, as otel-cluster's `transform/ksm` sets them:
+Each Kubernetes condition matches a rule in the grafana chart's [`kubernetes-alert-rules.yaml`](../../grafana/grafana/files/kubernetes-alert-rules.yaml): the same name, severity and pending period (`for`), so `alert_issues.py` and the runbooks match them. The CPU and memory thresholds are the same defaults, and the `alerts.resources` variable sets them as `alerting.rules.resources` does. `alerts.logs` sets the log conditions' thresholds as `alerting.rules.logs` does. Each NRQL query is faceted by the cluster and the attributes that say what's wrong. So each facet becomes a separate incident, as each series is a separate alert in Grafana.
 
-| PromQL label | New Relic attribute |
-| --- | --- |
-| `cluster` | `k8s.cluster.name` |
-| `namespace` | `k8s.namespace.name` |
-| `pod` | `k8s.pod.name` |
-| `container` | `k8s.container.name` |
-| `node` | `k8s.node.name` |
-| `deployment`, `statefulset`, `daemonset`, `job_name` | `k8s.deployment.name`, `k8s.statefulset.name`, `k8s.daemonset.name`, `k8s.job.name` |
-| `persistentvolumeclaim`, `persistentvolume` | `k8s.pvc.name`, `k8s.volume.name` |
+The PromQL labels become each source's attributes:
 
-Some conditions use different metrics from their Grafana rule, because New Relic gets different data:
+| PromQL label | `nr-agent` attribute | `nr-agent` logs attribute | `otel` attribute |
+| --- | --- | --- | --- |
+| `cluster` | `clusterName` | `cluster_name` | `k8s.cluster.name` |
+| `namespace` | `namespaceName` | `namespace_name` | `k8s.namespace.name` |
+| `pod` | `podName` | `pod_name` | `k8s.pod.name` |
+| `container` | `containerName` | `container_name` | `k8s.container.name` |
+| `node` | `nodeName` | | `k8s.node.name` |
+| `deployment`, `statefulset`, `daemonset`, `job_name` | `deploymentName`, `statefulsetName`, `daemonsetName`, `jobName` | | `k8s.deployment.name`, `k8s.statefulset.name`, `k8s.daemonset.name`, `k8s.job.name` |
+| `persistentvolumeclaim`, `persistentvolume` | `pvcName`, `volumeName` | | `k8s.pvc.name`, `k8s.volume.name` |
 
-| Condition | Difference |
-| --- | --- |
-| `KubeNodeNotReady` | otel-cluster drops `kube_node_status_condition`'s zero values for New Relic. So this condition looks for a `Ready` condition whose status is `false` or `unknown`. |
-| `KubePersistentVolumeFillingUp` | Uses kubeletstats' `k8s.volume.available` and `k8s.volume.capacity`, as New Relic doesn't get `kubelet_volume_stats_*`. `ReadOnlyMany` volumes aren't left out. |
-| `KubeContainerCPUHigh` | Uses kubeletstats' `k8s.container.cpu_limit_utilization`. |
-| `KubeNodeCPUHigh`, `KubeNodeMemoryHigh` | Use hostmetrics' `system.cpu.utilization` and `system.memory.utilization`, not node-exporter. Memory is the `used` share, which leaves out the page cache and buffers. |
-| `KubernetesMetricsMissing`, `KubernetesMetricsAbsent` | Loss of signal conditions on `kube_pod_status_phase`, as New Relic doesn't get `kube_node_info`. A missing cluster's incident closes after 3 hours, like the Grafana rule's 3 hour lookback. `KubernetesMetricsAbsent` has no cluster, so it's in the **Kubernetes platform** policy. |
-| `KubePodLogErrors`, `KubePodLogWarnings` | **Not created.** New Relic doesn't get the containers' logs, which go to Splunk and Loki. |
+The Flux and External Secrets conditions keep kube-state-metrics' labels, `customresource_kind`, `exported_namespace`, `name`, `ready` and `reason`, with `clusterName`.
 
-The **Synthetic probes** policy has two more conditions, which have no Grafana rule. The prober's README asks for them, because an unreachable cluster can't report its own failure:
+| Condition | `nr-agent` | `otel` |
+| --- | --- | --- |
+| `KubePodCrashLooping`, `KubeContainerImagePullFailing` | `K8sContainerSample`'s `status` `Waiting` and its `reason` | `kube_pod_container_status_waiting_reason` |
+| `KubePodNotReady` | `K8sPodSample`'s `status`, leaving out pods whose `createdKind` is `Job` | `kube_pod_status_phase` |
+| `KubeContainerOOMKilled` | `K8sContainerSample`'s `restartCountDelta` when `lastTerminatedExitReason` is `OOMKilled` | `kube_pod_container_status_last_terminated_reason` and the restarts counter |
+| `KubeDeploymentReplicasMismatch`, `KubeStatefulSetReplicasMismatch`, `KubeDaemonSetRolloutStuck` | `podsDesired` less `podsAvailable` or `podsReady` | kube-state-metrics' replicas metrics |
+| `KubeJobFailed` | `K8sJobSample`'s `failed`, kube_job_failed's condition | `kube_job_failed` |
+| `KubeNodeNotReady` | `K8sNodeSample`'s `condition.Ready` below 1 | A `Ready` condition whose status is `false` or `unknown`, as otel-cluster drops `kube_node_status_condition`'s zero values for New Relic |
+| `KubePersistentVolumeFillingUp` | `K8sVolumeSample`'s `fsAvailableBytes` over `fsCapacityBytes`, for persistent volumes | kubeletstats' `k8s.volume.available` and `k8s.volume.capacity`, as New Relic doesn't get `kubelet_volume_stats_*`. In both, `ReadOnlyMany` volumes aren't left out |
+| `KubePersistentVolumeClaimPending`, `KubePersistentVolumeErrors` | The `statusPhase` of `K8sPersistentVolumeClaimSample` and `K8sPersistentVolumeSample` | kube-state-metrics' phase metrics |
+| `KubeContainerCPUHigh` | `cpuCoresUtilization`, a percentage of the limit | kubeletstats' `k8s.container.cpu_limit_utilization`, a ratio |
+| `KubeContainerMemoryHigh` | `memoryWorkingSetBytes` over `memoryLimitBytes`, as a percentage | cAdvisor's working set over kube-state-metrics' memory limit |
+| `KubeNodeCPUHigh`, `KubeNodeMemoryHigh` | `allocatableCpuCoresUtilization` and `allocatableMemoryUtilization`, the working set as a share of the allocatable memory | hostmetrics' `system.cpu.utilization` and `system.memory.utilization`, the `used` share. Both leave out the page cache and buffers |
+| `KubePodLogErrors`, `KubePodLogWarnings` | The containers' `Log` lines, see [Log conditions](#log-conditions), in the **Kubernetes logs** policy | The `Log` lines the otel gateways send with `targets.newrelic.logs`, by their `severity.text` or a level in the line |
+| `FluxReconciliationFailure`, `FluxReconciliationStuck`, `ExternalSecretNotReady` | `gotk_resource_info` and `externalsecrets_resource_info`, see [Flux and External Secrets](#flux-and-external-secrets) | Not created, the otel collectors don't send them to New Relic |
+| `KubernetesMetricsMissing`, `KubernetesMetricsAbsent` | Loss of signal conditions on `K8sPodSample` | Loss of signal conditions on `kube_pod_status_phase`, as New Relic doesn't get `kube_node_info` |
+
+A missing cluster's `KubernetesMetricsMissing` incident closes after 3 hours, like the Grafana rule's 3 hour lookback. `KubernetesMetricsAbsent` has no cluster, so it's in each source's platform policy.
+
+### Log conditions
+
+`KubePodLogErrors` and `KubePodLogWarnings` count each container's error, critical and fatal lines, or warning lines, in a window, `alerts.logs.<errors|warnings>.window`, and fire when there are more than `count` in every window for `duration`: by default more than 10 error lines in 5 minutes for 5 minutes, and more than 100 warning lines in 5 minutes for 15 minutes, as the grafana chart's defaults. A line's level is its `level` attribute, when New Relic parses one out of a JSON line, or one in the line: `level=error`, `"level":"error"`, `[ERROR]` or ` ERROR `, in any case, as Loki's `detected_level` finds it. nr-agent's low data mode sends only the line, `message`, and the cluster, namespace, pod and container names.
+
+nr-agent's `logs.excludeNamespaces` doesn't send the logs of `flux-system`, `arc-*`, `claude-*`, `cd-*`, the observability stack and the platform namespaces, e.g. `kube-system`, `cert-manager`, `external-secrets`, `vault` and `traefik`. Grafana's rules cover them today, these conditions don't. To have the same coverage, a cluster removes the namespaces it wants from its nr-agent HelmRelease's `logs.excludeNamespaces`, e.g. in its configuration repository's apps.yaml values for the app:
+
+```yaml
+logs:
+  excludeNamespaces: [kube-public, kube-node-lease, newrelic, nr-otel, otel, grafana, loki, mimir, victoria-metrics]
+```
+
+Each namespace added sends all its lines but debug and trace ones to New Relic, so check the ingest it adds, see [Sending less data](../README.md#sending-less-data). Flux's own failures also reach GitHub as Flux alerts and through `FluxReconciliationFailure`, without its logs.
+
+### Flux and External Secrets
+
+`FluxReconciliationFailure`, `FluxReconciliationStuck` and `ExternalSecretNotReady` use kube-state-metrics' custom resource state metrics, `gotk_resource_info` and `externalsecrets_resource_info`, that pc-dae-gitops/mac-k8s's kube-state-metrics exports, see its README. nr-agent's nri-prometheus scrapes them from `kube-state-metrics.kube-system.svc:8080`, only them, and adds `clusterName`, see [nr-agent](../README.md#what-nr-agent-deploys). Suspended Flux objects aren't checked.
+
+A HelmRelease that keeps failing switches its Ready condition between `False` and `Unknown` while helm-controller retries. Grafana's rule looks back 30 minutes for `False`. New Relic can't do that in a 60 second window, so `FluxReconciliationFailure` uses 10 minute windows: an object is failing in a window if its Ready was `False` at any time in it, and the condition fires after one such window. Its incident stays open through the retries, and closes after a window without `False`, 10 to 20 minutes after the object is Ready, where Grafana's resolves at once.
+
+### APM
+
+The **APM** policy's conditions are on the voters apps' `Transaction` events, the `apm.apps`, `voters-api` and `sim-api`, the Java agent's `NEW_RELIC_APP_NAME`s. Each is faceted by `appName` and `tags.namespace`, the namespace the voters repository's `deploy/tracing` sets in `NEW_RELIC_LABELS`:
+
+| Condition | Severity | Fires when |
+| --- | --- | --- |
+| `ApmErrorRateHigh` | warning | More than `apm.errorRate.percent`, 5%, of an app's transactions fail for `duration`, 5 minutes |
+| `ApmResponseTimeHigh` | warning | An app's web transactions' 95th percentile response time is above `apm.responseTime.seconds`, 2, for 5 minutes |
+| `ApmThroughputLow` | critical | An app has fewer than `apm.throughput.perMinute`, 1, transactions a minute for `duration`, 10 minutes, or none, a loss of signal incident, which closes after 3 hours, e.g. for an app that was removed |
+
+They have no Grafana rule. Their issues have no cluster, so they go to `github.default`'s repository.
+
+### Synthetic probes
+
+The **Synthetic probes** policy, with `synthetic = true`, has two conditions, which have no Grafana rule. The prober's README asks for them, because an unreachable cluster can't report its own failure:
 
 - `SyntheticProbeMissing`: no probes from a cluster for 10 minutes.
 - `SyntheticProbeFailing`: the prober reported failed or timed out probes in the last 5 minutes.
 
-A facet that stops reporting closes its incident, e.g. when a pod is deleted, as a Grafana alert resolves when its series goes. Set `alerts.disabled` to leave conditions out, e.g. `["KubeJobFailed"]`. Set `alerts.synthetic = false` to leave out the synthetic conditions, or `alerts.enabled = false` to leave out all the alerts.
+A facet that stops reporting closes its incident, e.g. when a pod is deleted, as a Grafana alert resolves when its series goes. Set `alerts.disabled` to leave conditions out of every source, e.g. `["KubeJobFailed"]`, `apm.enabled = false` to leave out the APM conditions and dashboard, or `alerts.enabled = false` to leave out all the alerts.
 
 ## Alerts to GitHub
 
@@ -65,14 +139,22 @@ New Relic can send alerts to the same targets as Grafana's GitHub contact points
 
 - a webhook destination, which posts to `<apiUrl>/repos/<repository>/dispatches` with the token
 - a channel, with [the payload](templates/github-payload.hbs)
-- a workflow, which sends the channel the issues whose `k8s.cluster.name` is one of the entry's `clusters`
+- a workflow for each route, which sends the channel the route's issues whose cluster is one of the entry's `clusters`
 
-The `default` entry's workflow also gets the issues that no entry's clusters match, and those without a cluster, e.g. `KubernetesMetricsAbsent`'s. Each workflow sends a notification when an issue opens and when it closes.
+Each source tags its issues with its own cluster attribute, and a workflow can only filter on one, so there's a route for each, named in the workflow, `github-<entry>-<route>`:
+
+| Route | Policies | Cluster tag |
+| --- | --- | --- |
+| `nr-agent` | Kubernetes, Kubernetes platform, APM | `clusterName` |
+| `logs` | Kubernetes logs | `cluster_name` |
+| `otel` | Kubernetes (otel), Kubernetes platform (otel), Synthetic probes | `k8s.cluster.name` |
+
+The `default` entry's workflows also get the issues that no entry's clusters match, and those without a cluster, e.g. `KubernetesMetricsAbsent`'s and the APM conditions'. Each workflow sends a notification when an issue opens and when it closes. An entry's `clusters` are the cluster names nr-agent's `global.cluster` and the otel collectors are given, the same name in both.
 
 The payload is the `repository_dispatch` event that pc-dae-gitops/mac-k8s's `alert-issues` action already reads from Grafana. It has `event_type: grafana-alert`, which the configuration repositories' alerts workflows accept. Its `client_payload` has the `alerts` list, and its `source` is `newrelic`. Each alert's fingerprint is the New Relic issue's ID, so the resolved alert closes the GitHub issue that the firing alert opened. Its labels are:
 
 - `alertname`: the condition's name
-- `cluster`, `namespace` and `pod`
+- `cluster`, `namespace` and `pod`, from whichever source's attribute the issue has, see [Alert conditions](#alert-conditions): for the Flux and External Secrets conditions `namespace` is `exported_namespace`, and for the APM conditions `tags.namespace`
 - `severity`: `critical` for a critical term, otherwise `warning`
 - all of the incident's tags, which are its facets' attributes
 
@@ -117,7 +199,7 @@ pc-dae-gitops/mac-k8s's apps ResourceSet creates two Kustomizations from this en
 - the `newrelic-infra-source` GitRepository, `newrelic` in `flux-system`
 - the `newrelic-infra` Kustomization, which applies [`../flux`](../flux): an ExternalSecret for the `tf-vars` secret, and the `newrelic-newrelic` `Terraform` object
 
-The `Terraform` object sends the alerts to the cluster's configuration repository, its cluster-config's `${GitHubOrg}/${GitHubRepo}`, as the default entry. Set the secrets' environment variables in your bash profile, and `deploy-apps.sh` writes them to Vault:
+The `Terraform` object sends the alerts to the cluster's configuration repository, its cluster-config's `${GitHubOrg}/${GitHubRepo}`, as the default entry. It sets `sources` from cluster-config's `newrelicSources`, `[nr-agent]` when it isn't set, e.g. `'[nr-agent, otel]'` for both, and `synthetic` from `newrelicSynthetic`, `false` when it isn't set. Set the secrets' environment variables in your bash profile, and `deploy-apps.sh` writes them to Vault:
 
 | Variable | Value |
 | --- | --- |
@@ -146,8 +228,11 @@ The state is local, in `terraform.tfstate`, which git ignores.
 | `api_key` | | A User API key, sensitive |
 | `region` | `EU` | `EU` or `US` |
 | `name_prefix` | `""` | Prefix for the dashboards', policies' and workflows' names |
+| `sources` | `["nr-agent"]` | The Kubernetes data, `nr-agent`, `otel` or both, see [Sources](#sources) |
+| `synthetic` | `false` | Create the synthetic prober's conditions and dashboard |
 | `dashboards_enabled` | `true` | Create the dashboards |
-| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `synthetic`, and `resources`' `containerCPU`, `containerMemory`, `nodeCPU` and `nodeMemory`, each with a `percent` and a `duration` in seconds, a multiple of 60 |
+| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `resources`' `containerCPU`, `containerMemory`, `nodeCPU` and `nodeMemory`, each with a `percent` and a `duration` in seconds, a multiple of 60, and `logs`' `errors` and `warnings`, each with a `count`, a `window` in seconds, a multiple of 60, and a `duration`, a multiple of its window |
+| `apm` | see [`variables.tf`](variables.tf) | `enabled`, `apps`, `errorRate`'s `percent`, `responseTime`'s `seconds` and `throughput`'s `perMinute`, each with a `duration` in seconds, a multiple of 60 |
 | `github` | off | `enabled`, `apiUrl`, `eventType`, `repositories` (each with a `name`, a `repository` and its `clusters`) and `default` |
 | `github_token` | `""` | The token for `repository_dispatch`, sensitive |
 
@@ -155,18 +240,22 @@ The state is local, in `terraform.tfstate`, which git ignores.
 
 `bin/ci-newrelic.sh` runs these checks in CI whenever `newrelic/terraform`, `newrelic/flux` or the script changes:
 
-- `tofu fmt`, `validate` and `tofu test`, with OpenTofu 1.12.1, the version tofu-controller 0.16.5's runner has. [`tests/main.tftest.hcl`](tests/main.tftest.hcl) mocks the New Relic provider. It checks the conditions, policies, dashboards and workflows that the variables make, and that the validations reject bad values.
-- [`tests/payload`](tests/payload/payload.test.mjs) renders the payload template with Handlebars and New Relic's `json`, `escape` and `eq` helpers, for firing, resolved and untagged issues. It checks that the result is the event `alert_issues.py` reads.
-- It renders [`../flux`](../flux) and validates it with kubeconform, against tofu-controller's and External Secrets Operator's CRDs.
+- `tofu fmt`, `validate` and `tofu test`, with OpenTofu 1.12.1, the version tofu-controller 0.16.5's runner has. [`tests/main.tftest.hcl`](tests/main.tftest.hcl) mocks the New Relic provider. It checks the conditions, policies, dashboards and workflows that each `sources` choice, both sources, `apm`, `synthetic` and the thresholds make, the routes' cluster tags, and that the validations reject bad values.
+- [`tests/payload`](tests/payload/payload.test.mjs) renders the payload template with Handlebars and New Relic's `json`, `escape` and `eq` helpers, for firing, resolved and untagged issues, and for each source's tags, nr-agent's, its logs', the Flux conditions' and the APM conditions'. It checks that the result is the event `alert_issues.py` reads, with the `cluster`, `namespace` and `pod` labels.
+- It renders [`../flux`](../flux) and validates it with kubeconform, against tofu-controller's and External Secrets Operator's CRDs, and checks the `sources` and `synthetic` defaults it substitutes.
+
+`bin/ci-nr-agent.sh` checks that nr-agent's nri-prometheus scrapes only kube-state-metrics, for the two status metrics.
 
 Run it locally with `bin/ci-newrelic.sh`.
 
 ### Known limitations
 
-- **Not yet applied to a New Relic account.** The CI checks the Terraform and the payload's shape, but not the NRQL, which only New Relic can check. A first `tofu plan` and apply will find any rejected query or field. Then check that each dashboard chart shows data.
-- **The workflows' cluster filter** uses `accumulations.tag.k8s.cluster.name`. Check it against a real issue's payload in New Relic: open the issue, then use the button at the top that shows its payload. Check the `rawTag` keys the payload's labels come from in the same way.
-- **New Relic must be receiving the data.** Both voters clusters' otel apps set `otelNewRelic: "false"`, so the dashboards and conditions have no data until a cluster's gateway sends to New Relic.
-- `KubeContainerMemoryHigh` divides cAdvisor's working set by kube-state-metrics' memory limit. That only works if both metrics have the same `k8s.*` attributes in New Relic.
+- **Not yet applied to a New Relic account.** The CI checks the Terraform and the payload's shape, but not the NRQL, which only New Relic can check. A first `tofu plan` and apply will find any rejected query or field. Then check that each dashboard chart shows data. The nr-agent conditions' event types and attributes were checked against nri-kubernetes v4.8.0's source, the version nri-bundle 8.0.30 deploys, not against live data.
+- **The workflows' cluster filters** use `accumulations.tag.<cluster attribute>`. Check them against a real issue's payload in New Relic: open the issue, then use the button at the top that shows its payload. Check the `rawTag` keys the payload's labels come from in the same way.
+- **`tags.namespace`** is the APM conditions' second facet. If New Relic doesn't add the Java agent's labels to the `Transaction` events, it's empty, and the APM issues have no `namespace` label, only `appName`.
+- **Log levels** in lines that aren't JSON are found with a regular expression, as nr-agent's low data mode sends no level. A line with the word error between spaces, e.g. ` no error found `, counts as an error line.
+- **Both sources** open two issues for each problem both see, one from each.
+- `otel`'s `KubeContainerMemoryHigh` divides cAdvisor's working set by kube-state-metrics' memory limit. That only works if both metrics have the same `k8s.*` attributes in New Relic.
 
 ## AI Generation Disclosure
 
@@ -175,31 +264,37 @@ Run it locally with `bin/ci-newrelic.sh`.
 | AI Involvement | Drafted |
 | AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
 | AI Platform | Claude Code, in the repository's Claude agent GitHub Actions workflow |
-| Human Accountable | Paul Carlton, the issue's author, to confirm on review |
-| Date of Generation | 23 December 2026 |
-| Document Status | Draft v0.1 |
+| Human Accountable | Paul Carlton, to confirm on review |
+| Date of Generation | 23 December 2026, revised 30 December 2026 |
+| Document Status | Draft v0.2 |
 | Review Status | Unreviewed AI output |
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The observability platform's maintainers, internal only |
 | Personal Data | No |
-| Known Limitations | See [Known limitations](#known-limitations). It hasn't been applied to a New Relic account, and the NRQL, workflow filters and payload variables follow New Relic's documentation but haven't been checked against live data. |
+| Known Limitations | See [Known limitations](#known-limitations). It hasn't been applied to a New Relic account, and the NRQL, workflow filters and payload variables follow New Relic's documentation and nri-kubernetes' source but haven't been checked against live data. |
 
 ## Input Document Register
 
 | Ref | Title | Type | Author/Source | Date | Classification | How Used |
 | --- | --- | --- | --- | --- | --- | --- |
-| IDR-001 | pc-dae/observability issue #33, New Relic Dashboards and Alerts | Conversation | Paul Carlton | 23 December 2026 | Internal | The requirements |
-| IDR-002 | `grafana/grafana/files/kubernetes-alert-rules.yaml` and `values.yaml` `alerting.rules` | Source code | pc-dae/observability | 23 December 2026 | Internal | The rules the conditions copy, and their thresholds |
-| IDR-003 | `grafana/README.md`, Alerts to GitHub, and `files/github-dispatch-payload.tmpl` | Documentation | pc-dae/observability | 23 December 2026 | Internal | Grafana's GitHub contact points, which the notifications copy |
-| IDR-004 | `otel/gateway`, `otel/cluster` and `otel/node` config templates | Source code | pc-dae/observability | 23 December 2026 | Internal | The metrics and attributes New Relic gets |
-| IDR-005 | `grafana/grafana/dashboards/opentelemetry/collector-health.json` and `synthetic-probes.json` | Source code | pc-dae/observability | 23 December 2026 | Internal | The Grafana dashboards these dashboards follow |
-| IDR-006 | `synthetic/prober/README.md` and `internal/probe/probe.go` | Source code | pc-dae/observability | 23 December 2026 | Internal | The probe metric's name and attributes, and the conditions it asks for |
-| IDR-007 | `.github/actions/alert-issues/alert_issues.py` | Source code | pc-dae-gitops/mac-k8s | 23 December 2026 | Internal | The payload the alerts workflow parses |
-| IDR-008 | `local-cluster/resourcesets/apps.yaml` and README, App infrastructure | Source code | pc-dae-gitops/mac-k8s | 23 December 2026 | Internal | How an app's `infra` is applied |
-| IDR-009 | `local-cluster/apps/inputs/apps.yaml` and `local-cluster/flux/cluster-config.yaml` | Configuration | pc-dae-gitops/aws-eks-voters | 23 December 2026 | Internal | The apps and cluster-config the app uses |
-| IDR-010 | `infra/aws/flux` | Source code | pc-dae-voters/voters | 23 December 2026 | Internal | An example of an app's `Terraform` objects and `tf-vars` ExternalSecret |
-| IDR-011 | terraform-provider-newrelic resource documentation, https://github.com/newrelic/terraform-provider-newrelic/tree/main/website/docs/r | Web page | New Relic | 23 December 2026 | Public | The resources' arguments |
-| IDR-012 | Message templates, https://docs.newrelic.com/docs/alerts/get-notified/message-templates/ | Web page | New Relic | 23 December 2026 | Public | The payload template's syntax and helpers |
-| IDR-013 | Migration to workflows, https://docs.newrelic.com/docs/alerts/get-notified/migration-to-workflows/ | Web page | New Relic | 23 December 2026 | Public | The workflow template variables |
-| IDR-014 | tofu-controller v0.16.5 chart and `runner.Dockerfile`, https://github.com/flux-iac/tofu-controller | Web page | flux-iac | 23 December 2026 | Public | The `Terraform` CRD and the runner's OpenTofu version |
-| IDR-015 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | n/a | n/a | NRQL, Terraform and Handlebars |
+| IDR-001 | pc-dae/observability issue #69, New Relic alert conditions and dashboards on nr-agent's data, and Paul Carlton's comment asking for nr-agent, otel or both | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405, and Paul Carlton | 30 December 2026 | Internal | The requirements for the sources, nr-agent conditions, logs, Flux, APM and dashboards |
+| IDR-002 | pc-dae/observability issue #33, New Relic Dashboards and Alerts | Conversation | Paul Carlton | 23 December 2026 | Internal | The original requirements |
+| IDR-003 | `grafana/grafana/files/kubernetes-alert-rules.yaml` and `values.yaml` `alerting.rules` | Source code | pc-dae/observability | 23 December 2026 | Internal | The rules the conditions copy, and their thresholds |
+| IDR-004 | `grafana/README.md`, Alerts to GitHub, and `files/github-dispatch-payload.tmpl` | Documentation | pc-dae/observability | 23 December 2026 | Internal | Grafana's GitHub contact points, which the notifications copy |
+| IDR-005 | `otel/gateway`, `otel/cluster` and `otel/node` config templates | Source code | pc-dae/observability | 23 December 2026 | Internal | The metrics and attributes New Relic gets |
+| IDR-006 | `grafana/grafana/dashboards/opentelemetry/collector-health.json` and `synthetic-probes.json` | Source code | pc-dae/observability | 23 December 2026 | Internal | The Grafana dashboards these dashboards follow |
+| IDR-007 | `synthetic/prober/README.md` and `internal/probe/probe.go` | Source code | pc-dae/observability | 23 December 2026 | Internal | The probe metric's name and attributes, and the conditions it asks for |
+| IDR-008 | `.github/actions/alert-issues/alert_issues.py` | Source code | pc-dae-gitops/mac-k8s | 23 December 2026 | Internal | The payload the alerts workflow parses |
+| IDR-009 | `local-cluster/resourcesets/apps.yaml` and README, App infrastructure | Source code | pc-dae-gitops/mac-k8s | 23 December 2026 | Internal | How an app's `infra` is applied |
+| IDR-010 | `local-cluster/apps/inputs/apps.yaml` and `local-cluster/flux/cluster-config.yaml` | Configuration | pc-dae-gitops/aws-eks-voters | 23 December 2026 | Internal | The apps and cluster-config the app uses |
+| IDR-011 | `infra/aws/flux` | Source code | pc-dae-voters/voters | 23 December 2026 | Internal | An example of an app's `Terraform` objects and `tf-vars` ExternalSecret |
+| IDR-012 | terraform-provider-newrelic resource documentation, https://github.com/newrelic/terraform-provider-newrelic/tree/main/website/docs/r | Web page | New Relic | 23 December 2026 | Public | The resources' arguments |
+| IDR-013 | Message templates, https://docs.newrelic.com/docs/alerts/get-notified/message-templates/ | Web page | New Relic | 23 December 2026 | Public | The payload template's syntax and helpers |
+| IDR-014 | Migration to workflows, https://docs.newrelic.com/docs/alerts/get-notified/migration-to-workflows/ | Web page | New Relic | 23 December 2026 | Public | The workflow template variables |
+| IDR-015 | tofu-controller v0.16.5 chart and `runner.Dockerfile`, https://github.com/flux-iac/tofu-controller | Web page | flux-iac | 23 December 2026 | Public | The `Terraform` CRD and the runner's OpenTofu version |
+| IDR-016 | nri-kubernetes v4.8.0, `src/metric/definition.go` and `src/kubelet/metric/pods.go`, https://github.com/newrelic/nri-kubernetes | Source code | New Relic | 30 December 2026 | Public | The nr-agent events' types and attributes |
+| IDR-017 | nri-prometheus v2.21.4, `internal/cmd/scraper/scraper.go` and `internal/integration/rules.go`, https://github.com/newrelic/nri-prometheus | Source code | New Relic | 30 December 2026 | Public | Static targets, `disable_autodiscovery`, `except` rules and the `clusterName` attribute |
+| IDR-018 | nri-bundle 8.0.30 chart, newrelic-logging's `lowDataModeFilters`, https://helm-charts.newrelic.com | Helm chart | New Relic | 30 December 2026 | Public | The log lines' attributes |
+| IDR-019 | pc-dae-gitops/mac-k8s README and `local-cluster/core/charts/k8s/kube-state-metrics` | Source code | pc-dae-gitops | 30 December 2026 | Internal | `gotk_resource_info` and `externalsecrets_resource_info` and the kube-state-metrics service |
+| IDR-020 | pc-dae-voters/voters `deploy/tracing/kustomization.yaml` and `newrelic/newrelic.yml` | Source code | pc-dae-voters | 30 December 2026 | Internal | The Java agent's app names and labels |
+| IDR-021 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | n/a | n/a | NRQL, Terraform and Handlebars |

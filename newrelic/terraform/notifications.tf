@@ -1,9 +1,11 @@
 # Sends the alert policies' issues to GitHub as repository_dispatch events, as the grafana chart's alerting.github
 # contact points do, see grafana/README.md#alerts-to-github. Each github.repositories entry has a webhook destination,
-# posting to <apiUrl>/repos/<repository>/dispatches with the token, a channel with the payload, and a workflow, which
-# sends it the issues whose k8s.cluster.name is one of the entry's clusters. The default entry's workflow also gets the
-# issues no entry's clusters match, and those without a cluster, e.g. the platform policy's. New Relic workflows can't
-# match a regular expression, so there is no clusterRegex.
+# posting to <apiUrl>/repos/<repository>/dispatches with the token, a channel with the payload, and a workflow for each
+# route, see local.policies in alerts.tf, which sends it the route's issues whose cluster tag is one of the entry's
+# clusters. Each source tags its issues with its own cluster attribute, so a workflow can only filter one: nr-agent's
+# clusterName, its logs' cluster_name and the otel collectors' k8s.cluster.name. The default entry's workflows also get
+# the issues no entry's clusters match, and those without a cluster, e.g. the platform and apm policies'. New Relic
+# workflows can't match a regular expression, so there is no clusterRegex.
 #
 # The payload is the shape pc-dae-gitops/mac-k8s's alert_issues.py reads from Grafana, Alertmanager's webhook fields:
 # client_payload's alerts, each with a status, a fingerprint, the issue's ID, which finds its GitHub issue again, labels
@@ -16,6 +18,21 @@ locals {
 
   # The clusters some entry routes, which the default entry's catch-all leaves out
   routed_clusters = distinct(flatten([for r in var.github.repositories : r.clusters]))
+
+  # The routes that have policies, each with its policies and cluster tag
+  routes = {
+    for route in distinct([for p in values(local.policies) : p.route]) : route => {
+      tag      = local.route_cluster_tags[route]
+      policies = [for k, p in local.policies : k if p.route == route]
+    }
+  }
+
+  # A workflow for each repository entry and route, keyed <entry>/<route>
+  github_workflows = merge([
+    for name, r in local.github_repositories : {
+      for route, rt in local.routes : "${name}/${route}" => merge(rt, { entry = name, route = route, clusters = r.clusters })
+    }
+  ]...)
 
   # The payload template, Handlebars, which New Relic renders, see templates/github-payload.hbs
   github_payload = file("${path.module}/templates/github-payload.hbs")
@@ -82,36 +99,36 @@ resource "newrelic_notification_channel" "github" {
 }
 
 resource "newrelic_workflow" "github" {
-  for_each = local.github_repositories
+  for_each = local.github_workflows
 
-  name                  = "${var.name_prefix}github-${each.key}"
+  name                  = "${var.name_prefix}github-${each.value.entry}-${each.value.route}"
   muting_rules_handling = "DONT_NOTIFY_FULLY_MUTED_ISSUES"
 
   issues_filter {
-    name = "github-${each.key}"
+    name = "github-${each.value.entry}-${each.value.route}"
     type = "FILTER"
 
     predicate {
       attribute = "labels.policyIds"
       operator  = "EXACTLY_MATCHES"
-      values    = [for p in newrelic_alert_policy.this : p.id]
+      values    = [for p in each.value.policies : newrelic_alert_policy.this[p].id]
     }
 
     # An entry's clusters, or for the default entry, every cluster no entry routes. The default with no routed
     # clusters gets every issue
     dynamic "predicate" {
-      for_each = each.key != var.github.default ? [1] : []
+      for_each = each.value.entry != var.github.default ? [1] : []
       content {
-        attribute = "accumulations.tag.k8s.cluster.name"
+        attribute = "accumulations.tag.${each.value.tag}"
         operator  = "EXACTLY_MATCHES"
         values    = each.value.clusters
       }
     }
 
     dynamic "predicate" {
-      for_each = each.key == var.github.default && length(setsubtract(local.routed_clusters, each.value.clusters)) > 0 ? [1] : []
+      for_each = each.value.entry == var.github.default && length(setsubtract(local.routed_clusters, each.value.clusters)) > 0 ? [1] : []
       content {
-        attribute = "accumulations.tag.k8s.cluster.name"
+        attribute = "accumulations.tag.${each.value.tag}"
         operator  = "DOES_NOT_EXACTLY_MATCH"
         values    = tolist(setsubtract(local.routed_clusters, each.value.clusters))
       }
@@ -119,13 +136,13 @@ resource "newrelic_workflow" "github" {
   }
 
   destination {
-    channel_id            = newrelic_notification_channel.github[each.key].id
+    channel_id            = newrelic_notification_channel.github[each.value.entry].id
     notification_triggers = ["ACTIVATED", "CLOSED"]
   }
 
   lifecycle {
     precondition {
-      condition     = each.key == var.github.default || length(each.value.clusters) > 0
+      condition     = each.value.entry == var.github.default || length(each.value.clusters) > 0
       error_message = "github.repositories entries other than the default must have clusters."
     }
   }

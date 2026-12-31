@@ -14,6 +14,6 @@ output "alert_conditions" {
 }
 
 output "github_workflows" {
-  description = "The workflows sending alerts to GitHub, by repository entry name"
+  description = "The workflows sending alerts to GitHub, by <repository entry name>/<route>"
   value       = { for k, w in newrelic_workflow.github : k => w.id }
 }
