@@ -185,3 +185,12 @@ jobs:
             echo "::error file=.github/workflows/claude.yaml::claude.yaml must pass merge-on-approval: false, the orchestration server merges approved pull requests"
             exit 1
           fi
+      # The reusable reviewer cancels its review on an approval and reviews again on a /claude-review comment, only
+      # when the caller triggers on them, pc-dae-gitops/mac-k8s#235, issue #73
+      - name: The Claude reviewer triggers on pull requests, approvals and /claude-review comments
+        run: |
+          keys="$(yq -r '.on | keys | .[]' .github/workflows/claude-review.yaml | sort | tr '\n' ' ')"
+          if [[ "${keys}" != "issue_comment pull_request pull_request_review " ]]; then
+            echo "::error file=.github/workflows/claude-review.yaml::claude-review.yaml must trigger on issue_comment, pull_request and pull_request_review, not ${keys}"
+            exit 1
+          fi
