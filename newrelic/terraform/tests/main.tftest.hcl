@@ -14,8 +14,8 @@ variables {
 
 run "defaults" {
   assert {
-    condition     = length([for k in keys(newrelic_nrql_alert_condition.this) : k if startswith(k, "nr-agent/")]) == 23
-    error_message = "the defaults should make the 23 nr-agent conditions"
+    condition     = length([for k in keys(newrelic_nrql_alert_condition.this) : k if startswith(k, "nr-agent/")]) == 25
+    error_message = "the defaults should make the 25 nr-agent conditions"
   }
   assert {
     condition     = toset([for k in keys(newrelic_nrql_alert_condition.this) : k if !startswith(k, "nr-agent/")]) == toset(["apm/ApmErrorRateHigh", "apm/ApmResponseTimeHigh", "apm/ApmThroughputLow"])
@@ -87,6 +87,29 @@ run "defaults" {
   assert {
     condition     = newrelic_nrql_alert_condition.this["nr-agent/KubernetesMetricsMissing"].open_violation_on_expiration && !newrelic_nrql_alert_condition.this["nr-agent/KubernetesMetricsMissing"].close_violations_on_expiration
     error_message = "KubernetesMetricsMissing should open an incident on loss of signal"
+  }
+  # The conditions without a Grafana rule: the node's disk, which on kind also holds the PVCs, and logs that stop
+  assert {
+    condition     = newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].critical[0].operator == "above" && newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].critical[0].threshold == 85 && newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].critical[0].threshold_duration == 300
+    error_message = "KubeNodeDiskFillingUp should be critical above 85% for 5 minutes by default"
+  }
+  assert {
+    condition     = strcontains(newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].nrql[0].query, "FROM K8sNodeSample SELECT max(fsCapacityUtilization) FACET clusterName, nodeName") && local.conditions["nr-agent/KubeNodeDiskFillingUp"].policy == "kubernetes"
+    error_message = "KubeNodeDiskFillingUp should be on K8sNodeSample's fsCapacityUtilization, faceted by node, in the kubernetes policy"
+  }
+  assert {
+    condition     = local.conditions["nr-agent/KubernetesLogsMissing"].policy == "logs" && startswith(newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].nrql[0].query, "FROM Log ")
+    error_message = "KubernetesLogsMissing should be on Log, in the logs policy, so it is routed by cluster_name"
+  }
+  assert {
+    condition = (
+      newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].open_violation_on_expiration
+      && !newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].close_violations_on_expiration
+      && newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].expiration_duration == 900
+      && newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].critical[0].operator == "below"
+      && newrelic_nrql_alert_condition.this["nr-agent/KubernetesLogsMissing"].critical[0].threshold_duration == 900
+    )
+    error_message = "KubernetesLogsMissing should open an incident when a cluster's logs stop for 15 minutes"
   }
   assert {
     condition     = local.conditions["nr-agent/KubernetesMetricsAbsent"].policy == "platform"
@@ -174,8 +197,8 @@ run "both_sources_and_synthetic" {
     apm       = { enabled = false }
   }
   assert {
-    condition     = length(newrelic_nrql_alert_condition.this) == 45
-    error_message = "both sources and synthetic should make the 23 nr-agent, 20 otel and 2 synthetic conditions"
+    condition     = length(newrelic_nrql_alert_condition.this) == 47
+    error_message = "both sources and synthetic should make the 25 nr-agent, 20 otel and 2 synthetic conditions"
   }
   assert {
     condition     = newrelic_nrql_alert_condition.this["nr-agent/KubePodCrashLooping"].name == newrelic_nrql_alert_condition.this["otel/KubePodCrashLooping"].name
@@ -201,13 +224,14 @@ run "thresholds_and_disabled" {
       disabled = ["KubeJobFailed"]
       resources = {
         containerCPU = { percent = 90, duration = 300 }
+        nodeDisk     = { percent = 75, duration = 600 }
       }
       logs = { errors = { count = 3, window = 600, duration = 1200 } }
     }
     apm = { apps = ["voters-api"], responseTime = { seconds = 1 } }
   }
   assert {
-    condition     = length(newrelic_nrql_alert_condition.this) == 25 && !contains(keys(newrelic_nrql_alert_condition.this), "nr-agent/KubeJobFailed")
+    condition     = length(newrelic_nrql_alert_condition.this) == 27 && !contains(keys(newrelic_nrql_alert_condition.this), "nr-agent/KubeJobFailed")
     error_message = "disabled should leave conditions out"
   }
   assert {
@@ -217,6 +241,10 @@ run "thresholds_and_disabled" {
   assert {
     condition     = newrelic_nrql_alert_condition.this["nr-agent/KubeContainerMemoryHigh"].warning[0].threshold == 70
     error_message = "the other thresholds keep their defaults"
+  }
+  assert {
+    condition     = newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].critical[0].threshold == 75 && newrelic_nrql_alert_condition.this["nr-agent/KubeNodeDiskFillingUp"].critical[0].threshold_duration == 600
+    error_message = "nodeDisk's percent and duration should set KubeNodeDiskFillingUp's threshold"
   }
   assert {
     condition     = newrelic_nrql_alert_condition.this["nr-agent/KubePodLogErrors"].aggregation_window == 600 && newrelic_nrql_alert_condition.this["nr-agent/KubePodLogErrors"].warning[0].threshold == 3 && newrelic_nrql_alert_condition.this["nr-agent/KubePodLogErrors"].warning[0].threshold_duration == 1200
@@ -371,7 +399,7 @@ run "github_bad_repository" {
 run "bad_percent" {
   command = plan
   variables {
-    alerts = { resources = { nodeCPU = { percent = 0 } } }
+    alerts = { resources = { nodeCPU = { percent = 0 }, nodeDisk = { percent = 101 } } }
   }
   expect_failures = [var.alerts]
 }

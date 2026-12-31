@@ -135,7 +135,9 @@ locals {
       summary     = "Node is not ready."
       description = "A node has been unready for 15 minutes."
     }
-    # The kubelet's volume stats, for the volumes of PersistentVolumeClaims. ReadOnlyMany volumes aren't left out
+    # The kubelet's volume stats, for the volumes of PersistentVolumeClaims. ReadOnlyMany volumes aren't left out. The
+    # kubelet reports none for local-path or hostPath volumes, so on kind it has no data: KubeNodeDiskFillingUp covers
+    # them, as they are on the node's disk
     KubePersistentVolumeFillingUp = {
       policy      = "kubernetes"
       severity    = "critical"
@@ -144,7 +146,7 @@ locals {
       operator    = "below"
       threshold   = 0.03
       summary     = "Persistent volume is filling up."
-      description = "A persistent volume claim's volume has less than 3% free space."
+      description = "A persistent volume claim's volume has less than 3% free space. The kubelet reports no volume stats for local-path or hostPath volumes, e.g. on kind, so KubeNodeDiskFillingUp covers those."
     }
     KubePersistentVolumeClaimPending = {
       policy      = "kubernetes"
@@ -216,6 +218,20 @@ locals {
       summary     = "Node memory usage is above ${local.pct.nodeMemory}%."
       description = "A node has used more than ${local.pct.nodeMemory}% of its memory for ${local.rfor.nodeMemory} seconds."
       runbook     = "https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules"
+    }
+    # The node's root filesystem, fsCapacityUtilization, a percentage. It has no Grafana rule. On kind the
+    # PersistentVolumeClaims' local-path and hostPath volumes are on the node's disk, and the kubelet reports no volume
+    # stats for them, so KubePersistentVolumeFillingUp has no data, and this covers them too
+    KubeNodeDiskFillingUp = {
+      policy      = "kubernetes"
+      severity    = "critical"
+      for         = local.rfor.nodeDisk
+      nrql        = "FROM K8sNodeSample SELECT max(fsCapacityUtilization) FACET clusterName, nodeName"
+      operator    = "above"
+      threshold   = local.pct.nodeDisk
+      summary     = "Node disk usage is above ${local.pct.nodeDisk}%."
+      description = "A node's filesystem has been more than ${local.pct.nodeDisk}% full for ${local.rfor.nodeDisk} seconds. On kind this is also the disk the PersistentVolumeClaims' local-path and hostPath volumes use, which KubePersistentVolumeFillingUp can't see. Find what is using it, e.g. images, container logs or volumes, and free space or grow the disk."
+      runbook     = "https://github.com/pc-dae/observability/blob/main/newrelic/terraform/README.md#conditions-without-a-grafana-rule"
     }
     # The containers' logs, which nr-agent's newrelic-logging sends, but not those of the namespaces its
     # logs.excludeNamespaces leaves out, see README.md. In low data mode a line has only message, so its level is
@@ -299,6 +315,23 @@ locals {
       summary      = "A cluster's Kubernetes metrics have stopped arriving."
       description  = "A cluster sent the New Relic Kubernetes agent's pod samples, but none for at least 5 minutes. Check its nr-agent pods, the newrelic-key secret's licence key and its kube-state-metrics."
       runbook      = "https://github.com/pc-dae/observability/blob/main/grafana/README.md#alert-rules"
+    }
+    # A cluster whose containers' logs stop arriving, e.g. newrelic-logging stopped or its excludeLines drops every
+    # line, so KubePodLogErrors and KubePodLogWarnings go quiet. It has no Grafana rule. It is in the logs policy, as it
+    # is faceted by cluster_name. Only warning and higher, and unlevelled, lines are sent, so it allows 15 minutes
+    # without a line
+    KubernetesLogsMissing = {
+      policy       = "logs"
+      severity     = "critical"
+      for          = 900
+      nrql         = "FROM Log SELECT count(*) WHERE cluster_name IS NOT NULL FACET cluster_name"
+      operator     = "below"
+      threshold    = 1
+      lossOfSignal = 900
+      timeLimit    = 10800
+      summary      = "A cluster's container logs have stopped arriving."
+      description  = "A cluster sent its containers' logs, but none for at least 15 minutes, so KubePodLogErrors and KubePodLogWarnings can't fire. Check its nr-agent newrelic-logging pods and their logs, and its logs.excludeLines and logs.excludeNamespaces values."
+      runbook      = "https://github.com/pc-dae/observability/blob/main/newrelic/terraform/README.md#conditions-without-a-grafana-rule"
     }
     # No cluster's nr-agent data at all. It has no cluster, so it is in the platform policy, whose alerts go to
     # github.default's repository

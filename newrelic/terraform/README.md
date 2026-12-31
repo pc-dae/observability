@@ -82,7 +82,7 @@ The Flux and External Secrets conditions keep kube-state-metrics' labels, `custo
 | `KubeDeploymentReplicasMismatch`, `KubeStatefulSetReplicasMismatch`, `KubeDaemonSetRolloutStuck` | `podsDesired` less `podsAvailable` or `podsReady` | kube-state-metrics' replicas metrics |
 | `KubeJobFailed` | `K8sJobSample`'s `failed`, kube_job_failed's condition | `kube_job_failed` |
 | `KubeNodeNotReady` | `K8sNodeSample`'s `condition.Ready` below 1 | A `Ready` condition whose status is `false` or `unknown`, as otel-cluster drops `kube_node_status_condition`'s zero values for New Relic |
-| `KubePersistentVolumeFillingUp` | `K8sVolumeSample`'s `fsAvailableBytes` over `fsCapacityBytes`, for persistent volumes | kubeletstats' `k8s.volume.available` and `k8s.volume.capacity`, as New Relic doesn't get `kubelet_volume_stats_*`. In both, `ReadOnlyMany` volumes aren't left out |
+| `KubePersistentVolumeFillingUp` | `K8sVolumeSample`'s `fsAvailableBytes` over `fsCapacityBytes`, for persistent volumes. Has no data on kind, see [Conditions without a Grafana rule](#conditions-without-a-grafana-rule) | kubeletstats' `k8s.volume.available` and `k8s.volume.capacity`, as New Relic doesn't get `kubelet_volume_stats_*`. In both, `ReadOnlyMany` volumes aren't left out |
 | `KubePersistentVolumeClaimPending`, `KubePersistentVolumeErrors` | The `statusPhase` of `K8sPersistentVolumeClaimSample` and `K8sPersistentVolumeSample` | kube-state-metrics' phase metrics |
 | `KubeContainerCPUHigh` | `cpuCoresUtilization`, a percentage of the limit | kubeletstats' `k8s.container.cpu_limit_utilization`, a ratio |
 | `KubeContainerMemoryHigh` | `memoryWorkingSetBytes` over `memoryLimitBytes`, as a percentage | cAdvisor's working set over kube-state-metrics' memory limit |
@@ -90,8 +90,16 @@ The Flux and External Secrets conditions keep kube-state-metrics' labels, `custo
 | `KubePodLogErrors`, `KubePodLogWarnings` | The containers' `Log` lines, see [Log conditions](#log-conditions), in the **Kubernetes logs** policy | The `Log` lines the otel gateways send with `targets.newrelic.logs`, by their `severity.text` or a level in the line |
 | `FluxReconciliationFailure`, `FluxReconciliationStuck`, `ExternalSecretNotReady` | `gotk_resource_info` and `externalsecrets_resource_info`, see [Flux and External Secrets](#flux-and-external-secrets) | Not created, the otel collectors don't send them to New Relic |
 | `KubernetesMetricsMissing`, `KubernetesMetricsAbsent` | Loss of signal conditions on `K8sPodSample` | Loss of signal conditions on `kube_pod_status_phase`, as New Relic doesn't get `kube_node_info` |
+| `KubeNodeDiskFillingUp`, `KubernetesLogsMissing` | `K8sNodeSample`'s `fsCapacityUtilization`, and a loss of signal condition on `Log`, see [Conditions without a Grafana rule](#conditions-without-a-grafana-rule) | Not created |
 
 A missing cluster's `KubernetesMetricsMissing` incident closes after 3 hours, like the Grafana rule's 3 hour lookback. `KubernetesMetricsAbsent` has no cluster, so it's in each source's platform policy.
+
+### Conditions without a Grafana rule
+
+Two `nr-agent` conditions have no rule in the grafana chart. They cover gaps that Grafana's rules also have on kind:
+
+- **`KubeNodeDiskFillingUp`**, in the **Kubernetes** policy, is critical when a node's filesystem, `K8sNodeSample`'s `fsCapacityUtilization`, is more than `alerts.resources.nodeDisk.percent` full, 85% by default, for its `duration`, 300 seconds by default. On kind, the PersistentVolumeClaims are local-path or hostPath volumes on the node's disk. The kubelet reports no volume stats for those, so `KubePersistentVolumeFillingUp` has no data there, as Grafana's rule has no `kubelet_volume_stats_*`. This condition covers them, as their space is the node's.
+- **`KubernetesLogsMissing`**, in the **Kubernetes logs** policy, so it is routed by `cluster_name`, is a loss of signal condition on `Log`, faceted by `cluster_name`. It opens an incident when a cluster that sent logs sends none for 15 minutes, e.g. when newrelic-logging stops or its `logs.excludeLines` drops every line, as `KubePodLogErrors` and `KubePodLogWarnings` would then go quiet. Only warning and higher lines, and lines without a level, are sent. That is still about 2,700 lines an hour on the kind cluster, and in the 3 hours checked, no minute had none, so 15 minutes without a line means the logs have stopped. Like `KubernetesMetricsMissing`, its incident closes after 3 hours.
 
 ### Log conditions
 
@@ -231,7 +239,7 @@ The state is local, in `terraform.tfstate`, which git ignores.
 | `sources` | `["nr-agent"]` | The Kubernetes data, `nr-agent`, `otel` or both, see [Sources](#sources) |
 | `synthetic` | `false` | Create the synthetic prober's conditions and dashboard |
 | `dashboards_enabled` | `true` | Create the dashboards |
-| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `resources`' `containerCPU`, `containerMemory`, `nodeCPU` and `nodeMemory`, each with a `percent` and a `duration` in seconds, a multiple of 60, and `logs`' `errors` and `warnings`, each with a `count`, a `window` in seconds, a multiple of 60, and a `duration`, a multiple of its window |
+| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `resources`' `containerCPU`, `containerMemory`, `nodeCPU`, `nodeMemory` and `nodeDisk`, each with a `percent` and a `duration` in seconds, a multiple of 60, and `logs`' `errors` and `warnings`, each with a `count`, a `window` in seconds, a multiple of 60, and a `duration`, a multiple of its window |
 | `apm` | see [`variables.tf`](variables.tf) | `enabled`, `apps`, `errorRate`'s `percent`, `responseTime`'s `seconds` and `throughput`'s `perMinute`, each with a `duration` in seconds, a multiple of 60 |
 | `github` | off | `enabled`, `apiUrl`, `eventType`, `repositories` (each with a `name`, a `repository` and its `clusters`) and `default` |
 | `github_token` | `""` | The token for `repository_dispatch`, sensitive |
@@ -265,8 +273,8 @@ Run it locally with `bin/ci-newrelic.sh`.
 | AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
 | AI Platform | Claude Code, in the repository's Claude agent GitHub Actions workflow |
 | Human Accountable | Paul Carlton, to confirm on review |
-| Date of Generation | 23 December 2026, revised 30 December 2026 |
-| Document Status | Draft v0.2 |
+| Date of Generation | 23 December 2026, revised 30 and 31 December 2026 |
+| Document Status | Draft v0.3 |
 | Review Status | Unreviewed AI output |
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The observability platform's maintainers, internal only |
@@ -278,6 +286,7 @@ Run it locally with `bin/ci-newrelic.sh`.
 | Ref | Title | Type | Author/Source | Date | Classification | How Used |
 | --- | --- | --- | --- | --- | --- | --- |
 | IDR-001 | pc-dae/observability issue #69, New Relic alert conditions and dashboards on nr-agent's data, and Paul Carlton's comment asking for nr-agent, otel or both | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405, and Paul Carlton | 30 December 2026 | Internal | The requirements for the sources, nr-agent conditions, logs, Flux, APM and dashboards |
+| IDR-022 | pc-dae/observability issue #71, New Relic node disk and logs-missing alert conditions | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405 | 31 December 2026 | Internal | The requirements for `KubeNodeDiskFillingUp` and `KubernetesLogsMissing` |
 | IDR-002 | pc-dae/observability issue #33, New Relic Dashboards and Alerts | Conversation | Paul Carlton | 23 December 2026 | Internal | The original requirements |
 | IDR-003 | `grafana/grafana/files/kubernetes-alert-rules.yaml` and `values.yaml` `alerting.rules` | Source code | pc-dae/observability | 23 December 2026 | Internal | The rules the conditions copy, and their thresholds |
 | IDR-004 | `grafana/README.md`, Alerts to GitHub, and `files/github-dispatch-payload.tmpl` | Documentation | pc-dae/observability | 23 December 2026 | Internal | Grafana's GitHub contact points, which the notifications copy |
@@ -297,4 +306,5 @@ Run it locally with `bin/ci-newrelic.sh`.
 | IDR-018 | nri-bundle 8.0.30 chart, newrelic-logging's `lowDataModeFilters`, https://helm-charts.newrelic.com | Helm chart | New Relic | 30 December 2026 | Public | The log lines' attributes |
 | IDR-019 | pc-dae-gitops/mac-k8s README and `local-cluster/core/charts/k8s/kube-state-metrics` | Source code | pc-dae-gitops | 30 December 2026 | Internal | `gotk_resource_info` and `externalsecrets_resource_info` and the kube-state-metrics service |
 | IDR-020 | pc-dae-voters/voters `deploy/tracing/kustomization.yaml` and `newrelic/newrelic.yml` | Source code | pc-dae-voters | 30 December 2026 | Internal | The Java agent's app names and labels |
+| IDR-023 | NRQL queries on New Relic account 8638414, `K8sNodeSample`'s `fsCapacityUtilization` and `Log` counts by `cluster_name` | Query results | New Relic, read-only | 31 December 2026 | Internal | Checked both conditions' queries return data, and that the cluster's logs had no minute without a line in 3 hours |
 | IDR-021 | AI Training Data / General Knowledge | AI Training Data / General Knowledge | Anthropic | n/a | n/a | NRQL, Terraform and Handlebars |
