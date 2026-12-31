@@ -2,8 +2,9 @@
 
 # Checks the grafana chart's serviceAccountTokens, for CI, see bin/ci-grafana.sh, which runs it:
 # - helm template with it off renders nothing new, with it on the ServiceAccount, Role, RoleBinding, ConfigMap, CronJob,
-#   hook Job and a PushSecret per account with a remoteKey, a hook the release doesn't wait for, and rendering fails for
-#   invalid values
+#   hook Job and a PushSecret per account with a remoteKey, a hook the release doesn't wait for, the pre-delete Job
+#   that deletes those PushSecrets on uninstall, with delete on them only, only when there are any, and rendering fails
+#   for invalid values
 # - kubeconform: the Kubernetes objects against Kubernetes' schemas, the PushSecret against External Secrets
 #   Operator's CRDs at ESO_VERSION
 # - end to end: runs files/service-account-tokens.py, the script the Jobs run, against Grafana GRAFANA_VERSION, the
@@ -11,10 +12,12 @@
 #   creates the service account and its token, leaves a working token alone, replaces an invalid, revoked or another
 #   account's token and deletes the old ones, changes the role, gives up, or exits 0 as the hook, when Grafana isn't
 #   ready, and never prints a token
+# - the script's DELETE_PUSHSECRETS mode, the pre-delete hook, against a stub Kubernetes API: one DELETE per PushSecret,
+#   and exit 0 when one is already gone, or the API fails, refuses or can't be reached, or its input is invalid
 # Needs helm, yq, jq, curl and Python 3, downloads kubeconform KUBECONFORM_VERSION unless KUBECONFORM is set to its
 # path, and Grafana.
 # Usage: bin/ci-grafana-tokens.sh, KEEP_WORK=1 keeps its work directory, with Grafana's and the script's logs
-# Version: 1.0
+# Version: 1.1
 
 set -euo pipefail
 
@@ -85,15 +88,16 @@ echo "--- serviceAccountTokens on"
 helm template grafana "${CHART}" --namespace grafana -f "${work}/on.yaml" >"${work}/on-all.yaml"
 yq 'select(.metadata.labels."app.kubernetes.io/component" == "service-account-tokens")' "${work}/on-all.yaml" >"${work}/tokens.yaml"
 t="${work}/tokens.yaml"
-check "the objects" '[.[] | "\(.kind)/\(.metadata.name)"] | sort == ["ConfigMap/grafana-sa-tokens", "CronJob/grafana-sa-tokens", "Job/grafana-sa-tokens-hook", "PushSecret/claude-grafana-viewer-token", "Role/grafana-sa-tokens", "RoleBinding/grafana-sa-tokens", "ServiceAccount/grafana-sa-tokens"]' "${t}"
+check "the objects" '[.[] | "\(.kind)/\(.metadata.name)"] | sort == ["ConfigMap/grafana-sa-tokens", "CronJob/grafana-sa-tokens", "Job/grafana-sa-tokens-cleanup", "Job/grafana-sa-tokens-hook", "PushSecret/claude-grafana-viewer-token", "Role/grafana-sa-tokens", "RoleBinding/grafana-sa-tokens", "ServiceAccount/grafana-sa-tokens"]' "${t}"
 check "the ConfigMap holds the script" "[.[] | select(.kind == \"ConfigMap\") | .data[\"service-account-tokens.py\"]] == [$(jq -Rs . "${SCRIPT}")]" "${t}"
-check "the Role only gets, updates and patches the accounts' Secrets" \
-    '[.[] | select(.kind == "Role") | .rules[]] == [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]}, {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["claude-grafana-viewer-token", "grafana-editor-token"], "verbs": ["get", "update", "patch"]}]' "${t}"
-job='(.[] | select(.kind == "Job") | .spec.template.spec)'
+check "the Role only gets, updates and patches the accounts' Secrets, and deletes only the pushed accounts' PushSecrets" \
+    '[.[] | select(.kind == "Role") | .rules[]] == [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]}, {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["claude-grafana-viewer-token", "grafana-editor-token"], "verbs": ["get", "update", "patch"]}, {"apiGroups": ["external-secrets.io"], "resources": ["pushsecrets"], "resourceNames": ["claude-grafana-viewer-token"], "verbs": ["delete"]}]' "${t}"
+job='(.[] | select(.kind == "Job" and .metadata.name == "grafana-sa-tokens-hook") | .spec.template.spec)'
+cleanup='(.[] | select(.kind == "Job" and .metadata.name == "grafana-sa-tokens-cleanup"))'
 cron='(.[] | select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec)'
 env='(.containers[0].env | map({(.name): (.value // .valueFrom)}) | add)'
 check "the hook runs after install and upgrade" \
-    '.[] | select(.kind == "Job") | .metadata.annotations == {"helm.sh/hook": "post-install,post-upgrade", "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"}' "${t}"
+    '.[] | select(.kind == "Job" and .metadata.name == "grafana-sa-tokens-hook") | .metadata.annotations == {"helm.sh/hook": "post-install,post-upgrade", "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"}' "${t}"
 check "the hook is best effort and waits 120s" "${job} | ${env} | .BEST_EFFORT == \"true\" and .WAIT_SECONDS == \"120\"" "${t}"
 check "the CronJob isn't best effort and waits 300s" "${cron} | ${env} | .BEST_EFFORT == null and .WAIT_SECONDS == \"300\"" "${t}"
 check "the CronJob runs every 30 minutes, one at a time" '.[] | select(.kind == "CronJob") | .spec.schedule == "*/30 * * * *" and .spec.concurrencyPolicy == "Forbid"' "${t}"
@@ -101,8 +105,15 @@ check "Grafana's URL and the admin Secret" \
     "${cron} | ${env} | .GRAFANA_URL == \"http://grafana.grafana.svc:80\" and .GRAFANA_ADMIN_USER.secretKeyRef == {\"name\": \"grafana-admin\", \"key\": \"admin-user\", \"optional\": true} and .GRAFANA_ADMIN_PASSWORD.secretKeyRef == {\"name\": \"grafana-admin\", \"key\": \"admin-password\", \"optional\": true}" "${t}"
 check "the accounts, with their default role" \
     "${cron} | ${env} | .ACCOUNTS | fromjson == [{\"name\": \"claude-agent\", \"role\": \"Viewer\", \"secretName\": \"claude-grafana-viewer-token\", \"secretKey\": \"GRAFANA_SERVICE_ACCOUNT_TOKEN\", \"secondsToLive\": 0}, {\"name\": \"dashboards-editor\", \"role\": \"Editor\", \"secretName\": \"grafana-editor-token\", \"secretKey\": \"token\", \"secondsToLive\": 86400}]" "${t}"
+# Issue #75: Helm doesn't delete hooks on uninstall, so a pre-delete Job deletes the PushSecrets, best effort
+check "the cleanup Job is a pre-delete hook" \
+    "${cleanup} | .metadata.annotations == {\"helm.sh/hook\": \"pre-delete\", \"helm.sh/hook-delete-policy\": \"before-hook-creation,hook-succeeded\"}" "${t}"
+check "the cleanup Job doesn't retry, and gives up after 120s" \
+    "${cleanup} | .spec.backoffLimit == 0 and .spec.activeDeadlineSeconds == 120" "${t}"
+check "the cleanup Job only deletes the pushed accounts' PushSecrets, and needs nothing from Grafana" \
+    "${cleanup} | .spec.template.spec | ${env} == {\"NAMESPACE\": {\"fieldRef\": {\"fieldPath\": \"metadata.namespace\"}}, \"DELETE_PUSHSECRETS\": \"[\\\"claude-grafana-viewer-token\\\"]\"}" "${t}"
 check "the pods run as non-root with the script's ServiceAccount" \
-    "[${job}, ${cron}] | all(.serviceAccountName == \"grafana-sa-tokens\" and .securityContext.runAsNonRoot and .containers[0].securityContext.readOnlyRootFilesystem and .containers[0].command == [\"python3\", \"-I\", \"/scripts/service-account-tokens.py\"])" "${t}"
+    "[${job}, ${cron}, (${cleanup} | .spec.template.spec)] | all(.serviceAccountName == \"grafana-sa-tokens\" and .securityContext.runAsNonRoot and .containers[0].securityContext.readOnlyRootFilesystem and .containers[0].command == [\"python3\", \"-I\", \"/scripts/service-account-tokens.py\"])" "${t}"
 check "only the account with a remoteKey is pushed to Vault" \
     '[.[] | select(.kind == "PushSecret") | .spec] == [{"refreshInterval": "5m", "updatePolicy": "Replace", "deletionPolicy": "None", "secretStoreRefs": [{"name": "vault", "kind": "SecretStore"}], "selector": {"secret": {"name": "claude-grafana-viewer-token"}}, "data": [{"match": {"secretKey": "GRAFANA_SERVICE_ACCOUNT_TOKEN", "remoteRef": {"remoteKey": "apps/grafana/claude-grafana-viewer-token", "property": "GRAFANA_SERVICE_ACCOUNT_TOKEN"}}}]}]' "${t}"
 # A PushSecret Vault refuses stays Errored, which kstatus reads as InProgress, so the release mustn't wait for it, see
@@ -111,6 +122,11 @@ check "the PushSecrets are post-install and post-upgrade hooks the release doesn
     '[.[] | select(.kind == "PushSecret") | .metadata.annotations] == [{"helm.sh/hook": "post-install,post-upgrade", "helm.sh/hook-delete-policy": "before-hook-creation", "meta.helm.sh/release-name": "grafana", "meta.helm.sh/release-namespace": "grafana"}]' "${t}"
 check "no PushSecret anywhere in the chart is a release object" \
     '[.[] | select(.kind == "PushSecret" and (.metadata.annotations."helm.sh/hook" // "") == "")] == []' "${work}/on-all.yaml"
+helm template grafana "${CHART}" --namespace grafana -f "${work}/on.yaml" --set 'serviceAccountTokens.accounts[0].remoteKey=' |
+    yq 'select(.metadata.labels."app.kubernetes.io/component" == "service-account-tokens")' >"${work}/no-push.yaml"
+check "no remoteKey: no PushSecret, no cleanup Job and no delete in the Role" \
+    '([.[] | select(.kind == "PushSecret" or .metadata.name == "grafana-sa-tokens-cleanup")] == []) and ([.[] | select(.kind == "Role") | .rules[] | select(.verbs | index("delete"))] == [])' \
+    "${work}/no-push.yaml"
 helm template grafana "${CHART}" --namespace grafana -f "${work}/on.yaml" --set grafana.admin.existingSecret= \
     --set global.corp.mirrorRegistry=mirror.example.com --set global.corp.imagePullSecretName=pull |
     yq 'select(.kind == "CronJob")' >"${work}/corp.yaml"
@@ -171,8 +187,109 @@ if "${KUBECONFORM}" -strict "${locations[@]}" "${work}/bad.yaml" >/dev/null 2>&1
     fail "kubeconform accepted a PushSecret with a misspelt field"
 fi
 
-echo "--- files/service-account-tokens.py against Grafana ${GRAFANA_VERSION} and a stub Kubernetes API"
 python3 -I -m py_compile "${SCRIPT}" || fail "the script doesn't compile"
+
+echo "--- files/service-account-tokens.py's DELETE_PUSHSECRETS mode, the pre-delete hook, against a stub Kubernetes API"
+# The stub: the PushSecrets of namespace grafana in pushsecrets.json, each name to the status a DELETE replies with,
+# 200 deletes it, and every request it gets in requests.log. It only accepts the ServiceAccount token in kube-token
+delete_port=18444
+cat >"${work}/delete_stub.py" <<'STUB'
+import json, pathlib, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+state, requests = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+prefix = "/apis/external-secrets.io/v1alpha1/namespaces/grafana/pushsecrets/"
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status):
+        raw = json.dumps({"kind": "Status", "code": status}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_any(self):
+        with requests.open("a") as f:
+            f.write(f"{self.command} {self.path}\n")
+        if self.headers.get("Authorization") != "Bearer test-sa-token":
+            return self.reply(401)
+        if self.command != "DELETE" or not self.path.startswith(prefix):
+            return self.reply(404)
+        name = self.path[len(prefix):]
+        pushsecrets = json.loads(state.read_text())
+        status = pushsecrets.get(name, 404)
+        if status == 200:
+            del pushsecrets[name]
+            state.write_text(json.dumps(pushsecrets))
+        return self.reply(status)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = handle_any
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+STUB
+echo -n test-sa-token >"${work}/kube-token"
+echo '{"claude-grafana-viewer-token": 200, "broken": 500}' >"${work}/pushsecrets.json"
+: >"${work}/requests.log"
+python3 -I "${work}/delete_stub.py" "${delete_port}" "${work}/pushsecrets.json" "${work}/requests.log" &
+pids+=("$!")
+for _ in $(seq 50); do
+    curl -s -o /dev/null -H 'Authorization: Bearer ready' "http://127.0.0.1:${delete_port}/ready" && break
+    sleep 0.1
+done
+: >"${work}/requests.log"
+delete_run=0
+# delete_script <DELETE_PUSHSECRETS> <environment>..., it must exit 0, its output in ${work}/delete-<n>.log
+function delete_script() {
+    local names="$1" code=0
+    shift
+    delete_run=$((delete_run + 1))
+    env -i PATH="${PATH}" NAMESPACE=grafana DELETE_PUSHSECRETS="${names}" KUBERNETES_API="http://127.0.0.1:${delete_port}" \
+        KUBERNETES_TOKEN_FILE="${work}/kube-token" KUBERNETES_CA_FILE= "$@" \
+        python3 -I "${SCRIPT}" >"${work}/delete-${delete_run}.log" 2>&1 || code=$?
+    if [[ "${code}" != 0 ]]; then
+        fail "delete run ${delete_run}: exited ${code}, not 0"
+        cat "${work}/delete-${delete_run}.log" >&2
+    fi
+}
+# delete_log_has <description> <text the last run's output contains>
+function delete_log_has() {
+    if grep -qF "$2" "${work}/delete-${delete_run}.log"; then
+        echo "ok: $1"
+    else
+        fail "$1: no '$2' in: $(cat "${work}/delete-${delete_run}.log")"
+    fi
+}
+delete_script '["claude-grafana-viewer-token", "gone", "broken"]'
+delete_log_has "it deletes a PushSecret" "PushSecret claude-grafana-viewer-token: deleted"
+delete_log_has "a PushSecret already gone, a 404, is fine" "PushSecret gone: already gone"
+delete_log_has "a 500 leaves the PushSecret, and it carries on" "PushSecret broken: couldn't delete it, leaving it: DELETE"
+prefix="DELETE /apis/external-secrets.io/v1alpha1/namespaces/grafana/pushsecrets"
+if [[ "$(cat "${work}/requests.log")" == "${prefix}/claude-grafana-viewer-token"$'\n'"${prefix}/gone"$'\n'"${prefix}/broken" ]]; then
+    echo "ok: one DELETE per PushSecret, and nothing else"
+else
+    fail "the requests: $(cat "${work}/requests.log")"
+fi
+if [[ "$(jq -c . "${work}/pushsecrets.json")" == '{"broken":500}' ]]; then
+    echo "ok: the deleted PushSecret is gone"
+else
+    fail "the PushSecrets left: $(cat "${work}/pushsecrets.json")"
+fi
+echo -n wrong >"${work}/kube-token"
+delete_script '["broken"]'
+delete_log_has "a refused token, a 401, leaves it, and exits 0" "HTTP 401"
+echo -n test-sa-token >"${work}/kube-token"
+delete_script '["broken"]' KUBERNETES_API=http://127.0.0.1:1
+delete_log_has "an unreachable API leaves it, and exits 0" "PushSecret broken: couldn't delete it, leaving it"
+delete_script 'not json'
+delete_log_has "invalid input leaves them, and exits 0" "Can't delete the PushSecrets, leaving them"
+delete_script '["broken"]' KUBERNETES_TOKEN_FILE="${work}/no-such-file"
+delete_log_has "no ServiceAccount token leaves it, and exits 0" "PushSecret broken: couldn't delete it, leaving it"
+
+echo "--- files/service-account-tokens.py against Grafana ${GRAFANA_VERSION} and a stub Kubernetes API"
 case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) arch="$(uname -m)" ;; esac
 curl -sSfL -o "${work}/grafana.tar.gz" "https://dl.grafana.com/oss/release/grafana-${GRAFANA_VERSION}.linux-${arch}.tar.gz"
 echo "$(curl -sSfL "https://dl.grafana.com/oss/release/grafana-${GRAFANA_VERSION}.linux-${arch}.tar.gz.sha256")  ${work}/grafana.tar.gz" |
