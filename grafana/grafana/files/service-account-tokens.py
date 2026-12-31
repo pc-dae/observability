@@ -8,6 +8,10 @@ README.md. Python's standard library only, so it runs on the python image as it 
 - otherwise creates a token, writes it to the Secret, and deletes the account's other tokens
 It never prints a token. It is idempotent, running it again changes nothing while the tokens work.
 
+With DELETE_PUSHSECRETS set it does none of that, and instead deletes the chart's PushSecrets, the Helm pre-delete hook,
+as Helm doesn't delete hook objects on uninstall. It's best effort: it exits 0 whatever happens, as a failed pre-delete
+hook leaves the release unable to uninstall, which is worse than a leftover PushSecret.
+
 Environment:
   GRAFANA_URL          Grafana's URL, e.g. http://grafana.grafana.svc
   GRAFANA_ADMIN_USER, GRAFANA_ADMIN_PASSWORD
@@ -20,6 +24,8 @@ Environment:
   KUBERNETES_API       the Kubernetes API's URL, default https://kubernetes.default.svc
   KUBERNETES_TOKEN_FILE, KUBERNETES_CA_FILE
                        the ServiceAccount's token and CA, default the pod's. KUBERNETES_CA_FILE "" for an http API
+  DELETE_PUSHSECRETS   JSON list of the names of the PushSecrets, external-secrets.io/v1alpha1, in NAMESPACE to delete,
+                       instead of making the tokens. GRAFANA_URL and ACCOUNTS aren't needed then
 """
 
 import base64
@@ -108,16 +114,33 @@ class Grafana:
 
 class Kubernetes:
     def __init__(self, api, namespace, token_file, ca_file):
-        self.base = f"{api.rstrip('/')}/api/v1/namespaces/{urllib.parse.quote(namespace)}/secrets"
+        self.api = api.rstrip("/")
+        self.namespace = urllib.parse.quote(namespace)
+        self.base = f"{self.api}/api/v1/namespaces/{self.namespace}/secrets"
         self.token_file = token_file
         self.context = ssl.create_default_context(cafile=ca_file) if ca_file else None
 
-    def call(self, method, path, body=None, content_type=None):
+    def call_url(self, method, url, body=None, content_type=None):
         with open(self.token_file) as f:  # the projected token is refreshed, so it is read each time
             headers = {"Authorization": f"Bearer {f.read().strip()}"}
         if content_type:
             headers["Content-Type"] = content_type
-        return request(method, self.base + path, headers, body, self.context)[1]
+        return request(method, url, headers, body, self.context)[1]
+
+    def call(self, method, path, body=None, content_type=None):
+        return self.call_url(method, self.base + path, body, content_type)
+
+    def delete_pushsecret(self, name):
+        """Deletes the PushSecret name, returns False when it was already gone."""
+        url = (f"{self.api}/apis/external-secrets.io/v1alpha1/namespaces/{self.namespace}/pushsecrets/"
+               f"{urllib.parse.quote(name)}")
+        try:
+            self.call_url("DELETE", url)
+        except HTTPError as e:
+            if e.status == 404:
+                return False
+            raise
+        return True
 
     def secret_value(self, name, key):
         try:
@@ -198,7 +221,36 @@ def reconcile(grafana, kubernetes, account):
             log(f"{name}: deleted old token {old.get('name')}")
 
 
+def kubernetes_client():
+    return Kubernetes(os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc"), os.environ["NAMESPACE"],
+                      os.environ.get("KUBERNETES_TOKEN_FILE", f"{SA_DIR}/token"),
+                      os.environ.get("KUBERNETES_CA_FILE", f"{SA_DIR}/ca.crt"))
+
+
+def delete_pushsecrets(names_json):
+    """The pre-delete hook: deletes each PushSecret, and exits 0 whatever happens, so it never blocks the uninstall."""
+    try:
+        names = json.loads(names_json)
+        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+            raise ValueError("not a list of names")
+        kubernetes = kubernetes_client()
+    except (KeyError, OSError, ValueError) as e:
+        log(f"Can't delete the PushSecrets, leaving them: {e!r}")
+        return 0
+    for name in names:
+        try:
+            if kubernetes.delete_pushsecret(name):
+                log(f"PushSecret {name}: deleted")
+            else:
+                log(f"PushSecret {name}: already gone")
+        except (HTTPError, OSError, ValueError) as e:
+            log(f"PushSecret {name}: couldn't delete it, leaving it: {e}")
+    return 0
+
+
 def main():
+    if os.environ.get("DELETE_PUSHSECRETS"):
+        return delete_pushsecrets(os.environ["DELETE_PUSHSECRETS"])
     accounts = json.loads(os.environ.get("ACCOUNTS") or "[]")
     for account in accounts:
         missing = [k for k in ("name", "secretName", "secretKey") if not account.get(k)]
@@ -213,9 +265,7 @@ def main():
             log("Leaving the tokens to the next run")
             return 0
         return 1
-    kubernetes = Kubernetes(os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc"), os.environ["NAMESPACE"],
-                            os.environ.get("KUBERNETES_TOKEN_FILE", f"{SA_DIR}/token"),
-                            os.environ.get("KUBERNETES_CA_FILE", f"{SA_DIR}/ca.crt"))
+    kubernetes = kubernetes_client()
     failed = 0
     for account in accounts:
         try:
