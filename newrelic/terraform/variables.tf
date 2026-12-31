@@ -81,8 +81,8 @@ variable "apm" {
 variable "alerts" {
   description = <<-EOT
     The alert conditions, the New Relic equivalents of the grafana chart's alerting.rules. disabled names conditions to
-    leave out, e.g. ["KubeJobFailed"], from every source. resources are the CPU and memory thresholds, as the grafana
-    chart's alerting.rules.resources: percent, a whole number from 1 to 100, and duration, how many seconds the usage
+    leave out, e.g. ["KubeJobFailed"], from every source. resources are the CPU, memory and node disk thresholds, as the grafana
+    chart's alerting.rules.resources, which has no nodeDisk: percent, a whole number from 1 to 100, and duration, how many seconds the usage
     must be above it. logs are the log conditions' thresholds, as alerting.rules.logs
   EOT
   type = object({
@@ -94,6 +94,8 @@ variable "alerts" {
       containerMemory = optional(object({ percent = optional(number, 70), duration = optional(number, 60) }), {})
       nodeCPU         = optional(object({ percent = optional(number, 75), duration = optional(number, 60) }), {})
       nodeMemory      = optional(object({ percent = optional(number, 70), duration = optional(number, 60) }), {})
+      # KubeNodeDiskFillingUp, which the grafana chart has no rule for
+      nodeDisk = optional(object({ percent = optional(number, 85), duration = optional(number, 300) }), {})
     }), {})
     # KubePodLogErrors and KubePodLogWarnings: more than count lines in each window seconds, for duration seconds
     logs = optional(object({
