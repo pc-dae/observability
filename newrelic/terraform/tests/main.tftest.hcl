@@ -14,6 +14,10 @@ variables {
 
 run "defaults" {
   assert {
+    condition     = length(local.app_log_conditions["nr-agent"]) == 0 && length(local.app_log_conditions["otel"]) == 0
+    error_message = "alerts.appLogs is empty by default, so there are no app log conditions"
+  }
+  assert {
     condition     = length([for k in keys(newrelic_nrql_alert_condition.this) : k if startswith(k, "nr-agent/")]) == 25
     error_message = "the defaults should make the 25 nr-agent conditions"
   }
@@ -424,6 +428,130 @@ run "bad_log_window" {
   command = plan
   variables {
     alerts = { logs = { warnings = { window = 300, duration = 400 } } }
+  }
+  expect_failures = [var.alerts]
+}
+
+# The apps' log conditions, as newrelic/flux/terraform.yaml sets them for the Claude orchestrator
+run "app_logs" {
+  variables {
+    sources = ["nr-agent", "otel"]
+    alerts = { appLogs = [
+      { name = "ClaudeOrchestrator", namespace = "claude-orchestrator", runbook = "https://example.com/runbook" },
+      { name = "Other", namespace = "other" },
+    ] }
+  }
+  assert {
+    condition = toset([for k in keys(newrelic_nrql_alert_condition.this) : k if strcontains(k, "ClaudeOrchestrator") || strcontains(k, "/Other")]) == toset([
+      "nr-agent/ClaudeOrchestratorErrors", "nr-agent/ClaudeOrchestratorTracebacks", "nr-agent/OtherErrors", "nr-agent/OtherTracebacks",
+      "otel/ClaudeOrchestratorErrors", "otel/ClaudeOrchestratorTracebacks", "otel/OtherErrors", "otel/OtherTracebacks",
+    ])
+    error_message = "each app should have an Errors and a Tracebacks condition for each source"
+  }
+  assert {
+    condition     = length([for k in keys(newrelic_nrql_alert_condition.this) : k if startswith(k, "nr-agent/")]) == 29
+    error_message = "the apps' conditions should be added to the 25 nr-agent conditions"
+  }
+  assert {
+    condition = (
+      newrelic_nrql_alert_condition.this["nr-agent/ClaudeOrchestratorErrors"].nrql[0].query == "FROM Log SELECT count(*) WHERE namespace_name = 'claude-orchestrator' AND (upper(level) IN ('ERROR', 'CRITICAL') OR message RLIKE r'\\S+ \\S+ (ERROR|CRITICAL) .*' OR message RLIKE r'(?s)\\{.*\"level\":\\s*\"(ERROR|CRITICAL)\".*') FACET cluster_name, namespace_name, pod_name, container_name"
+      && newrelic_nrql_alert_condition.this["nr-agent/ClaudeOrchestratorTracebacks"].nrql[0].query == "FROM Log SELECT count(*) WHERE namespace_name = 'claude-orchestrator' AND (exception IS NOT NULL OR message LIKE 'Traceback (most recent call last)%' OR message RLIKE r'(?s)\\{.*\"exception\":\\s*\".*') FACET cluster_name, namespace_name, pod_name, container_name"
+    )
+    error_message = "the nr-agent app conditions should match the app's namespace's ERROR and CRITICAL lines, and its tracebacks, in JSON and text"
+  }
+  assert {
+    condition = (
+      strcontains(newrelic_nrql_alert_condition.this["otel/ClaudeOrchestratorErrors"].nrql[0].query, "WHERE k8s.namespace.name = 'claude-orchestrator' AND (upper(severity.text) IN ('ERROR', 'CRITICAL')")
+      && endswith(newrelic_nrql_alert_condition.this["otel/ClaudeOrchestratorTracebacks"].nrql[0].query, "FACET k8s.cluster.name, k8s.namespace.name, k8s.pod.name, k8s.container.name")
+    )
+    error_message = "the otel app conditions should use the OTLP attributes"
+  }
+  assert {
+    condition     = local.conditions["nr-agent/ClaudeOrchestratorErrors"].policy == "logs" && local.conditions["otel/ClaudeOrchestratorErrors"].policy == "otel-kubernetes"
+    error_message = "the app conditions should be in their source's log policy, so they are routed by its cluster attribute"
+  }
+  assert {
+    condition = alltrue([for k in ["nr-agent/ClaudeOrchestratorErrors", "nr-agent/ClaudeOrchestratorTracebacks", "otel/OtherTracebacks"] : (
+      newrelic_nrql_alert_condition.this[k].aggregation_window == 300
+      && newrelic_nrql_alert_condition.this[k].warning[0].operator == "above"
+      && newrelic_nrql_alert_condition.this[k].warning[0].threshold == 0
+      && newrelic_nrql_alert_condition.this[k].warning[0].threshold_duration == 300
+      && newrelic_nrql_alert_condition.this[k].warning[0].threshold_occurrences == "at_least_once"
+      && length(newrelic_nrql_alert_condition.this[k].critical) == 0
+      && newrelic_nrql_alert_condition.this[k].close_violations_on_expiration
+    )])
+    error_message = "the app conditions should be warnings on one line in a 5 minute window"
+  }
+  assert {
+    condition     = newrelic_nrql_alert_condition.this["nr-agent/ClaudeOrchestratorErrors"].runbook_url == "https://example.com/runbook" && newrelic_nrql_alert_condition.this["nr-agent/OtherErrors"].runbook_url == "https://github.com/pc-dae/observability/blob/main/newrelic/terraform/README.md#app-log-conditions"
+    error_message = "the app conditions should use the app's runbook, or the README's App log conditions"
+  }
+  # RLIKE matches the whole line, so the patterns are anchored here. The text lines are Python logging's default
+  # asctime, as the orchestrator logs before image 0.20.0, the JSON ones its LOG_FORMAT=json
+  assert {
+    condition = alltrue([for l in [
+      "2026-12-31 17:35:45,971 ERROR claude_orchestrator: poll failed",
+      "2026-12-31 17:35:45,971 CRITICAL claude_orchestrator.merge: gave up",
+      ] : can(regex("^(?:${local.app_log_patterns.text_error})$", l))]) && !anytrue([for l in [
+      "2026-12-31 17:35:45,971 INFO claude_orchestrator: no ERROR here",
+      "2026-12-31 17:35:45,971 WARNING claude_orchestrator: retrying",
+      "ERROR at the start",
+    ] : can(regex("^(?:${local.app_log_patterns.text_error})$", l))])
+    error_message = "the text error pattern should match Python logging's ERROR and CRITICAL lines, and no others"
+  }
+  assert {
+    condition = (
+      can(regex("^(?:${local.app_log_patterns.json_error})$", "{\"time\": \"2027-01-01T10:00:00Z\", \"level\": \"ERROR\", \"event\": \"poll_exception\", \"message\": \"poll failed\"}"))
+      && !can(regex("^(?:${local.app_log_patterns.json_error})$", "{\"level\": \"WARNING\", \"message\": \"an ERROR retried\"}"))
+      && can(regex("^(?:${local.app_log_patterns.json_exception})$", "{\"level\": \"ERROR\", \"exception\": \"Traceback (most recent call last):\\n  File x\"}"))
+      && !can(regex("^(?:${local.app_log_patterns.json_exception})$", "{\"level\": \"ERROR\", \"exception\": null}"))
+    )
+    error_message = "the JSON patterns should match a line whose level is ERROR, or that has an exception"
+  }
+  assert {
+    condition     = newrelic_nrql_alert_condition.this["nr-agent/ClaudeOrchestratorErrors"].title_template == "ClaudeOrchestrator logged an error."
+    error_message = "the app conditions' issue titles should name the app"
+  }
+}
+
+run "app_logs_disabled" {
+  variables {
+    alerts = { appLogs = [{ name = "ClaudeOrchestrator", namespace = "claude-orchestrator" }], disabled = ["ClaudeOrchestratorTracebacks"] }
+  }
+  assert {
+    condition     = contains(keys(newrelic_nrql_alert_condition.this), "nr-agent/ClaudeOrchestratorErrors") && !contains(keys(newrelic_nrql_alert_condition.this), "nr-agent/ClaudeOrchestratorTracebacks")
+    error_message = "alerts.disabled should leave out an app's condition"
+  }
+}
+
+run "app_logs_collides_with_built_in" {
+  command = plan
+  variables {
+    alerts = { appLogs = [{ name = "KubePodLog", namespace = "a" }] }
+  }
+  expect_failures = [terraform_data.app_logs]
+}
+
+run "bad_app_logs_name" {
+  command = plan
+  variables {
+    alerts = { appLogs = [{ name = "claude orchestrator", namespace = "claude-orchestrator" }] }
+  }
+  expect_failures = [var.alerts]
+}
+
+run "bad_app_logs_namespace" {
+  command = plan
+  variables {
+    alerts = { appLogs = [{ name = "ClaudeOrchestrator", namespace = "x' OR 1=1" }] }
+  }
+  expect_failures = [var.alerts]
+}
+
+run "duplicate_app_logs" {
+  command = plan
+  variables {
+    alerts = { appLogs = [{ name = "App", namespace = "a" }, { name = "App", namespace = "b" }] }
   }
   expect_failures = [var.alerts]
 }

@@ -1,5 +1,5 @@
 > **Classification:** Internal
-> **Document Status:** Draft v0.2
+> **Document Status:** Draft v0.4
 > **Review Status:** Unreviewed AI output
 
 # New Relic dashboards and alerts
@@ -113,6 +113,28 @@ logs:
 ```
 
 Each namespace added sends all its lines but debug and trace ones to New Relic, so check the ingest it adds, see [Sending less data](../README.md#sending-less-data). Flux's own failures also reach GitHub as Flux alerts and through `FluxReconciliationFailure`, without its logs.
+
+### App log conditions
+
+`KubePodLogErrors` needs more than 10 error lines in 5 minutes, for 5 minutes, but one error from some apps matters on its own. For each app in `alerts.appLogs`, a `name` and a `namespace`, each source gets two warning conditions on that namespace's `Log` lines. They're in the source's log policy, **Kubernetes logs** for `nr-agent` and **Kubernetes (otel)** for `otel`, so they're routed by the cluster like `KubePodLogErrors`:
+
+- **`<name>Errors`** fires on one `ERROR` or `CRITICAL` line in a 5 minute window. That's the line's `level` attribute, or `severity.text` for `otel`, when it has one, e.g. from a JSON line New Relic parsed, or the level in Python logging's default text format, `<date> <time>,<ms> ERROR <logger>: <message>`, or in a JSON line's `"level"`.
+- **`<name>Tracebacks`** fires on one traceback in a 5 minute window: a line with an `exception` attribute, a JSON line's `"exception"`, or a text-format line starting with `Traceback (most recent call last)`.
+
+Both are faceted by the cluster, namespace, pod and container, so each container gets its own incident. The incident closes once a window has no matching lines, about 10 minutes after the last one, and the alerts workflow then closes its issue. Each app's `runbook` is the runbook URL, this section by default. An app's name can't make a built-in condition's name, e.g. `KubePodLog` would make `KubePodLogErrors`; the plan fails if it does. Leave a condition out with `alerts.disabled`, e.g. `["ClaudeOrchestratorTracebacks"]`.
+
+[`../flux/terraform.yaml`](../flux/terraform.yaml) sets `alerts.appLogs` to the Claude orchestration server. On a cluster that doesn't run it, the conditions have no lines to match, so they never fire.
+
+#### The Claude orchestrator
+
+`ClaudeOrchestratorErrors` and `ClaudeOrchestratorTracebacks` cover the Claude orchestration server, the `claude-orchestrator` app in the `claude-orchestrator` namespace, from pc-dae-gitops/mac-k8s. It logs an error when something unexpected happens, e.g. a poll raised an exception or a merge gave up. From image 0.20.0, it logs one JSON object per line, `LOG_FORMAT=json`, with `time`, `level`, `logger`, `message`, an `event` on warnings and errors, e.g. `poll_exception`, `merge_give_up`, `github_error` or `kube_error`, and the traceback in `exception`. Older images log text in Python logging's default format, `<date> <time>,<ms> <LEVEL> <logger>: <message>`, e.g. `2026-12-31 17:35:45,971 ERROR claude_orchestrator: poll failed`, with the traceback on the lines after it.
+
+To find the cause:
+
+1. Read its log around the time the alert fired: `kubectl logs -n claude-orchestrator statefulset/claude-orchestrator --since=1h`, or `--previous` if the pod restarted. In New Relic: `FROM Log SELECT message, event, exception WHERE namespace_name = 'claude-orchestrator' AND cluster_name = '<cluster>' SINCE '<time it fired>' LIMIT 100`.
+2. Group the error and warning lines by `event`, e.g. `kubectl logs -n claude-orchestrator statefulset/claude-orchestrator --since=1h | jq -r 'select(.level == "ERROR" or .level == "WARNING") | .event' | sort | uniq -c`, to see whether it's one failure or many, and when it started.
+3. Find the code that logs the `event` or message, and the line in `exception`'s traceback, in pc-dae-gitops/mac-k8s's [`images/claude-orchestrator`](https://github.com/pc-dae-gitops/mac-k8s/tree/main/images/claude-orchestrator). Check what it was calling at the time, e.g. GitHub's API status or the cluster's API server for `github_error` and `kube_error`.
+4. If it's a bug in the orchestrator, fix it in pc-dae-gitops/mac-k8s, or raise an issue there. If it was a one-off, e.g. GitHub was briefly unavailable, say so on the alert's issue.
 
 ### Flux and External Secrets
 
@@ -239,7 +261,7 @@ The state is local, in `terraform.tfstate`, which git ignores.
 | `sources` | `["nr-agent"]` | The Kubernetes data, `nr-agent`, `otel` or both, see [Sources](#sources) |
 | `synthetic` | `false` | Create the synthetic prober's conditions and dashboard |
 | `dashboards_enabled` | `true` | Create the dashboards |
-| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `resources`' `containerCPU`, `containerMemory`, `nodeCPU`, `nodeMemory` and `nodeDisk`, each with a `percent` and a `duration` in seconds, a multiple of 60, and `logs`' `errors` and `warnings`, each with a `count`, a `window` in seconds, a multiple of 60, and a `duration`, a multiple of its window |
+| `alerts` | see [`variables.tf`](variables.tf) | `enabled`, `disabled`, `runbookBaseUrl`, `resources`' `containerCPU`, `containerMemory`, `nodeCPU`, `nodeMemory` and `nodeDisk`, each with a `percent` and a `duration` in seconds, a multiple of 60, `logs`' `errors` and `warnings`, each with a `count`, a `window` in seconds, a multiple of 60, and a `duration`, a multiple of its window, and `appLogs`, a list of apps, each with a `name`, a `namespace` and an optional `runbook`, see [App log conditions](#app-log-conditions) |
 | `apm` | see [`variables.tf`](variables.tf) | `enabled`, `apps`, `errorRate`'s `percent`, `responseTime`'s `seconds` and `throughput`'s `perMinute`, each with a `duration` in seconds, a multiple of 60 |
 | `github` | off | `enabled`, `apiUrl`, `eventType`, `repositories` (each with a `name`, a `repository` and its `clusters`) and `default` |
 | `github_token` | `""` | The token for `repository_dispatch`, sensitive |
@@ -248,9 +270,9 @@ The state is local, in `terraform.tfstate`, which git ignores.
 
 `bin/ci-newrelic.sh` runs these checks in CI whenever `newrelic/terraform`, `newrelic/flux` or the script changes:
 
-- `tofu fmt`, `validate` and `tofu test`, with OpenTofu 1.12.1, the version tofu-controller 0.16.5's runner has. [`tests/main.tftest.hcl`](tests/main.tftest.hcl) mocks the New Relic provider. It checks the conditions, policies, dashboards and workflows that each `sources` choice, both sources, `apm`, `synthetic` and the thresholds make, the routes' cluster tags, and that the validations reject bad values.
+- `tofu fmt`, `validate` and `tofu test`, with OpenTofu 1.12.1, the version tofu-controller 0.16.5's runner has. [`tests/main.tftest.hcl`](tests/main.tftest.hcl) mocks the New Relic provider. It checks the conditions, policies, dashboards and workflows that each `sources` choice, both sources, `apm`, `synthetic` and the thresholds make, the routes' cluster tags, the apps' log conditions, and that the validations reject bad values.
 - [`tests/payload`](tests/payload/payload.test.mjs) renders the payload template with Handlebars and New Relic's `json`, `escape` and `eq` helpers, for firing, resolved and untagged issues, and for each source's tags, nr-agent's, its logs', the Flux conditions' and the APM conditions'. It checks that the result is the event `alert_issues.py` reads, with the `cluster`, `namespace` and `pod` labels.
-- It renders [`../flux`](../flux) and validates it with kubeconform, against tofu-controller's and External Secrets Operator's CRDs, and checks the `sources` and `synthetic` defaults it substitutes.
+- It renders [`../flux`](../flux) and validates it with kubeconform, against tofu-controller's and External Secrets Operator's CRDs, checks the `sources` and `synthetic` defaults it substitutes, and that each `alerts.appLogs` runbook that links to this README links to a heading in it.
 
 `bin/ci-nr-agent.sh` checks that nr-agent's nri-prometheus scrapes only kube-state-metrics, for the two status metrics.
 
@@ -263,6 +285,7 @@ Run it locally with `bin/ci-newrelic.sh`.
 - **`tags.namespace`** is the APM conditions' second facet. If New Relic doesn't add the Java agent's labels to the `Transaction` events, it's empty, and the APM issues have no `namespace` label, only `appName`.
 - **Log levels** in lines that aren't JSON are found with a regular expression, as nr-agent's low data mode sends no level. A line with the word error between spaces, e.g. ` no error found `, counts as an error line.
 - **Both sources** open two issues for each problem both see, one from each.
+- **The app log conditions on `otel`** match a JSON line's level and exception in `message` when New Relic hasn't parsed the line into attributes. No otel logs reach New Relic account 8638414 yet, so they haven't been checked against otel's data. The `nr-agent` ones were, see IDR-025.
 - `otel`'s `KubeContainerMemoryHigh` divides cAdvisor's working set by kube-state-metrics' memory limit. That only works if both metrics have the same `k8s.*` attributes in New Relic.
 
 ## AI Generation Disclosure
@@ -273,8 +296,8 @@ Run it locally with `bin/ci-newrelic.sh`.
 | AI Model | Claude Opus 5.5 (`claude-opus-5-5`) |
 | AI Platform | Claude Code, in the repository's Claude agent GitHub Actions workflow |
 | Human Accountable | Paul Carlton, to confirm on review |
-| Date of Generation | 23 December 2026, revised 30 and 31 December 2026 |
-| Document Status | Draft v0.3 |
+| Date of Generation | 23 December 2026, revised 30 and 31 December 2026 and 1 January 2027 |
+| Document Status | Draft v0.4 |
 | Review Status | Unreviewed AI output |
 | Classification | Internal |
 | Intended Audience and Distribution Scope | The observability platform's maintainers, internal only |
@@ -287,6 +310,8 @@ Run it locally with `bin/ci-newrelic.sh`.
 | --- | --- | --- | --- | --- | --- | --- |
 | IDR-001 | pc-dae/observability issue #69, New Relic alert conditions and dashboards on nr-agent's data, and Paul Carlton's comment asking for nr-agent, otel or both | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405, and Paul Carlton | 30 December 2026 | Internal | The requirements for the sources, nr-agent conditions, logs, Flux, APM and dashboards |
 | IDR-022 | pc-dae/observability issue #71, New Relic node disk and logs-missing alert conditions | Conversation | Claude agent, for pc-dae-gitops/aws-eks-voters#405 | 31 December 2026 | Internal | The requirements for `KubeNodeDiskFillingUp` and `KubernetesLogsMissing` |
+| IDR-024 | pc-dae/observability issue #77, New Relic alerts on the Claude orchestrator's errors and tracebacks, raised for pc-dae-gitops/mac-k8s#252 | Conversation | Claude agent, for pc-dae-gitops/mac-k8s#252 | 1 January 2027 | Internal | The requirements for the app log conditions and the orchestrator's runbook |
+| IDR-025 | NRQL queries on New Relic account 8638414, the `claude-orchestrator` namespace's `Log` lines and attributes | Query results | New Relic, read-only | 1 January 2027 | Internal | Checked the app log conditions' queries are valid and match only the orchestrator's one real error and its traceback in the last 7 days |
 | IDR-002 | pc-dae/observability issue #33, New Relic Dashboards and Alerts | Conversation | Paul Carlton | 23 December 2026 | Internal | The original requirements |
 | IDR-003 | `grafana/grafana/files/kubernetes-alert-rules.yaml` and `values.yaml` `alerting.rules` | Source code | pc-dae/observability | 23 December 2026 | Internal | The rules the conditions copy, and their thresholds |
 | IDR-004 | `grafana/README.md`, Alerts to GitHub, and `files/github-dispatch-payload.tmpl` | Documentation | pc-dae/observability | 23 December 2026 | Internal | Grafana's GitHub contact points, which the notifications copy |

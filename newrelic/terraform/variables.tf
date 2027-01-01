@@ -83,7 +83,8 @@ variable "alerts" {
     The alert conditions, the New Relic equivalents of the grafana chart's alerting.rules. disabled names conditions to
     leave out, e.g. ["KubeJobFailed"], from every source. resources are the CPU, memory and node disk thresholds, as the grafana
     chart's alerting.rules.resources, which has no nodeDisk: percent, a whole number from 1 to 100, and duration, how many seconds the usage
-    must be above it. logs are the log conditions' thresholds, as alerting.rules.logs
+    must be above it. logs are the log conditions' thresholds, as alerting.rules.logs. appLogs are the apps, each a name and a
+    namespace, that get their own log conditions, which fire on a single error or traceback
   EOT
   type = object({
     enabled        = optional(bool, true)
@@ -102,6 +103,13 @@ variable "alerts" {
       errors   = optional(object({ count = optional(number, 10), window = optional(number, 300), duration = optional(number, 300) }), {})
       warnings = optional(object({ count = optional(number, 100), window = optional(number, 300), duration = optional(number, 900) }), {})
     }), {})
+    # An <name>Errors and a <name>Tracebacks condition on each app's namespace, which fire on one ERROR or CRITICAL
+    # line, or one traceback, in 5 minutes, see README.md's App log conditions
+    appLogs = optional(list(object({
+      name      = string
+      namespace = string
+      runbook   = optional(string, "https://github.com/pc-dae/observability/blob/main/newrelic/terraform/README.md#app-log-conditions")
+    })), [])
   })
   default = {}
 
@@ -120,6 +128,14 @@ variable "alerts" {
       for l in values(var.alerts.logs) : l.window >= 60 && l.window % 60 == 0 && l.duration >= l.window && l.duration % l.window == 0 && l.count >= 0
     ])
     error_message = "alerts.logs windows must be multiples of 60 seconds, and durations multiples of their window."
+  }
+  validation {
+    condition     = alltrue([for a in var.alerts.appLogs : can(regex("^[A-Z][A-Za-z0-9]*$", a.name)) && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", a.namespace))])
+    error_message = "alerts.appLogs names must be PascalCase letters and digits, e.g. ClaudeOrchestrator, and namespaces Kubernetes namespace names."
+  }
+  validation {
+    condition     = length(distinct([for a in var.alerts.appLogs : a.name])) == length(var.alerts.appLogs)
+    error_message = "alerts.appLogs names must be unique."
   }
 }
 

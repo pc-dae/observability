@@ -33,6 +33,69 @@ locals {
     warnings = "message RLIKE r'(?is).*(level=|\"level\":\\s*\"|\\[|\\s|^)(warn|warning)(\\]|\"|\\s|$).*'"
   }
 
+  # The apps' log conditions, var.alerts.appLogs: an Errors and a Tracebacks condition for each app, on its namespace's
+  # lines, which fire on a single line, where KubePodLogErrors needs more than alerts.logs.errors.count. They match
+  # Python's logging, a JSON line's level, ERROR or CRITICAL, or its exception, which New Relic parses into attributes,
+  # or the text format of logging's default asctime, <date> <time>,<ms> <LEVEL> <logger>: <message>, e.g.
+  # 2026-12-31 17:35:45,971 ERROR claude_orchestrator: poll failed, whose traceback is a line of its own. The JSON
+  # patterns on message are for a source that doesn't parse the line, e.g. otel's OTLP logs. RLIKE matches the whole
+  # line, so each pattern must match all of it. tests/main.tftest.hcl checks them against sample lines with regex(),
+  # which is RE2, as RLIKE is
+  app_log_patterns = {
+    text_error     = "\\S+ \\S+ (ERROR|CRITICAL) .*"
+    json_error     = "(?s)\\{.*\"level\":\\s*\"(ERROR|CRITICAL)\".*"
+    json_exception = "(?s)\\{.*\"exception\":\\s*\".*"
+  }
+  app_log_match = {
+    errors     = "message RLIKE r'${local.app_log_patterns.text_error}' OR message RLIKE r'${local.app_log_patterns.json_error}'"
+    tracebacks = "message LIKE 'Traceback (most recent call last)%' OR message RLIKE r'${local.app_log_patterns.json_exception}'"
+  }
+  # Each source's log attributes and the policy its log conditions are in
+  app_log_sources = {
+    nr-agent = {
+      policy    = "logs"
+      namespace = "namespace_name"
+      level     = "level"
+      facet     = "cluster_name, namespace_name, pod_name, container_name"
+    }
+    otel = {
+      policy    = "otel-kubernetes"
+      namespace = "k8s.namespace.name"
+      level     = "severity.text"
+      facet     = "k8s.cluster.name, k8s.namespace.name, k8s.pod.name, k8s.container.name"
+    }
+  }
+  app_log_conditions = {
+    for src, a in local.app_log_sources : src => merge({}, [for app in var.alerts.appLogs : {
+      "${app.name}Errors" = {
+        policy      = a.policy
+        severity    = "warning"
+        for         = 300
+        window      = 300
+        occurrences = "at_least_once"
+        nrql        = "FROM Log SELECT count(*) WHERE ${a.namespace} = '${app.namespace}' AND (upper(${a.level}) IN ('ERROR', 'CRITICAL') OR ${local.app_log_match.errors}) FACET ${a.facet}"
+        operator    = "above"
+        threshold   = 0
+        summary     = "${app.name} logged an error."
+        description = "A container in the ${app.namespace} namespace logged an ERROR or CRITICAL line in the last 5 minutes. Read its log around the time it fired, and find the cause in the app's source."
+        runbook     = app.runbook
+      }
+      "${app.name}Tracebacks" = {
+        policy      = a.policy
+        severity    = "warning"
+        for         = 300
+        window      = 300
+        occurrences = "at_least_once"
+        nrql        = "FROM Log SELECT count(*) WHERE ${a.namespace} = '${app.namespace}' AND (exception IS NOT NULL OR ${local.app_log_match.tracebacks}) FACET ${a.facet}"
+        operator    = "above"
+        threshold   = 0
+        summary     = "${app.name} logged a traceback."
+        description = "A container in the ${app.namespace} namespace logged an exception's traceback in the last 5 minutes, an error it didn't expect. Read its log around the time it fired, and find the cause in the app's source."
+        runbook     = app.runbook
+      }
+    }]...)
+  }
+
   # The nr-agent conditions. nri-kubernetes scrapes the kubelet and kube-state-metrics every 40s, nr-agent's interval,
   # so each 60s window has a sample of each object
   nr_agent_conditions = {
@@ -672,6 +735,8 @@ locals {
   condition_set = merge(
     contains(local.sources, "nr-agent") ? { for k, c in local.nr_agent_conditions : "nr-agent/${k}" => merge(c, { name = k }) } : {},
     contains(local.sources, "otel") ? { for k, c in local.otel_conditions : "otel/${k}" => merge(c, { name = k }) } : {},
+    contains(local.sources, "nr-agent") ? { for k, c in local.app_log_conditions["nr-agent"] : "nr-agent/${k}" => merge(c, { name = k }) } : {},
+    contains(local.sources, "otel") ? { for k, c in local.app_log_conditions["otel"] : "otel/${k}" => merge(c, { name = k }) } : {},
     local.apm_enabled ? { for k, c in local.apm_conditions : "apm/${k}" => merge(c, { name = k }) } : {},
     var.synthetic ? { for k, c in local.synthetic_conditions : "synthetic/${k}" => merge(c, { name = k }) } : {},
   )
@@ -698,6 +763,22 @@ locals {
     nr-agent = "clusterName"
     logs     = "cluster_name"
     otel     = "k8s.cluster.name"
+  }
+}
+
+# Checks that no app's <name>Errors or <name>Tracebacks is a built-in condition's name, which it would replace in
+# condition_set, and share alerts.disabled with
+resource "terraform_data" "app_logs" {
+  count = length(var.alerts.appLogs) > 0 ? 1 : 0
+
+  lifecycle {
+    precondition {
+      condition = length(setintersection(
+        toset(flatten([for a in var.alerts.appLogs : ["${a.name}Errors", "${a.name}Tracebacks"]])),
+        toset(concat(keys(local.nr_agent_conditions), keys(local.otel_conditions))),
+      )) == 0
+      error_message = "alerts.appLogs names can't make a built-in condition's name, e.g. KubePodLog makes KubePodLogErrors."
+    }
   }
 }
 

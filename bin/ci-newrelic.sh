@@ -6,12 +6,13 @@
 # - renders the GitHub webhook's payload template, templates/github-payload.hbs, with Handlebars and New Relic's
 #   helpers, and checks it is the repository_dispatch event pc-dae-gitops/mac-k8s's alert-issues action reads
 # - renders newrelic/flux with kubectl kustomize, substitutes the variables the <app>-infra Kustomization does, and
-#   validates them with kubeconform against tofu-controller's and External Secrets Operator's CRDs
+#   validates them with kubeconform against tofu-controller's and External Secrets Operator's CRDs, and checks that its
+#   alerts.appLogs runbooks link to headings in newrelic/terraform/README.md
 # OpenTofu is TOFU_VERSION, the version tofu-controller TOFU_CONTROLLER_VERSION's runner image has.
 # Needs curl, jq, yq, kubectl, Node.js with npm and Python 3. Downloads OpenTofu and kubeconform unless TOFU and
 # KUBECONFORM are set to their paths.
 # Usage: bin/ci-newrelic.sh
-# Version: 1.1
+# Version: 1.2
 
 set -euo pipefail
 
@@ -111,6 +112,17 @@ yq -e 'select(.kind == "Terraform") | .spec.path == "./newrelic/terraform"' "${w
 for name in $(yq 'select(.kind == "Terraform") | .spec.vars[].name' "${work}/flux.yaml"); do
     grep -q "^variable \"${name}\"" "${TF_DIR}/variables.tf" || {
         echo "FAIL: the Terraform object sets ${name}, which newrelic/terraform/variables.tf doesn't declare" >&2
+        exit 1
+    }
+done
+
+# Each alerts.appLogs runbook that links to the Terraform's README must link to one of its headings, GitHub's anchor:
+# lower case, without punctuation but hyphens and underscores, spaces as hyphens
+anchors="$(grep -E '^#+ ' "${TF_DIR}/README.md" | sed -E 's/^#+ //' | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9 _-]//g; s/ /-/g')"
+for runbook in $(yq 'select(.kind == "Terraform") | .spec.vars[] | select(.name == "alerts") | .value.appLogs[].runbook // ""' "${work}/flux.yaml"); do
+    [[ "${runbook}" == */newrelic/terraform/README.md#* ]] || continue
+    grep -qxF "${runbook##*#}" <<<"${anchors}" || {
+        echo "FAIL: the alerts.appLogs runbook ${runbook} links to no heading in newrelic/terraform/README.md" >&2
         exit 1
     }
 done
