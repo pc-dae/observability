@@ -40,3 +40,11 @@ spec:
           - name: ${GitHubRepo}
             repository: ${GitHubOrg}/${GitHubRepo}
         default: ${GitHubRepo}
+    # The Claude orchestration server's errors and tracebacks, ClaudeOrchestratorErrors and ClaudeOrchestratorTracebacks,
+    # which fire on one line, see ../terraform/README.md's App log conditions. A cluster without it has no lines to match
+    - name: alerts
+      value:
+        appLogs:
+          - name: ClaudeOrchestrator
+            namespace: claude-orchestrator
+            runbook: https://github.com/pc-dae/observability/blob/main/newrelic/terraform/README.md#the-claude-orchestrator
