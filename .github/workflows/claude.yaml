@@ -3,7 +3,11 @@
 # human reviews and approves its pull requests, it can't merge them itself. The Claude orchestration server, the
 # claude-orchestrator app in pc-dae-gitops/aws-eks-voters, merges them once approved, so merge-on-approval is false and
 # approvals don't start the agent's merge job: the two must never both merge, see "Switching a repository's merges
-# over" in pc-dae-gitops/mac-k8s's images/claude-orchestrator/README.md
+# over" in pc-dae-gitops/mac-k8s's images/claude-orchestrator/README.md. The orchestration server also decides when the
+# agent runs, so agent runs count towards its scheduler.maxRuns and wait for its memory check on the shared cluster,
+# issue #78: the notify job sends it each event authorise allows, and it starts the agent with a workflow_dispatch of
+# this workflow, naming the event, when the cluster has room, in priority order. When it doesn't take the event, after
+# retrying for about a minute, the agent runs directly, see notify-orchestrator in mac-k8s's claude-agent.yaml
 name: Claude agent
 
 on:
@@ -15,6 +19,34 @@ on:
     types: [created]
   pull_request_review:
     types: [submitted]
+  # The orchestration server starts the agent for an event it queued. The inputs are only a reference,
+  # claude-agent.yaml's authorise reads the event from the API and authorises it again
+  workflow_dispatch:
+    inputs:
+      event:
+        description: The event's name, issues, issue_comment, pull_request_review, pull_request_review_comment or resume
+        type: string
+        required: true
+      action:
+        description: The event's action, e.g. opened, labeled, created or submitted
+        type: string
+        default: ""
+      number:
+        description: The issue or pull request number
+        type: string
+        required: true
+      object-id:
+        description: The comment's or review's ID, 0 for an issues or resume event
+        type: string
+        default: "0"
+      sender:
+        description: Who the event was from
+        type: string
+        required: true
+      activity:
+        description: The orchestration server's activity, owner/repo#number
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -26,6 +58,8 @@ jobs:
       # The orchestration server merges approved pull requests, not the merge job. To roll back, the configuration
       # repository first sets merge: false for this repository, then this line goes
       merge-on-approval: false
+      # The orchestration server queues the agent's runs, issue #78
+      notify-orchestrator: true
     # Explicitly, secrets: inherit only passes secrets to a reusable workflow in the caller's organisation
     secrets:
       CLAUDE_AGENT_APP_ID: ${{ secrets.CLAUDE_AGENT_APP_ID }}
