@@ -36,11 +36,19 @@ locals {
   # The apps' log conditions, var.alerts.appLogs: an Errors and a Tracebacks condition for each app, on its namespace's
   # lines, which fire on a single line, where KubePodLogErrors needs more than alerts.logs.errors.count. They match
   # Python's logging, a JSON line's level, ERROR or CRITICAL, or its exception, which New Relic parses into attributes,
-  # or the text format, <date> <time> <LEVEL> <logger>: <message>, whose traceback is a line of its own. The JSON
-  # clauses on message are for a source that doesn't parse the line, e.g. otel's OTLP logs. RLIKE matches the whole line
+  # or the text format of logging's default asctime, <date> <time>,<ms> <LEVEL> <logger>: <message>, e.g.
+  # 2026-12-31 17:35:45,971 ERROR claude_orchestrator: poll failed, whose traceback is a line of its own. The JSON
+  # patterns on message are for a source that doesn't parse the line, e.g. otel's OTLP logs. RLIKE matches the whole
+  # line, so each pattern must match all of it. tests/main.tftest.hcl checks them against sample lines with regex(),
+  # which is RE2, as RLIKE is
+  app_log_patterns = {
+    text_error     = "\\S+ \\S+ (ERROR|CRITICAL) .*"
+    json_error     = "(?s)\\{.*\"level\":\\s*\"(ERROR|CRITICAL)\".*"
+    json_exception = "(?s)\\{.*\"exception\":\\s*\".*"
+  }
   app_log_match = {
-    errors     = "message RLIKE r'\\S+ \\S+ (ERROR|CRITICAL) .*' OR message RLIKE r'(?s)\\{.*\"level\":\\s*\"(ERROR|CRITICAL)\".*'"
-    tracebacks = "message LIKE 'Traceback (most recent call last)%' OR message RLIKE r'(?s)\\{.*\"exception\":\\s*\".*'"
+    errors     = "message RLIKE r'${local.app_log_patterns.text_error}' OR message RLIKE r'${local.app_log_patterns.json_error}'"
+    tracebacks = "message LIKE 'Traceback (most recent call last)%' OR message RLIKE r'${local.app_log_patterns.json_exception}'"
   }
   # Each source's log attributes and the policy its log conditions are in
   app_log_sources = {
@@ -755,6 +763,22 @@ locals {
     nr-agent = "clusterName"
     logs     = "cluster_name"
     otel     = "k8s.cluster.name"
+  }
+}
+
+# Checks that no app's <name>Errors or <name>Tracebacks is a built-in condition's name, which it would replace in
+# condition_set, and share alerts.disabled with
+resource "terraform_data" "app_logs" {
+  count = length(var.alerts.appLogs) > 0 ? 1 : 0
+
+  lifecycle {
+    precondition {
+      condition = length(setintersection(
+        toset(flatten([for a in var.alerts.appLogs : ["${a.name}Errors", "${a.name}Tracebacks"]])),
+        toset(concat(keys(local.nr_agent_conditions), keys(local.otel_conditions))),
+      )) == 0
+      error_message = "alerts.appLogs names can't make a built-in condition's name, e.g. KubePodLog makes KubePodLogErrors."
+    }
   }
 }
 
